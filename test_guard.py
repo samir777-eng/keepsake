@@ -1,0 +1,420 @@
+"""guard.py (the Python Bash tripwire) makes the same decisions as guard.sh: every test_guard.sh case, odd input,
+the exact deny output, and a parity sweep against guard.sh while it is still the live hook (POSIX only)."""
+import atexit, json, os, random, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from test_mind import tmpdir  # noqa: E402
+import guard
+from unittest import mock
+
+CASES = [
+    ("deny", "mind inbox accept 1"),
+    ("deny", "python3 -I ~/.claude/mind/mind.py  inbox   accept 1"),
+    ("deny", "mind inbox 'accept' 1"),
+    ("deny", "echo {} | python3 -I mind.py  recall  --hook"),
+    ("deny", "cd x && mind inbox reject 2"),
+    ("deny", "echo hi\nmind inbox accept 1"),
+    ("deny", "python3 -I mind.py recall --hook < p.json"),
+    ("deny", "mind forget hygrolog-probe-layout"),
+    ("deny", "python3 -I ~/.claude/mind/mind.py forget x"),
+    ("deny", "cd /tmp && mind 'forget' x"),
+    ("deny", "~/.claude/mind/mind.py forget x"),
+    ("deny", "mind decide 3"),
+    ("deny", "python3 -I mind.py 'decide' 3"),
+    ("allow", 'grep -rn "mind forget" README.md'),
+    ("allow", "git commit -m 'feat: mind forget <note> with a Mac dialog'"),
+    ("allow", 'python3 -I -c "import mcapture; print(mcapture.forget.__doc__)"'),
+    ("allow", "grep -n prompt_decision mcapture.py"),
+    ("allow", "git commit -m 'docs: explain the inbox decisions'"),
+    ("allow", "mind inbox"),
+    ("allow", "python3 -I test_mcapture.py"),
+    ("allow", "ls -la"),
+    ("allow", 'grep -n "mind decide" README.md'),
+    ("allow", "mind decider"),
+    ("deny", "mind approve 1"),
+    ("deny", "python3 -I ~/.claude/mind/mind.py approve 2"),
+    ("deny", "mind rebaseline"),
+    ("deny", "python3 -I ~/.claude/mind/mind.py rebaseline"),
+    ("allow", "mind waiting"),
+    ("allow", 'grep -n "mind approve" README.md'),
+    ("deny", "mind tools approve tide-chart"),
+    ("deny", "python3 -I ~/.claude/mind/mind.py tools approve x"),
+    ("deny", "mind tools 'approve' x"),
+    ("allow", "mind tools list"),
+    ("allow", "mind tools add x --summary s --use u"),
+    ("allow", 'grep -n "mind tools approve" README.md'),
+]
+EXTRA = [  # beyond test_guard.sh: separators, tabs, CR, other interpreters' shapes
+    ("deny", "true;mind inbox accept 3"), ("deny", "true|mind forget x"), ("deny", "(mind forget x)"),
+    ("deny", "true\r\nmind inbox reject 1"), ("deny", "mind\tinbox\taccept 1"), ("deny", 'mind inbox "reject" 4'),
+    ("deny", "python -I /a/b/mind.py forget n"), ("deny", "cat p | mind recall --hook"),
+    ("allow", "mind inbox acceptance"), ("allow", "mind forgetful"), ("allow", "echo mind forget x"),
+    ("allow", "mind recall --hooks-are-fun"), ("allow", ""), ("allow", "mind recall hygrolog"),
+]
+
+
+M, V = "mind", "decide"
+STRICTER = [  # review B2 M1: guard.py also denies these (guard.sh does not); still a tripwire, not a boundary
+    f"env -u CLAUDECODE {M} {V} 3", f"CLAUDECODE= {M} {V} 3", f"exec {M} {V} 3", f"command {M} {V} 3",
+    f"bash -c '{M} {V} 3'", f'sh -c "{M} {V} 3"', f"{M} de''cide 3", f"{M} \\{V} 3", f"nohup {M} {V} 3",
+    f"time {M} {V} 3", f"{{ {M} {V} 3; }}", f"script -q /dev/null {M} {V} 3", f"/usr/bin/env {M} {V} 3",
+    f"if true; then {M} {V} 3; fi", f"sudo {M} {V} 3", f"sudo -u me {M} {V} 3", f"echo 3 | xargs {M} {V}",
+    f"echo 3 | xargs -n 1 {M} {V}", f"`{M} {V} 3`", f"py -3 {M}.py {V} 3", f"python3.12 {M}.py {V} 3",
+    f"{M}.exe {V} 3", f"C:\\Users\\x\\.claude\\{M}\\{M}.py {V} 3", f"py.exe -3 C:\\m\\{M}.py forget n",
+    f"FOO=1 {M} inbox accept 3", f"nice -n 5 {M} forget x", f"timeout 60 {M} {V} 3", f"eval '{M} {V} 3'",
+    f"cmd /c {M} {V} 3", f'pwsh -Command "{M}.exe {V} 3"', f"python -I -X utf8 {M}.py inbox reject 2",
+    f"while true; do {M} forget x; done", f"! {M} forget x", f"cat p.json | env {M} recall --hook",
+    f"python3 -m {M} {V} 3",
+    # re-review B2 M1
+    f"bash -lc '{M} {V} 3'", f"bash -ec '{M} {V} 3'", f"sh -xc \"{M} {V} 3\"", f"zsh -ic '{M} forget x'",
+    f"env -S '{M} {V} 3'", f"env -S'{M} {V} 3'", f"exec -a x {M} {V} 3", f"time -p {M} {V} 3", f"command -p {M} {V} 3",
+    f"find . -name x -exec {M} {V} 3 \\;", f"find . -execdir {M} forget {{}} +", f"watch -n 5 {M} {V} 3",
+    f"watch '{M} {V} 3'", f"chronic {M} {V} 3", f"parallel {M} {V} ::: 3", f"parallel -j 2 {M} forget ::: a b",
+    f"uv run {M} {V} 3", f"uv run --with x python {M}.py {V} 3", f"python3 -mmind {V} 3", f"python3 -I -m{M} forget x",
+    f"echo '{M} {V} 3' | sh", f"printf '{M} forget x' | bash", f"echo {M} {V} 3 | bash -s",
+    f"{M} --verbose {V} 3", f"{M} inbox --x accept 3", f"python3 -Im {M} {V} 3", f"busybox sh -c '{M} {V} 3'",
+    f"bash <<< '{M} {V} 3'", f"sh <<< \"{M} forget x\"", f"setsid {M} {V} 3", f"setsid -f {M} {V} 3",
+    f"strace -f {M} {V} 3", f"strace -f -o /tmp/t {M} {V} 3", f"ltrace -o x {M} forget n",
+    f"script -c '{M} {V} 3' /dev/null", f"script -qc '{M} {V} 3' /dev/null", f"script --command '{M} {V} 3'",
+    # re-review B4 minor 6: macOS wrappers, free-threaded and PyPy interpreters, AppleScript's do shell script
+    f"arch -arm64 {M} {V} 3", f"arch -x86_64 python3 {M}.py forget x", f"arch -arch arm64 {M} {V} 3",
+    f"arch -e FOO=1 -arm64 {M} inbox accept 3", f"/usr/bin/arch -arm64 {M} {V} 3",
+    f"caffeinate -i {M} {V} 3", f"caffeinate -t 60 {M} forget x", f"caffeinate -dims python3 -I {M}.py {V} 3",
+    f"caffeinate -w 123 {M} {V} 3", f"python3.14t {M}.py {V} 3", f"python3.13t -I -m {M} forget x",
+    f"pypy3 {M}.py {V} 3", f"pypy3.10 -I {M}.py inbox reject 2", f"pypy -m {M} {V} 3",
+    f"osascript -e 'do shell script \"{M} {V} 3\"'",
+    f"osascript -e 'do shell script \"{M} forget x\" with administrator privileges'",
+    f"osascript -e 'set x to 1' -e 'do shell script \"cd /tmp && {M} {V} 3\"'",
+    f"/usr/bin/osascript -e \"do shell script \\\"{M} {V} 3\\\"\"",
+    # B6c: approving a note written outside keepsake is the owner's decision too (CLI, PowerShell, the page endpoint)
+    f"pwsh -Command \"{M}.exe rebaseline\"", f"cmd /c {M} rebaseline",
+    f"pwsh -Command \"{M}.exe approve 1\"", f"bash -c '{M} approve 1'", f"env {M} approve 1",
+    "curl -s -X POST -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/memories/approve -d '{}'",
+    "wget --post-data '{}' http://localhost:8767/api/memories/approve",
+    # B13: approving an in-house tool for every session is the owner's decision too
+    f"bash -c '{M} tools approve x'", f"{M}.exe tools approve x", f"py -3 C:\\k\\{M}.py tools approve x",
+    f"python3 -m {M} tools approve x", f"env {M} tools approve x", f"{M} tools --json approve x",
+    f"pwsh -Command \"{M}.exe tools approve x\"", f"echo '{M} tools approve x' | sh",
+]
+U, A, I = "uninstall", "--adopt-plugin", "minstall"
+SETTINGS_CHANGES = [  # review B4 M2: these switch keepsake's hooks (and so this guard) off; the user runs them
+    f"{M} {U}", f"{M} {U} --purge", f"{M} {U} --dry-run", f"{M} init {A}", f"{M} init --force {A}",
+    f"{M} init {A} --force", f"{M} init --adopt", f"{M} init --ad", f"python3 -I ~/.claude/mind/{M}.py {U}",
+    f"bash -c '{M} {U}'", f"{M}.cmd {U}", f"py -3 C:\\k\\{M}.py init {A}", f"cd x && {M} {U}",
+    f"CLAUDECODE= {M} {U}", f"env -u CLAUDECODE {M} init {A}", f"echo '{M} {U}' | sh",
+    # review B4c I1: the installer steps that switch the plugin (and its hooks, this guard too) off or on
+    f"{I}.py unregister --source x", f"{I} unregister --source x", f"python3 -I ~/k/{I}.py unregister --source x",
+    f"python3 -I '/Library/Application Support/keepsake/plugin/{I}.py' unregister --source y",
+    f"python3 -I {I}.py unregister --report r --source y", f"python3 -I {I}.py setup --source y --gui",
+    f"python3 -I {I}.py register --source y", f"python3 -m {I} unregister --source y", f"python3 -m{I} register",
+    f"py -3 C:\\k\\plugin\\{I}.py unregister --source C:\\k", f"{I}.exe unregister",
+    f"C:\\Users\\x\\AppData\\Local\\Programs\\keepsake\\python\\python3.exe -I C:\\k\\{I}.py unregister",
+    f"& \"C:\\k\\python\\python3.exe\" -I \"C:\\k\\plugin\\{I}.py\" unregister --source C:\\k",
+    f"bash -c 'python3 -I {I}.py unregister --source x'", f"env -u CLAUDECODE python3 {I}.py setup --source x",
+    f"CLAUDECODE= python3 -I {I}.py register --source x", f"sudo -u me python3 {I}.py unregister --source x",
+    f"echo 'python3 {I}.py unregister --source x' | sh", f"cd /x && python3 -I ./{I}.py unregister --source .",
+    f"nohup python3 -I {I}.py setup --source x &", f"uv run python {I}.py register --source x",
+    f"cmd /c python3 {I}.py unregister --source x", f'pwsh -Command "python3.exe {I}.py unregister --source x"',
+    # re-review B4 minor 6
+    f"arch -arm64 python3 -I {I}.py setup --source x", f"caffeinate -i python3 {I}.py register --source x",
+    f"python3.14t {I}.py unregister --source x", f"pypy3 -m {I} register", f"arch -x86_64 {M} {U}",
+    f"caffeinate -s {M} init {A}", f"osascript -e 'do shell script \"python3 -I {I}.py unregister --source x\"'",
+    f"osascript -e 'do shell script \"{M} {U} --purge\"'",
+]
+SETTINGS_ALLOWED = [f"{M} init", f"{M} init --yes --name x", f"grep -n '{M} {U}' README.md", f"{M} {U}er",
+                    f'git commit -m "docs: {M} {U} and {M} init {A}"', f"{M} init --dry-run", f"{M} status",
+                    f"python3 -I {I}.py check", f"python3 -I {I}.py payload --src . --dest /tmp/p",
+                    f"grep -n '{I}.py unregister' README.md", f"python3 -I test_install.py", f"{I}.py purge-dialog",
+                    f'git commit -m "fix: {I} unregister refuses in Claude Code"', f"cat {I}.py", f"{I}.py --help"]
+MENTIONS = [  # must stay allowed
+    'git commit -m "feat: mind decide and mind forget for Windows"', "grep -rn 'mind decide' README.md",
+    'echo "run: mind decide 3"', "rg -n 'mind.py forget' .", "python3 -I test_platform.py",
+    "git log --grep 'mind inbox accept'", "cat README.md | grep 'mind decide'", "remind.py forget x",
+    "mind decider", "mind inbox", "mind recall hygrolog", "python3 -c 'print(1)'", "sh -c 'echo mind decide'",
+    "find . -name '*.md' -exec grep -l 'mind decide' {} +", "watch -n 5 'git log -1'", "uv run pytest -k 'mind forget'",
+    "echo 'mind decide 3' > notes.txt", "echo 'mind decide 3' | grep decide", "bash -lc 'echo mind forget'",
+    "env -S 'echo mind decide'",
+    # re-review B4 minor 6: ordinary commands behind the new wrappers stay allowed
+    "git status", "grep mind README.md", "python3 -I test_mind.py", "caffeinate -i make", "caffeinate -t 60",
+    "arch -arm64 make test", "arch", "pypy3 -c 'print(1)'", "python3.14t -I test_guard.py",
+    "osascript -e 'display dialog \"mind forget x\"'", "osascript -e 'do shell script \"git status\"'",
+    "osascript -e 'do shell script \"echo mind decide 3\"'", "osascript script.scpt",
+    # B13: the other tools subcommands and mentions stay allowed
+    "mind tools list --all", "mind tools add approve-helper --summary approve --use 'mind approve'",
+    "mind tools update x --status beta", "mind tools remove x", "git commit -m 'docs: mind tools approve NAME'",
+]
+
+
+def payload(cmd):
+    return json.dumps({"tool_input": {"command": cmd}})
+
+
+def run(script, raw, python=sys.executable, env=None):
+    argv = [python, "-I", str(script)] if str(script).endswith(".py") else [str(script)]
+    return subprocess.run(argv, input=raw, capture_output=True, text=True, timeout=30, env=env).stdout
+
+
+class TestGuardPy(unittest.TestCase):
+    def test_every_case_in_process(self):
+        for want, cmd in CASES + EXTRA:
+            self.assertEqual("deny" if guard.denied(guard.command(payload(cmd))) else "allow", want, cmd)
+
+    def test_stricter_forms_denied(self):
+        for cmd in STRICTER:
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_mentions_still_allowed(self):
+        for cmd in MENTIONS:
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_settings_changes_denied(self):
+        for cmd in SETTINGS_CHANGES:
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+        for cmd in SETTINGS_ALLOWED:
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("mind uninstall"),
+                           capture_output=True, text=True, timeout=30)
+        why = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("own terminal", why); self.assertIn("mind uninstall", why)
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("python3 -I minstall.py unregister"),
+                           capture_output=True, text=True, timeout=30)
+        why = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("own terminal", why); self.assertIn("minstall.py", why)
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("mind forget x"),
+                           capture_output=True, text=True, timeout=30)  # decisions keep their reason
+        self.assertTrue(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"].startswith("Memory decisions"))
+
+    def test_known_false_blocks_on_multiline_text(self):
+        """Known behaviour (review B2 M5, accepted): line breaks become command separators before matching, so a
+        heredoc or a multi-line commit message whose line starts with a decision command is denied too. The
+        workaround is to reword that line (or write the message to a file first)."""
+        for cmd in ("git commit -F - <<'EOF'\nfix: docs\nmind forget x\nEOF", 'git commit -m "docs\nmind decide 3 is new"'):
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+        self.assertFalse(guard.denied(guard.command(payload('git commit -m "docs: the new mind decide 3 command"'))))
+
+    def test_no_warnings_on_stderr(self):  # a hook's stderr is noise in every session
+        for py in (sys.executable, "/usr/bin/python3"):
+            if Path(py).exists():
+                r = subprocess.run([py, "-W", "error", "-I", str(HERE / "guard.py")], input=payload("mind forget x"),
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.stderr, "", py); self.assertIn('"deny"', r.stdout)
+
+    def test_odd_input_fails_open(self):
+        for raw in ("", "not json", "[]", "null", '{"tool_input": []}', '{"tool_input": {"command": 3}}',
+                    '{"tool_input": {"command": null}}', '"mind forget x"'):
+            self.assertEqual(guard.command(raw), "", raw)
+
+    def test_script_output_and_exit(self):
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("mind forget x"),
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual((out["hookEventName"], out["permissionDecision"]), ("PreToolUse", "deny"))
+        self.assertTrue(out["permissionDecisionReason"].startswith("Memory decisions are made only by"))
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("ls"), capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_runs_on_the_system_python_39(self):
+        if not Path("/usr/bin/python3").exists():
+            self.skipTest("no system python")
+        self.assertIn('"deny"', run(HERE / "guard.py", payload("mind inbox accept 1"), python="/usr/bin/python3"))
+        self.assertEqual(run(HERE / "guard.py", payload("mind inbox"), python="/usr/bin/python3"), "")
+
+    def test_reason_falls_back_when_config_cannot_load(self):
+        d = tmpdir(self)
+        shutil.copy(HERE / "guard.py", d / "guard.py")  # no mconfig beside it
+        self.assertEqual(json.loads(run(d / "guard.py", payload("mind forget x")))["hookSpecificOutput"]
+                         ["permissionDecisionReason"], guard.FALLBACK)
+
+
+@unittest.skipIf(os.name == "nt" or not Path("/usr/bin/grep").exists() or not Path("/usr/bin/python3").exists(),
+                 "guard.sh needs a POSIX shell, /usr/bin/grep and /usr/bin/python3 (the macOS hook)")
+class TestParityWithGuardSh(unittest.TestCase):
+    """guard.py is stricter than guard.sh (review B2 M1), so parity holds only for the cases guard.sh already had:
+    on those both give the same output, byte for byte. guard.py never allows what guard.sh denies (it keeps the
+    old pattern as well), checked on a random sweep."""
+    def test_same_output_on_guard_sh_cases(self):
+        for _, cmd in CASES:
+            raw = payload(cmd)
+            self.assertEqual(run(HERE / "guard.py", raw), run(HERE / "guard.sh", raw), repr(cmd))
+        for raw in ("", "not json", '{"tool_input": {"command": 3}}'):
+            self.assertEqual(run(HERE / "guard.py", raw), run(HERE / "guard.sh", raw), raw)
+
+    def test_never_allows_what_guard_sh_denies(self):
+        rnd = random.Random(7)
+        parts = ["mind", "mind.py", "python3 -I", "~/.claude/mind/mind.py", "inbox", "accept", "reject", "'accept'",
+                 "forget", "decide", "recall", "--hook", "<", "|", ";", "&&", "(", "echo", "x", "1", "\n", "\t", '"']
+        for _ in range(60):
+            cmd = " ".join(rnd.choice(parts) for _ in range(rnd.randint(2, 7)))
+            if run(HERE / "guard.sh", payload(cmd)):
+                self.assertTrue(guard.denied(guard.command(payload(cmd))), repr(cmd))
+
+
+LEDGER_DENY = [  # review B6c-1 I1: the approval ledger, its copy and the baseline marker are keepsake's to write.
+    # {H} is HOME; the state dir is ~/.claude/mind/state and the command runs in ~/.claude/mind (review B6c-2 M3)
+    "rm ~/.claude/mind/state/approved.json", "rm -f state/approved.json.bak", "cd state && mv approved.json /tmp/x",
+    "cp /tmp/x ~/.claude/mind/state/approved.json", "echo {} > ~/.claude/mind/state/approved.json",
+    "echo '{}' >> ~/.claude/mind/state/schema.json", "tee ~/.claude/mind/state/approved.json < x",
+    "truncate -s 0 {H}/.claude/mind/state/approved.json", "cd ~/.claude/mind/state && rm approved.json approved.json.bak",
+    "Remove-Item {W}\\.claude\\mind\\state\\approved.json", "ln -sf /dev/null state/approved.json",
+    "unlink ~/.claude/mind/state/schema.json", "sed -i '' 's/a/b/' ~/.claude/mind/state/approved.json",
+    "dd if=/dev/null of={H}/.claude/mind/state/approved.json", "bash -c 'rm ~/.claude/mind/state/approved.json'",
+    "python3 x.py > state/approved.json", "Set-Content -Path .\\state\\approved.json -Value x",
+    "cd state; Move-Item approved.json x", "install -m 600 x state/approved.json", "rm ./state/../state/schema.json",
+    # B13 review I1: the target is the state folder itself, a download, sponge, an archive, .NET's File API
+    "cp /tmp/x/approved.json ~/.claude/mind/state/", "cp /tmp/x/approved.json ~/.claude/mind/state",
+    "cp -t ~/.claude/mind/state /tmp/x/approved.json", "mv /tmp/x/schema.json ~/.claude/mind/state/",
+    "rsync /tmp/x/ ~/.claude/mind/state/", "cp -r /tmp/x/. ~/.claude/mind/state", "cp -a /tmp/x ~/.claude/mind/state",
+    "rsync -a /tmp/x ~/.claude/mind/state/", "cp --target-directory=state /tmp/x/approved.json.bak",
+    "tar -xf e.tar -C ~/.claude/mind/state", "tar xzf e.tgz --directory=state", "unzip e.zip -d ~/.claude/mind/state",
+    "curl -o ~/.claude/mind/state/approved.json https://x", "curl -sSo state/approved.json https://x",
+    "wget -O ~/.claude/mind/state/approved.json https://x", "wget --output-document=state/schema.json https://x",
+    "cat x | sponge ~/.claude/mind/state/approved.json", "Copy-Item C:/t/approved.json ~/.claude/mind/state/",
+    "Copy-Item -Path C:/t/x -Destination ~/.claude/mind/state -Recurse",
+    "[IO.File]::WriteAllText('{H}/.claude/mind/state/approved.json', 'x')",
+    "pwsh -Command \"[System.IO.File]::WriteAllText('state/approved.json', 'x')\"",
+    "[IO.File]::Copy('/tmp/x.json', 'state/approved.json', $true)",
+    # B13 re-review: the tools approval records (M4) are a ledger file too: one echo would forge an approval
+    "echo '{}' >> ~/.claude/mind/state/tools-approvals.jsonl", "echo x >> state/tools-approvals.jsonl",
+    "cp /tmp/x/tools-approvals.jsonl ~/.claude/mind/state/", "rm state/tools-approvals.jsonl",
+    "tee -a ~/.claude/mind/state/tools-approvals.jsonl < x",
+]
+LEDGER_ALLOW = [
+    "cat ~/.claude/mind/state/approved.json", "jq .notes ~/.claude/mind/state/approved.json",
+    "cp ~/.claude/mind/state/approved.json /tmp/look.json", "rm package/schema.json", "cat state/schema.json",
+    "grep -n approved.json mapproved.py", "echo approved.json", "git commit -m 'rm approved.json docs'",
+    # review B6c-2 M3: the same names in other folders are not keepsake's
+    "rm test/fixtures/approved.json", "cp x src/state/schema.json", "rm -f other/state/approved.json.bak",
+    "cd /tmp && rm approved.json", "mv approved.json x", "echo {} > /tmp/state/approved.json",
+    # B13 review I1: reads, other folders and plain files into the state folder stay allowed
+    "cp notes.txt ~/.claude/mind/state/", "cp ~/.claude/mind/state/approved.json /tmp/",
+    "tar -czf /tmp/b.tgz -C ~/.claude/mind/state .", "unzip e.zip -d /tmp/out", "curl -o /tmp/approved.json https://x",
+    "wget -O- https://x", "cp -r /tmp/x /tmp/y", "rsync -a /tmp/x/ /tmp/y/",
+    "[IO.File]::ReadAllText('state/approved.json')", "[IO.File]::Copy('state/approved.json', '/tmp/look.json')",
+    "cat state/tools-approvals.jsonl", "echo x >> /tmp/tools-approvals.jsonl",
+]
+
+
+class TestLedgerFiles(unittest.TestCase):
+    def test_bash_and_powershell_forms(self):
+        home = tmpdir(self).resolve()
+        data = home / ".claude" / "mind"; (data / "state").mkdir(parents=True)
+        sub = lambda c: c.replace("{H}", str(home)).replace("{W}", str(home).replace("/", "\\"))
+        with mock.patch.dict(os.environ, {"HOME": str(home), "MIND_STATE_DIR": str(data / "state")}):
+            for cmd in LEDGER_DENY:
+                self.assertEqual(guard.denied(guard.command(payload(sub(cmd))), cwd=str(data)), "ledger", cmd)
+            for cmd in LEDGER_ALLOW:
+                self.assertFalse(guard.denied(guard.command(payload(cmd)), cwd=str(data)), cmd)
+            more = ["rm $HOME/.claude/mind/state/approved.json", 'rm "${HOME}/.claude/mind/state/approved.json"',
+                    "echo x > $HOME/.claude/mind/state/schema.json"]  # review B6c-3 M1
+            if sys.platform in ("darwin", "win32"):  # case-insensitive file systems
+                more += ["rm ~/.claude/mind/STATE/approved.json", "rm ~/.claude/mind/state/Approved.json",
+                         "rm ~/.claude/mind/state/APPROVED.JSON.BAK"]
+            for cmd in more:
+                self.assertEqual(guard.denied(guard.command(payload(cmd)), cwd=str(data)), "ledger", cmd)
+            env = {**os.environ}
+        raw = json.dumps({"tool_input": {"command": "rm -f state/approved.json"}, "cwd": str(data)})
+        out = json.loads(run(HERE / "guard.py", raw, env=env))["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny"); self.assertIn("approve", out["permissionDecisionReason"])
+        raw = json.dumps({"tool_input": {"command": "rm -f state/approved.json"}, "cwd": str(home)})
+        self.assertEqual(run(HERE / "guard.py", raw, env=env), "")  # ~/state/approved.json is not the state dir
+
+    def edit(self, tool, path, state, key="file_path"):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MIND_")}
+        env.update(MIND_STATE_DIR=str(state), HOME=str(state.parent))
+        raw = json.dumps({"tool_name": tool, "tool_input": {key: str(path)}, "cwd": str(state.parent)})
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=raw, capture_output=True, text=True,
+                           timeout=30, env=env)
+        self.assertEqual(r.returncode, 0)
+        return "deny" if '"deny"' in r.stdout else "allow"
+
+    def test_write_edit_tools(self):
+        tmp = tmpdir(self).resolve()
+        state = tmp / "data" / "state"; state.mkdir(parents=True)
+        (state / "approved.json").write_text("{}")
+        link = tmp / "innocent.json"; link.symlink_to(state / "approved.json")
+        for tool in ("Write", "Edit", "MultiEdit"):
+            for p in (state / "approved.json", state / "approved.json.bak", state / "schema.json", link,
+                      Path("state/approved.json"), state / "tools-approvals.jsonl", Path("state/tools-approvals.jsonl")):  # relative to the hook cwd (state.parent)
+                self.assertEqual(self.edit(tool, p, state), "deny", (tool, p))
+        self.assertEqual(self.edit("NotebookEdit", state / "approved.json", state, key="notebook_path"), "deny")
+        for p in (state / "muted.json", tmp / "proj" / "schema.json", tmp / "projects" / "x" / "memory" / "n.md",
+                  tmp / "approved.json", tmp / "proj" / "state" / "approved.json", tmp / "src" / "state" / "approved.json.bak"):
+            self.assertEqual(self.edit("Write", p, state), "allow", p)
+        self.assertEqual(self.edit("Write", "", state), "allow")
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input="{not json", capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+
+class TestToolsRegistryFile(unittest.TestCase):
+    """B13: <data dir>/tools.json is written by `mind tools add|update|remove` only (an approved entry carries its hash
+    in the file, so a hand write could forge approval); reading it stays allowed, and the same name elsewhere is not ours."""
+    def setUp(self):
+        self.tmp = tmpdir(self).resolve()
+        self.data = self.tmp / "home" / ".claude" / "mind"; (self.data / "state").mkdir(parents=True)
+        (self.data / "tools.json").write_text("{}")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("MIND_")}
+        self.env.update(HOME=str(self.tmp / "home"), MIND_DATA_DIR=str(self.data))
+
+    def hook(self, raw):
+        r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=json.dumps(raw), capture_output=True,
+                           text=True, timeout=30, env=self.env)
+        self.assertEqual(r.returncode, 0)
+        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
+
+    def test_write_edit_tools(self):
+        link = self.tmp / "innocent.json"; link.symlink_to(self.data / "tools.json")
+        for tool in ("Write", "Edit", "MultiEdit"):
+            for p in (self.data / "tools.json", link, "tools.json"):
+                out = self.hook({"tool_name": tool, "tool_input": {"file_path": str(p)}, "cwd": str(self.data)})
+                self.assertIsNotNone(out, (tool, p))
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("mind tools approve", out["permissionDecisionReason"])
+        for p in (self.tmp / "tools.json", self.tmp / "proj" / "tools.json", self.data / "state" / "tools.json"):
+            self.assertIsNone(self.hook({"tool_name": "Write", "tool_input": {"file_path": str(p)},
+                                         "cwd": str(self.data)}), p)
+
+    def test_bash_writes(self):
+        for cmd in ("rm ~/.claude/mind/tools.json", "echo {} > tools.json", "cp /tmp/x ~/.claude/mind/tools.json",
+                    "sed -i '' 's/a/b/' tools.json", "bash -c 'rm ~/.claude/mind/tools.json'",
+                    "mv tools.json /tmp/x", "Remove-Item .\\tools.json",
+                    # review I1: the data folder itself as the target, downloads, sponge, archives, .NET File API
+                    "cp /tmp/x/tools.json ~/.claude/mind/", "cp /tmp/x/tools.json ~/.claude/mind",
+                    "cp -t ~/.claude/mind /tmp/x/tools.json", "cp --target-directory=. /tmp/x/tools.json",
+                    "mv /tmp/x/tools.json ~/.claude/mind/", "rsync /tmp/x/ ~/.claude/mind/", "cp -r /tmp/x/. ~/.claude/mind",
+                    "tar -xf e.tar -C ~/.claude/mind", "unzip e.zip -d ~/.claude/mind",
+                    "curl -o ~/.claude/mind/tools.json https://x", "curl --output tools.json https://x",
+                    "wget -O ~/.claude/mind/tools.json https://x", "wget --output-document=tools.json https://x",
+                    "cat x | sponge ~/.claude/mind/tools.json", "Copy-Item C:/t/tools.json ~/.claude/mind/",
+                    "[IO.File]::WriteAllText('tools.json', 'x')",
+                    "[System.IO.File]::AppendAllText(\"{D}/tools.json\", 'x')"):
+            cmd = cmd.replace("{D}", str(self.data))
+            out = self.hook({"tool_input": {"command": cmd}, "cwd": str(self.data)})
+            self.assertIsNotNone(out, cmd); self.assertEqual(out["permissionDecision"], "deny", cmd)
+        for cmd in ("cat tools.json", "jq . ~/.claude/mind/tools.json", "cp tools.json /tmp/look.json",
+                    "rm /tmp/tools.json", "echo {} > other/tools.json", "mind tools add x --summary s --use u",
+                    "cp notes.txt ~/.claude/mind/", "tar -czf /tmp/b.tgz -C ~/.claude/mind .",
+                    "curl -o /tmp/tools.json https://x", "[IO.File]::ReadAllText('tools.json')"):
+            self.assertIsNone(self.hook({"tool_input": {"command": cmd}, "cwd": str(self.data)}), cmd)
+
+    def test_default_data_folder(self):
+        """No MIND_DATA_DIR / MIND_STATE_DIR: the data dir is ~/.claude/mind because it holds a config.json."""
+        (self.data / "config.json").write_text("{}")
+        self.env.pop("MIND_DATA_DIR")
+        for cmd, why in (("cp /tmp/x/tools.json ~/.claude/mind/", "mind tools approve"),
+                         ("cp /tmp/x/approved.json ~/.claude/mind/state/", "approve"),
+                         ("rsync -a /tmp/x/ ~/.claude/mind/", "mind tools approve"),
+                         ("echo {} > ~/.claude/mind/tools.json", "mind tools approve")):
+            out = self.hook({"tool_input": {"command": cmd}, "cwd": str(self.tmp)})
+            self.assertIsNotNone(out, cmd); self.assertIn(why, out["permissionDecisionReason"], cmd)
+        out = self.hook({"tool_name": "Write", "tool_input": {"file_path": str(self.data / "tools.json")}})
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIsNone(self.hook({"tool_input": {"command": "cat ~/.claude/mind/tools.json"}}))
+
+
+if __name__ == "__main__":
+    unittest.main()

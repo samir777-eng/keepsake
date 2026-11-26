@@ -1,0 +1,25 @@
+# Memory
+
+- [orbit-auth](orbit-auth.md) — orbit-api validates JWTs from the identity service with keys fetched from its JWKS endpoint, cached 10 minutes
+- [orbit-cors](orbit-cors.md) — CORS allows only the two dashboard origins; wildcard origins are rejected in config validation
+- [orbit-dependency-updates](orbit-dependency-updates.md) — Go module updates come from Renovate once a week on Monday, grouped into one PR
+- [orbit-deploy](orbit-deploy.md) — orbit-api deploys with fly deploy from CI on merge to main, two machines in Amsterdam
+- [orbit-errors-format](orbit-errors-format.md) — Error responses follow RFC 9457 problem details with a stable type URI per error
+- [orbit-feedback-errors](orbit-feedback-errors.md) — In orbit-api, wrap errors with %w and context; never panic in request handlers
+- [orbit-go-version](orbit-go-version.md) — orbit-api is built with Go 1.23
+- [orbit-healthcheck](orbit-healthcheck.md) — Health endpoint is /healthz (liveness) and /readyz checks Redis and the identity service
+- [orbit-lint](orbit-lint.md) — golangci-lint runs in CI with the config in .golangci.yml; errcheck and gosec are enabled
+- [orbit-load-test](orbit-load-test.md) — Load tests use k6 scripts in loadtest/; target is p95 under 120 ms at 500 requests per second
+- [orbit-logging](orbit-logging.md) — orbit-api logs JSON with slog; request bodies are never logged
+- [orbit-metrics](orbit-metrics.md) — Prometheus metrics are exposed on a separate port 9091, not on the public listener
+- [orbit-openapi](orbit-openapi.md) — The OpenAPI spec in api/openapi.yaml is the source of truth; handlers are generated with oapi-codegen
+- [orbit-port](orbit-port.md) — orbit-api listens on port 7070 locally and 8080 in the container
+- [orbit-port-conflict](orbit-port-conflict.md) — orbit-api listens on port 7171 locally and 8080 in the container
+- [orbit-rate-limit](orbit-rate-limit.md) — Rate limiting is a token bucket per API key: 100 requests per minute, burst 20
+- [orbit-redis](orbit-redis.md) — orbit-api uses Upstash Redis in production and a local redis:7 container in development
+- [orbit-secrets](orbit-secrets.md) — orbit-api secrets are set with fly secrets set; nothing secret goes in fly.toml
+- [orbit-stack](orbit-stack.md) — orbit-api is a Go 1.23 API gateway in front of three internal services, using chi router and OpenTelemetry
+- [orbit-tests](orbit-tests.md) — Run orbit-api tests with go test -race ./...; integration tests need the docker compose stack
+- [orbit-timeouts](orbit-timeouts.md) — Upstream calls time out after 3 seconds with one retry on idempotent methods only
+- [orbit-tracing-sample](orbit-tracing-sample.md) — Traces are sampled at 10 percent in production, 100 percent in staging
+- [orbit-versioning](orbit-versioning.md) — Public API paths are versioned /v1 and /v2; v1 is frozen and sunsets in March

@@ -1,0 +1,1447 @@
+{
+ "feedback-arabic-numerals": {
+  "facts": {
+   "digits in Arabic UI": "Western 0-9",
+   "reason": "client market expectation"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-arabic-tone-ar": {
+  "facts": {
+   "arabic register": "simplified Modern Standard Arabic, not dialect",
+   "technical terms": "English in parentheses on first mention"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-british-spelling": {
+  "facts": {
+   "code identifiers": "American spelling",
+   "spelling in docs and UI": "British"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-changelog": {
+  "facts": {
+   "changelog": "line under Unreleased in CHANGELOG.md",
+   "when": "same PR"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-commit-style": {
+  "facts": {
+   "body content": "the reason (why)",
+   "commit prefix": "feat/fix/docs/chore",
+   "subject limit": "72 characters"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-dependency-review": {
+  "facts": {
+   "checks": "license, last release, bundle size",
+   "forbidden license": "GPL in client code",
+   "stale threshold": "2 years without release"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-diagrams": {
+  "facts": {
+   "architecture explanations": "include a Mermaid diagram",
+   "format": "embedded in markdown"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-error-messages": {
+  "facts": {
+   "error message": "what happened + next step, one sentence"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-iso-dates": {
+  "facts": {
+   "date format": "ISO 8601",
+   "time format": "24-hour"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-log-retention": {
+  "facts": {
+   "log deletion": "never under 30 days old",
+   "reason": "auditor request",
+   "space saving": "compress with zstd"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-meeting-notes": {
+  "facts": {
+   "content": "decisions and owners",
+   "filename": "YYYY-MM-DD-call.md",
+   "meeting notes deadline": "within an hour"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-no-emojis": {
+  "facts": {
+   "emojis": "never in comments, commits or replies",
+   "reason": "render badly in terminal"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-no-force-push": {
+  "facts": {
+   "alternative": "pull request + wait for CI, revert commit allowed",
+   "reason": "lost collaborator commits twice",
+   "rule": "no force push on shared branches"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-no-sudo-scripts": {
+  "facts": {
+   "alternative": "print command for user",
+   "sudo in scripts": "never"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-pr-size": {
+  "facts": {
+   "bigger work": "stacked PRs",
+   "pr size limit": "400 changed lines"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-prefer-stdlib": {
+  "facts": {
+   "avoid": "requests, click for tiny tools",
+   "goal": "runs on fresh machine with python3",
+   "small scripts": "python stdlib only"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-progress-bars": {
+  "facts": {
+   "avoid": "a line per item",
+   "long scripts output": "one progress bar with ETA"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-python-version": {
+  "facts": {
+   "client scripts minimum": "Python 3.10",
+   "new projects": "Python 3.13",
+   "reason": "Ubuntu 22.04 servers"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-reduced-motion": {
+  "facts": {
+   "animations": "respect prefers-reduced-motion",
+   "autoplay": "never"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-sql-style": {
+  "facts": {
+   "layout": "one clause per line",
+   "sql keywords": "uppercase"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-squash-merge": {
+  "facts": {
+   "commit subject": "the PR title",
+   "merge method": "squash"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-summary-first": {
+  "facts": {
+   "reason": "read on the phone",
+   "report layout": "three-line summary first, details under headings"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-test-names": {
+  "facts": {
+   "bad names": "test_1, test_works",
+   "test naming": "describes behaviour"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-time-estimates": {
+  "facts": {
+   "estimates": "ranges in hours"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-unit-tests-push": {
+  "facts": {
+   "before push": "run unit tests"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "feedback-unit-tests-push-conflict": {
+  "facts": {
+   "before push": "do not run tests, CI does"
+  },
+  "folder": "global",
+  "type": "feedback"
+ },
+ "fern-accessibility": {
+  "facts": {
+   "screen reader test": "VoiceOver before TestFlight",
+   "target size": "44 points",
+   "touchables": "accessibilityLabel required"
+  },
+  "folder": "fern-garden",
+  "type": "feedback"
+ },
+ "fern-analytics": {
+  "facts": {
+   "analytics": "PostHog",
+   "autocapture": "off",
+   "excluded data": "photos, locations"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-arabic-support": {
+  "facts": {
+   "arabic": "I18nManager.forceRTL",
+   "i18n library": "i18next",
+   "translations": "locales/ar.json"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-crash-reporting": {
+  "facts": {
+   "crash reporting": "Sentry React Native",
+   "source maps": "EAS build hook"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-design-tokens": {
+  "facts": {
+   "hex in components": "not allowed",
+   "primary green": "#2F6B3A",
+   "tokens file": "src/theme/tokens.ts"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-emulators": {
+  "facts": {
+   "auth emulator port": "9199",
+   "config": "firebase.json",
+   "firestore emulator port": "8181"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-feedback-ui-copy": {
+  "facts": {
+   "copy tone": "friendly, short",
+   "error messages": "no exclamation marks"
+  },
+  "folder": "fern-garden",
+  "type": "feedback"
+ },
+ "fern-firestore-region": {
+  "facts": {
+   "firestore location": "europe-west3 (Frankfurt)",
+   "reason": "EU data residency"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-images": {
+  "facts": {
+   "bucket": "plant-photos (Cloud Storage)",
+   "jpeg quality": "0.8",
+   "photo resize": "1600 px"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-light-sensor": {
+  "facts": {
+   "android": "ambient light sensor",
+   "ios": "manual picker",
+   "reason": "no public iOS API"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-node-version": {
+  "facts": {
+   "node version": "20",
+   "reason": "pinned Expo CLI fails on newer node"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-offline": {
+  "facts": {
+   "conflicts": "last-write-wins",
+   "offline storage": "expo-sqlite queue",
+   "sync": "when online"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-ota": {
+  "facts": {
+   "native changes": "store build",
+   "ota": "EAS Update production channel"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-plant-id": {
+  "facts": {
+   "cache": "by image hash",
+   "plant id": "third-party vision API",
+   "proxy": "Cloud Function identifyPlant"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-push": {
+  "facts": {
+   "reason": "avoid storing device tokens",
+   "remote push": "not used"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-push-conflict": {
+  "facts": {
+   "remote push": "used for community replies"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-release": {
+  "facts": {
+   "android": "internal testing track",
+   "build": "EAS",
+   "ios": "TestFlight",
+   "version file": "app.config.ts"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-security-rules": {
+  "facts": {
+   "check": "rules unit tests in CI",
+   "firestore rules": "every collection",
+   "rule": "request.auth.uid == ownerId"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-stack": {
+  "facts": {
+   "backend": "Firebase (Firestore + Cloud Functions)",
+   "framework": "React Native + Expo SDK 52",
+   "language": "TypeScript",
+   "server data": "TanStack Query",
+   "state": "Zustand"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-subscription": {
+  "facts": {
+   "entitlement": "premium",
+   "free tier limit": "15 plants",
+   "premium": "yearly via RevenueCat"
+  },
+  "folder": "fern-garden",
+  "superseded": {
+   "current": "15 plants",
+   "date": "2026-10-18",
+   "key": "free tier limit",
+   "old": "10 plants"
+  },
+  "type": "project"
+ },
+ "fern-tests": {
+  "facts": {
+   "e2e": "Maestro",
+   "flows dir": ".maestro/",
+   "unit tests": "Jest + RN Testing Library"
+  },
+  "folder": "fern-garden",
+  "type": "project"
+ },
+ "fern-watering-reminders": {
+  "facts": {
+   "default interval": "5 days",
+   "library": "expo-notifications",
+   "reminder type": "local notifications per plant"
+  },
+  "folder": "fern-garden",
+  "superseded": {
+   "current": "5 days",
+   "date": "2026-10-01",
+   "key": "default interval",
+   "old": "7 days"
+  },
+  "type": "project"
+ },
+ "harbor-arabic-invoices": {
+  "facts": {
+   "arabic invoices": "RTL via dir on root",
+   "numbers": "wrapped in bdi"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-backup": {
+  "facts": {
+   "backup method": "nightly pg_dump",
+   "destination": "S3-compatible bucket",
+   "restore drill": "quarterly",
+   "retention": "30 days"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-cache": {
+  "facts": {
+   "cached item": "dashboard totals",
+   "invalidation": "invoice paid",
+   "key": "dash:{agency_id}",
+   "ttl": "2 minutes"
+  },
+  "folder": "harbor-ledger",
+  "superseded": {
+   "current": "2 minutes",
+   "date": "2026-09-02",
+   "key": "ttl",
+   "old": "5 minutes"
+  },
+  "type": "project"
+ },
+ "harbor-celery-queue": {
+  "facts": {
+   "max tasks per child": "50",
+   "pdf worker concurrency": "2",
+   "queues": "default and pdf"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-client-contact": {
+  "facts": {
+   "client timezone": "UTC+3",
+   "contact channel": "Slack Connect",
+   "email use": "invoices only"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-currency": {
+  "facts": {
+   "amount storage": "integer cents + ISO currency",
+   "floats": "never",
+   "rounding": "half-even at display"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-db-port": {
+  "facts": {
+   "local postgres port": "5433",
+   "reason": "avoid clash with system postgres",
+   "start command": "docker compose up db"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-deploy": {
+  "facts": {
+   "deploy trigger": "tags v*",
+   "migration rule": "backwards compatible one release",
+   "rollback": "redeploy previous tag",
+   "steps": "migrate then restart gunicorn (systemd)"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-dev-server-port": {
+  "facts": {
+   "dev server port": "8020",
+   "why not 8000": "taken by another container"
+  },
+  "folder": "harbor-ledger",
+  "superseded": {
+   "current": "8020",
+   "date": "2026-10-12",
+   "key": "dev server port",
+   "old": "8010"
+  },
+  "type": "project"
+ },
+ "harbor-email": {
+  "facts": {
+   "bounces": "webhook marks undeliverable",
+   "email provider": "Postmark",
+   "invoice-sent template id": "3841207"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-feature-flags": {
+  "facts": {
+   "feature flag library": "django-waffle",
+   "flag prefix": "billing_",
+   "rollout": "one agency first"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-invoice-numbering": {
+  "facts": {
+   "gaps": "not allowed",
+   "invoice number format": "AGY-YYYY-NNNN",
+   "locking": "SELECT FOR UPDATE on counter row",
+   "scope": "per agency"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-lint": {
+  "facts": {
+   "alternative": "fix code or discuss rule",
+   "inline noqa": "not allowed"
+  },
+  "folder": "harbor-ledger",
+  "type": "feedback"
+ },
+ "harbor-pdf-rendering": {
+  "facts": {
+   "arabic font": "Noto Naskh",
+   "pdf library": "WeasyPrint",
+   "template": "same HTML as web view"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-pdf-template-review": {
+  "facts": {
+   "pdf template changes": "before/after PDF screenshots in the PR",
+   "reason": "two layout regressions reached a client"
+  },
+  "folder": "harbor-ledger",
+  "type": "feedback"
+ },
+ "harbor-python-version": {
+  "facts": {
+   "base image": "python:3.12-slim",
+   "python version": "3.12"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-python-version-old": {
+  "facts": {
+   "base image": "python:3.11-slim",
+   "python version": "3.11"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-recurring": {
+  "facts": {
+   "recurring generation time": "02:00 UTC",
+   "skip": "agencies with unpaid plan",
+   "task": "billing.tasks.generate_recurring"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-sentry": {
+  "facts": {
+   "error tracking": "Sentry",
+   "pii": "emails scrubbed",
+   "release": "git tag"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-stack": {
+  "facts": {
+   "database": "PostgreSQL 16",
+   "framework": "Django 5",
+   "frontend": "templates + htmx",
+   "hosting": "Hetzner VPS",
+   "jobs": "Celery + Redis"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-staging": {
+  "facts": {
+   "anonymiser": "scripts/anonymise.py",
+   "staging data": "anonymised, refreshed Monday"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-stripe": {
+  "facts": {
+   "idempotency": "by event id",
+   "payment provider": "Stripe Checkout",
+   "webhook path": "/billing/stripe/webhook",
+   "webhook verification": "signing secret"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-tenant-isolation": {
+  "facts": {
+   "enforced by": "TenantManager",
+   "raw sql": "add agency_id filter manually",
+   "tenant key": "agency_id",
+   "tests": "tests/test_tenancy.py"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-test-command": {
+  "facts": {
+   "coverage gate": "85%",
+   "requires": "docker postgres",
+   "test command": "pytest -n auto",
+   "test count": "about 900"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "harbor-vat-rules": {
+  "facts": {
+   "portugal rate": "23%",
+   "rates file": "billing/vat_rates.py",
+   "reverse charge condition": "valid VAT id",
+   "vies cache": "24 hours"
+  },
+  "folder": "harbor-ledger",
+  "type": "project"
+ },
+ "orbit-auth": {
+  "facts": {
+   "audience": "orbit",
+   "auth": "JWT via JWKS",
+   "clock skew": "30 seconds",
+   "jwks cache": "10 minutes"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-cors": {
+  "facts": {
+   "config var": "ALLOWED_ORIGINS",
+   "cors": "two dashboard origins only",
+   "wildcard": "rejected"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-dependency-updates": {
+  "facts": {
+   "dependency bot": "Renovate",
+   "grouping": "one PR, majors separate",
+   "schedule": "weekly Monday"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-deploy": {
+  "facts": {
+   "canary": "one machine, 2 minutes health",
+   "deploy": "fly deploy on merge to main",
+   "machines": "2",
+   "region": "Amsterdam"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-errors-format": {
+  "facts": {
+   "error format": "RFC 9457 problem details",
+   "go error strings": "never returned to clients"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-feedback-errors": {
+  "facts": {
+   "error wrapping": "%w with context",
+   "panics in handlers": "never"
+  },
+  "folder": "orbit-api",
+  "type": "feedback"
+ },
+ "orbit-go-version": {
+  "facts": {
+   "go version": "1.24"
+  },
+  "folder": "orbit-api",
+  "superseded": {
+   "current": "1.24",
+   "date": "2026-09-20",
+   "key": "go version",
+   "old": "1.23"
+  },
+  "type": "project"
+ },
+ "orbit-healthcheck": {
+  "facts": {
+   "503 when": "JWKS cache empty",
+   "liveness": "/healthz",
+   "readiness": "/readyz checks Redis and identity"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-lint": {
+  "facts": {
+   "config": ".golangci.yml",
+   "enabled": "errcheck, gosec",
+   "linter": "golangci-lint"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-load-test": {
+  "facts": {
+   "environment": "staging only",
+   "load tool": "k6",
+   "scripts": "loadtest/",
+   "target": "p95 < 120 ms at 500 rps"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-logging": {
+  "facts": {
+   "default level": "info",
+   "logger": "slog JSON",
+   "request bodies": "never logged"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-metrics": {
+  "facts": {
+   "exposure": "private network only",
+   "metrics port": "9091"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-openapi": {
+  "facts": {
+   "codegen": "oapi-codegen",
+   "order": "spec first",
+   "spec file": "api/openapi.yaml"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-port": {
+  "facts": {
+   "container port": "8080",
+   "local port": "7070",
+   "override": "PORT env var"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-port-conflict": {
+  "facts": {
+   "container port": "8080",
+   "local port": "7171"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-rate-limit": {
+  "facts": {
+   "429 header": "Retry-After",
+   "algorithm": "token bucket per API key",
+   "burst": "20",
+   "limit": "200 requests per minute",
+   "storage": "Redis"
+  },
+  "folder": "orbit-api",
+  "superseded": {
+   "current": "200 requests per minute",
+   "date": "2026-10-20",
+   "key": "limit",
+   "old": "100 requests per minute"
+  },
+  "type": "project"
+ },
+ "orbit-redis": {
+  "facts": {
+   "dev redis": "redis:7 container",
+   "production redis": "Upstash",
+   "tls": "required in production"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-secrets": {
+  "facts": {
+   "fly.toml": "no secrets",
+   "local": "direnv .env",
+   "production secrets": "fly secrets set"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-stack": {
+  "facts": {
+   "hosting": "Fly.io container",
+   "language": "Go 1.23",
+   "observability": "OpenTelemetry",
+   "router": "chi"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-tests": {
+  "facts": {
+   "integration requires": "docker compose stack",
+   "integration tag": "integration",
+   "test command": "go test -race ./..."
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-timeouts": {
+  "facts": {
+   "circuit breaker": "opens after 5 failures for 30 seconds",
+   "retry": "one, idempotent methods only",
+   "upstream timeout": "3 seconds"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-tracing-sample": {
+  "facts": {
+   "errors": "always sampled",
+   "production sampling": "10%",
+   "staging sampling": "100%"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "orbit-versioning": {
+  "facts": {
+   "api versions": "/v1 and /v2",
+   "header": "Sunset",
+   "v1 status": "frozen",
+   "v1 sunset": "March"
+  },
+  "folder": "orbit-api",
+  "type": "project"
+ },
+ "quill-analytics": {
+  "facts": {
+   "analytics": "Cloudflare Web Analytics",
+   "cookies": "none"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-ar-direction-ar": {
+  "facts": {
+   "arabic pages direction": "RTL",
+   "code blocks": "dir=ltr always"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-ar-glossary-ar": {
+  "facts": {
+   "glossary file": "glossary-ar.csv",
+   "new terms": "added before use",
+   "review": "monthly by translator"
+  },
+  "folder": "quill-docs",
+  "type": "reference"
+ },
+ "quill-arabic-font": {
+  "facts": {
+   "arabic font": "Noto Kufi Arabic",
+   "hosting": "self-hosted",
+   "loaded on": "/ar/ routes"
+  },
+  "folder": "quill-docs",
+  "superseded": {
+   "current": "Noto Kufi Arabic",
+   "date": "2026-07-15",
+   "key": "arabic font",
+   "old": "Harmattan Sans"
+  },
+  "type": "project"
+ },
+ "quill-client-review": {
+  "facts": {
+   "approval": "thumbs-up comment",
+   "review location": "PR preview link"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-code-samples": {
+  "facts": {
+   "code samples": "imported from samples/",
+   "testing": "CI runs against sandbox API"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-deploy": {
+  "facts": {
+   "deploy": "push to main",
+   "pr previews": "Cloudflare Pages preview URL"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-images": {
+  "facts": {
+   "alt text": "both languages",
+   "arabic screenshots": "from RTL build",
+   "screenshot format": "PNG under 200 KB"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-links-check": {
+  "facts": {
+   "external links": "weekly",
+   "fails on": "broken internal links",
+   "link checker": "lychee"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-node-version": {
+  "facts": {
+   "node version": "22"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-preview-port": {
+  "facts": {
+   "preview port": "4321"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-preview-port-conflict": {
+  "facts": {
+   "preview port": "4322"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-redirects": {
+  "facts": {
+   "published urls": "never delete",
+   "redirects file": "public/_redirects"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-search": {
+  "facts": {
+   "arabic": "own stemming setting",
+   "indexes": "one per language",
+   "search tool": "Pagefind"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-sidebar": {
+  "facts": {
+   "sidebar order": "astro.config.mjs"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-spellcheck": {
+  "facts": {
+   "arabic": "not checked",
+   "spellcheck": "cspell on English",
+   "word list": "cspell.json"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-stack": {
+  "facts": {
+   "framework": "Astro 5 + Starlight",
+   "hosting": "Cloudflare Pages",
+   "languages": "English and Arabic",
+   "search": "Pagefind"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-style-guide": {
+  "facts": {
+   "paragraphs": "one idea each",
+   "voice": "second person, present tense"
+  },
+  "folder": "quill-docs",
+  "type": "feedback"
+ },
+ "quill-tone-lookalike-a": {
+  "facts": {
+   "error pages": "brief apology + link to search"
+  },
+  "folder": "quill-docs",
+  "type": "feedback"
+ },
+ "quill-tone-lookalike-b": {
+  "facts": {
+   "release notes": "breaking changes first + migration guide links"
+  },
+  "folder": "quill-docs",
+  "type": "feedback"
+ },
+ "quill-translation-flow": {
+  "facts": {
+   "import script": "scripts/import-ar.mjs",
+   "missing strings": "English fallback, marker in preview",
+   "translation source": "client's translator, shared spreadsheet"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "quill-versioning": {
+  "facts": {
+   "v1 banner": "deprecation",
+   "versioning": "/v1/ and /v2/ folders"
+  },
+  "folder": "quill-docs",
+  "type": "project"
+ },
+ "reference-backup-policy": {
+  "facts": {
+   "last restore test": "September",
+   "local backup": "hourly Time Machine to external SSD",
+   "offsite backup": "nightly Backblaze B2"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-calendar": {
+  "facts": {
+   "booking": "Cal.com",
+   "slot length": "30 minutes"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-ci-buildkite": {
+  "facts": {
+   "ci service": "Buildkite",
+   "linux queue": "linux-arm",
+   "macos queue": "mac-xcode"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-ci-buildkite-old": {
+  "facts": {
+   "ci service": "Buildkite",
+   "linux queue": "linux-x86",
+   "macos queue": "mac-xcode"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-coworking-ar": {
+  "facts": {
+   "blocked port": "SSH 22, use 443 via proxy",
+   "coworking hours": "09:00-22:00",
+   "subscription": "monthly"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-dns-provider": {
+  "facts": {
+   "dns": "Cloudflare",
+   "registrar": "Porkbun",
+   "token location": "1Password, Cloudflare DNS"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-docker-desktop": {
+  "facts": {
+   "container runtime": "OrbStack"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-editor-setup": {
+  "facts": {
+   "config location": "dotfiles repo (stow)",
+   "editor": "Neovim",
+   "js formatter": "Prettier",
+   "python formatter": "Ruff"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-git-hosting": {
+  "facts": {
+   "client repos": "private",
+   "git hosting": "GitHub personal organisation"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-invoice-schedule": {
+  "facts": {
+   "hours tracking": "CSV per client",
+   "invoice date": "first working day of month",
+   "payment terms": "net 14"
+  },
+  "folder": "global",
+  "superseded": {
+   "current": "net 14",
+   "date": "2026-06-30",
+   "key": "payment terms",
+   "old": "net 30"
+  },
+  "type": "reference"
+ },
+ "reference-laptop": {
+  "facts": {
+   "laptop": "MacBook Air M2 2023, 24 GB",
+   "pi role": "Home Assistant",
+   "raspberry pi hostname": "pebble"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-monitor": {
+  "facts": {
+   "alerts": "email and ntfy",
+   "uptime monitoring": "Better Stack free tier"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-node-version": {
+  "facts": {
+   "default node": "24 LTS",
+   "node manager": "fnm",
+   "pin file": ".node-version"
+  },
+  "folder": "global",
+  "superseded": {
+   "current": "24 LTS",
+   "date": "2026-08-03",
+   "key": "default node",
+   "old": "22 LTS"
+  },
+  "type": "reference"
+ },
+ "reference-password-manager": {
+  "facts": {
+   "client vault": "Clients",
+   "env files": "commit .env.example only",
+   "script access": "op CLI",
+   "secrets store": "1Password"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-shell": {
+  "facts": {
+   "aliases": "gs gp gl",
+   "prompt": "starship",
+   "shell": "zsh"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-ssh-keys": {
+  "facts": {
+   "copying keys": "never",
+   "key type": "ed25519",
+   "naming": "id_ed25519_<host>"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "reference-timezone": {
+  "also": "Friday calls end by 20:00 Lisbon time",
+  "facts": {
+   "client timezones": "UTC+3 and UTC-5",
+   "cron timezone": "UTC",
+   "work hours": "19:00-23:00 Lisbon"
+  },
+  "folder": "global",
+  "type": "reference"
+ },
+ "tide-alerts": {
+  "facts": {
+   "failure alert": "client ops email + ntfy to phone",
+   "ntfy topic": "in 1Password"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-backtest-hours": {
+  "facts": {
+   "backtest": "not on production data during working hours"
+  },
+  "folder": "tidepool-ml",
+  "type": "feedback"
+ },
+ "tide-contract": {
+  "facts": {
+   "contract end": "end of June",
+   "new features": "billed separately"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-dashboard": {
+  "facts": {
+   "columns": "district_id, date, yhat, yhat_lower, yhat_upper",
+   "output table": "forecasts_daily"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-data-privacy": {
+  "facts": {
+   "allowed": "aggregated district data",
+   "raw meter data": "never on laptop"
+  },
+  "folder": "tidepool-ml",
+  "type": "feedback"
+ },
+ "tide-duckdb-version": {
+  "facts": {
+   "duckdb version": "1.2",
+   "reason": "S3 file format change"
+  },
+  "folder": "tidepool-ml",
+  "superseded": {
+   "current": "1.2",
+   "date": "2026-09-30",
+   "key": "duckdb version",
+   "old": "1.1"
+  },
+  "type": "project"
+ },
+ "tide-features": {
+  "facts": {
+   "calendar": "Portugal holidays",
+   "file": "tidepool/features.py",
+   "lags": "1, 7, 28 days",
+   "weather": "temperature forecast"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-gpu": {
+  "facts": {
+   "gpu": "not needed",
+   "training time": "under 20 minutes on 4 vCPUs"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-holiday-source": {
+  "facts": {
+   "holiday source": "python-holidays",
+   "subdivision": "PT 11 Lisbon"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-lightgbm-params": {
+  "facts": {
+   "learning rate": "0.03",
+   "num_leaves": "63",
+   "trees": "600"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-logging": {
+  "facts": {
+   "logs": "Prefect Cloud",
+   "retention": "7 days"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-metric": {
+  "facts": {
+   "acceptance": "under 8%",
+   "backtest": "12 rolling monthly folds",
+   "metric": "MAPE per district"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-mlflow-port": {
+  "facts": {
+   "access": "SSH tunnel",
+   "mlflow port": "5055"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-notebooks": {
+  "facts": {
+   "notebooks": "exploration only",
+   "pipeline imports": "never from notebooks"
+  },
+  "folder": "tidepool-ml",
+  "type": "feedback"
+ },
+ "tide-retrain": {
+  "facts": {
+   "promotion rule": "beat current model on last 4 folds",
+   "registry": "MLflow",
+   "retrain": "every Sunday"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-schedule": {
+  "facts": {
+   "deadline": "07:00",
+   "forecast run time": "04:45 UTC",
+   "reason": "client dashboard refresh"
+  },
+  "folder": "tidepool-ml",
+  "superseded": {
+   "current": "04:45 UTC",
+   "date": "2026-10-05",
+   "key": "forecast run time",
+   "old": "05:30 UTC"
+  },
+  "type": "project"
+ },
+ "tide-seed": {
+  "facts": {
+   "random seed": "1234"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-stack": {
+  "facts": {
+   "data": "DuckDB files on S3",
+   "env tool": "uv",
+   "model": "LightGBM",
+   "orchestrator": "Prefect 3",
+   "python": "3.12"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-tests-before-push": {
+  "facts": {
+   "before push": "unit tests"
+  },
+  "folder": "tidepool-ml",
+  "type": "feedback"
+ },
+ "tide-unit-tests-conflict": {
+  "facts": {
+   "before push": "skip unit tests, CI runs them"
+  },
+  "folder": "tidepool-ml",
+  "type": "feedback"
+ },
+ "tide-uv": {
+  "facts": {
+   "lock file": "uv.lock committed",
+   "setup": "uv sync",
+   "tests": "uv run pytest"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "tide-weather-api": {
+  "facts": {
+   "fetch": "once daily, cached",
+   "weather api": "Open-Meteo"
+  },
+  "folder": "tidepool-ml",
+  "type": "project"
+ },
+ "user-health-breaks": {
+  "facts": {
+   "breaks": "10 minutes every hour",
+   "reason": "wrist strain"
+  },
+  "folder": "global",
+  "type": "user"
+ },
+ "user-learning-rust": {
+  "facts": {
+   "learning": "Rust",
+   "strong languages": "Go and Python",
+   "wants": "step-by-step ownership error explanations"
+  },
+  "folder": "global",
+  "type": "user"
+ },
+ "user-bio-tamsin": {
+  "facts": {
+   "answer style": "short, concrete commands",
+   "city": "Lisbon",
+   "project count": "5",
+   "role": "freelance full-stack developer"
+  },
+  "folder": "global",
+  "type": "user"
+ }
+}

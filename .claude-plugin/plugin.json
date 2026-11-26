@@ -1,0 +1,26 @@
+{
+  "name": "keepsake",
+  "description": "Local, private, human-approved long-term memory for Claude Code: plain markdown notes found by meaning and keywords on your machine, injected only when they clearly matter, and never written without your own decision.",
+  "author": {
+    "name": "keepsake contributors"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "memory",
+    "recall",
+    "local",
+    "privacy",
+    "hooks",
+    "obsidian"
+  ],
+  "mcpServers": {
+    "keepsake": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${CLAUDE_PLUGIN_ROOT}/mind.py",
+        "mcp"
+      ]
+    }
+  }
+}

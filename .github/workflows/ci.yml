@@ -1,0 +1,73 @@
+# Run the test suites on GitHub-hosted runners: Ubuntu, macOS and Windows, Python 3.9 and 3.12.
+# For the PUBLIC keepsake repo only: a public repo runs strangers' PR code, so it never uses self-hosted runners.
+# Every job is skipped in a private repository.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  posix:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (2026-10-22)
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: check.sh (every suite and the guard tests, under a throwaway HOME, with the temp-leak check)
+        run: |
+          python3 --version
+          sh check.sh
+
+  windows:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (2026-10-22)
+        with:
+          python-version: ${{ matrix.python }}
+
+      # check.sh is POSIX sh. Here every Python suite it lists runs the same way (python -I, a throwaway HOME and
+      # USERPROFILE, no MIND_* variables); not here: the shell guard tests (test_guard.sh) and the temp-leak check.
+      - name: Python suites
+        shell: pwsh
+        run: |
+          python --version
+          $h = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'home')
+          $env:HOME = $h.FullName; $env:USERPROFILE = $h.FullName
+          Remove-Item Env:MIND_CONFIG, Env:MIND_DATA_DIR, Env:MIND_STATE_DIR -ErrorAction SilentlyContinue
+          $failed = @()
+          foreach ($t in 'test_mind', 'test_mindex', 'test_mcapture', 'test_phase_a', 'test_serve', 'test_config',
+                         'test_platform', 'test_guard', 'test_version', 'test_plugin', 'test_install', 'test_mcp',
+                         'test_approved', 'test_bench', 'test_offload', 'test_tools', 'test_make_public') {
+            Write-Output "== $t"
+            python -I "$t.py"
+            if ($LASTEXITCODE -ne 0) { $failed += $t }
+          }
+          if ($failed.Count -gt 0) { throw "failed: $($failed -join ', ')" }

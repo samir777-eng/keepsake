@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run every suite; exit non-zero if any fails. Use before each commit: ./check.sh && git commit ...
+# Suites run under a throwaway HOME with no MIND_* variables, so no test can lean on the owner's real config or data.
+# Each suite also gets its own empty TMPDIR; anything left in it after the suite exits (temp dirs, files) fails the run.
+cd "$(dirname "$0")" || exit 1
+rc=0
+th=$(mktemp -d) || exit 1
+t=
+trap 'rm -rf "$th" "$t"' EXIT
+leak() {  # name dir: fail if the suite left anything in its TMPDIR
+  n=$(find "$2" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+  [ "$n" = 0 ] || { echo "$1: LEAK $n temp entries left behind"; find "$2" -mindepth 1 -maxdepth 1 | head -5 | sed "s|^|  |"; rc=1; }
+  rm -rf "$2"
+}
+for f in test_mind test_mindex test_mcapture test_phase_a test_serve test_config test_platform test_guard test_version test_plugin test_install test_mcp test_approved test_bench test_offload test_tools test_make_public; do
+  t=$(mktemp -d /tmp/ks.XXXXXX) || exit 1  # a short folder; the pointer tests build their own long note paths, so nothing depends on it
+  out=$(env -u MIND_CONFIG -u MIND_DATA_DIR -u MIND_STATE_DIR HOME="$th" TMPDIR="$t/" python3 -I "$f.py" </dev/null 2>&1); echo "$out" | tail -1 | sed "s/^/$f: /"
+  echo "$out" | tail -1 | grep -q '^OK' || rc=1
+  leak "$f" "$t"
+done
+for g in guard.sh guard.py; do
+  t=$(mktemp -d /tmp/ks.XXXXXX) || exit 1
+  env -u MIND_CONFIG -u MIND_DATA_DIR -u MIND_STATE_DIR HOME="$th" TMPDIR="$t/" sh test_guard.sh "$g" || rc=1
+  leak "test_guard.sh $g" "$t"
+done
+exit $rc

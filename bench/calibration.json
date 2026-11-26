@@ -1,0 +1,962 @@
+[
+ {
+  "prompt": "fix the failing test in tests/test_invoices.py, it started after my last change",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "refactor the InvoiceDetailView so the template logic moves into the model",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "explain this stack trace from the celery worker log",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "write a migration that adds a notes text field to Client",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "commit these changes and push the branch",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "why does the htmx swap on the client list replace the whole page?",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "rename the helper format_money to render_amount everywhere",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "add type hints to billing/services.py",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "the admin page for agencies is slow, can you look at the queryset?",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "write a factory for the Payment model in the test fixtures",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "this template throws a NoReverseMatch, what's wrong with the url name?",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "split views.py into a views package, one module per resource",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "add pagination to the invoice list page, 25 per row set",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "run the linter and fix whatever it reports in billing/",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "what does this select_related call actually save us here?",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "make the date filter on the reports page keep its value after submit",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "open a pull request for this branch with a short summary",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "there's a circular import between billing and clients, untangle it",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "add a management command that prints overdue invoices",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "why is this Django form not showing validation errors?",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "squash the typo fixes into one commit message suggestion",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "write a docstring for the InvoiceService.finalize method",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "convert this function-based view to a class-based one",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "check whether the settings module reads DEBUG from the environment",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "add a test that an agency user cannot open another agency's invoice detail page",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "the recurring invoice task generated duplicates last night, help me trace it",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "draft the Postmark template variables for the overdue reminder email",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "update the VAT table for Spain in the rates module",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "the Stripe webhook test fixture is outdated, regenerate it from a real event",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "make the PDF footer show the agency's IBAN in Arabic layout too",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "write a celery task that retries the PDF render if WeasyPrint times out",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "the invoice counter row is a bottleneck, profile the lock wait time",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "add a waffle switch check around the new payments page",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "backfill currency codes on old invoices with a data migration",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "the pg_dump cron failed on the VPS, read the log with me",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "add Sentry breadcrumbs around the checkout redirect",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "scrub phone numbers too in the staging anonymiser",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "show the dashboard totals with a loading spinner while htmx fetches them",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "اكتب اختبارًا يتحقق من عدم وجود فجوات في أرقام الفواتير",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "عدل قالب الفاتورة العربي عشان العنوان يظهر صح",
+  "project": "harbor-ledger"
+ },
+ {
+  "prompt": "fix the race the -race flag found in the handler test",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "refactor the user handler to take a service interface",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "explain this panic stack trace from the staging logs",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "add a table-driven test for the parseLimit function",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "commit and push, message about the pagination fix",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "why is chi not matching my route with a trailing slash?",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "rename the package util to httputil and fix imports",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "go vet is warning about a copied lock, what does it mean?",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "write a middleware that adds a request id to the context",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "the build fails on CI with a missing go.sum entry",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "simplify this nested if err != nil chain",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "add context cancellation to the long-running export call",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "this goroutine leaks in the test, help me find where",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "generate mocks for the Store interface",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "open a PR for the projects endpoint with a description",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "the json tag on this struct field is ignored, why?",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "benchmark the serializer and tell me where allocations come from",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "make the config loader fail fast on missing env vars",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "write a small example for the README showing a curl call",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "the docker compose stack won't start redis, read the error",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "replace the hand-rolled retry loop with a helper",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "add godoc comments to the exported types in api/",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "how do I table-test a handler that writes to http.ResponseWriter?",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "tidy up go.mod after removing the old client",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "add a test for the token bucket so a burst of requests gets a 429",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "the JWKS fetch fails on staging after a key rotation, debug it with me",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "regenerate the server stubs after I edited the spec",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "add a span attribute with the API key id to the rate limiter",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "write a k6 scenario for the search endpoint",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "the Sunset header is missing on some v1 routes, find them",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "wire the circuit breaker around the identity service client",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "gosec flags a weak random number generator in tokens.go",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "add the second dashboard origin to the CORS config for staging",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "set a fly secret for the new webhook signing key",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "log the upstream latency at debug level without the body",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "make /readyz report which dependency is failing",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "bump the Renovate config to ignore the experimental otel packages",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "translate the problem details title strings into constants",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "اشرح لي الخطأ ده في الـ middleware بتاع الـ auth",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "اكتب اختبار تكامل لنقطة النهاية الجديدة الخاصة بالمشاريع",
+  "project": "orbit-api"
+ },
+ {
+  "prompt": "fix the failing jest test for the PlantCard component",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "refactor the AddPlant screen into smaller components",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "explain this red screen error from Expo",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the FlatList re-renders every item when I toggle one, why?",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "commit and push the onboarding changes",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "write a Zustand slice for the selected garden",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "rename usePlantList to usePlants across the app",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "this TanStack Query mutation doesn't invalidate the list, fix it",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "add a skeleton loader to the plant detail screen",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "TypeScript complains about the navigation param types, help",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "write a Firestore data migration script that adds a nickname field to plants",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the keyboard covers the input on Android, how do I fix it?",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "open a PR for the plant search feature",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "convert this class component to a function with hooks",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "add a pull-to-refresh to the garden list",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "why does the image picker crash on the simulator?",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "extract the date formatting into a util and test it",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the bottom tab icons look blurry, check the asset sizes",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "add an empty state illustration to the garden screen",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "write a Maestro flow for the add plant happy path",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "memoize the expensive sort in the plant list",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "clean up unused imports across src/screens",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the splash screen flickers on cold start, investigate",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "update the Expo config for the new app icon",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the offline queue replayed the same edit twice, debug it with me",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "add an accessibilityLabel to every button in the care log screen",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "make the identifyPlant cloud function return a confidence score",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the Arabic layout puts the back arrow on the wrong side",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "write Firestore rules for the new careLogs collection and a test that another user is denied",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "send a PostHog event when someone finishes onboarding, no photo data",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the Sentry release isn't matching the EAS build, check the hook",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "add the premium badge for users with the RevenueCat entitlement",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "schedule a local reminder when a plant is added with a custom interval",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "replace the hardcoded hex in the header with a theme token",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "the light meter reading on Android jumps around, smooth it",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "push an OTA update to the production channel for the copy fix",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "compress the plant photo before upload, it's too slow on 4G",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "add ar.json strings for the settings screen",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "صلح ترتيب العناصر في شاشة النبات لما اللغة عربي",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "اكتب رسالة خطأ ودية لما رفع الصورة يفشل",
+  "project": "fern-garden"
+ },
+ {
+  "prompt": "fix the broken build after the Astro upgrade",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "refactor the Callout component to accept a type prop",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "explain this MDX parse error on the quickstart page",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "commit and push the new authentication guide",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add a new page for webhooks under the API section",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the table on the pricing page overflows on mobile",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "rename the folder guides/setup to guides/getting-started",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "write a component that renders a tabbed code example",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the frontmatter title is not showing in the browser tab",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "open a PR with the rate limiting docs changes",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "why does the dev server not hot reload my MDX edits?",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add a heading anchor link icon to h2 and h3",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "proofread the errors reference page for typos",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "split the long authentication page into two pages",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add a table of request parameters for the list endpoint",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the dark mode code block colors are hard to read",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "write a short intro paragraph for the SDK overview",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "lint the markdown files and fix heading levels",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "convert this HTML table to markdown",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add a note about pagination to the list endpoints page",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the image on the overview page is blurry at 2x, swap it",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "check the docs build output size",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "update the Starlight social links in the config",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "move the changelog to its own top-level section",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the Arabic version of the quickstart is missing two paragraphs",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add a lychee exclusion for the sandbox URL that rate limits us",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "regenerate the Arabic screenshots from the RTL build",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "run the translation import script for the new spreadsheet rows",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add the new term webhook to the Arabic glossary",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the Pagefind index for Arabic returns nothing for plural words",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add a redirect for the renamed authentication page",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the code sample for creating a project fails in CI against the sandbox",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "write the v1 deprecation banner text",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add cspell words for the new SDK method names",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "the preview link on the PR shows an old build, why?",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "add alt text in both languages to the architecture diagram",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "self-host the Arabic font files and preload them on /ar/",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "صحح اتجاه الجدول في صفحة الأسعار العربي",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "راجع ترجمة صفحة البدء السريع إلى العربية",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "check the docs pages render correctly in Safari",
+  "project": "quill-docs"
+ },
+ {
+  "prompt": "fix the failing pytest for the feature builder",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "refactor the training script into smaller functions",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "explain this pandas SettingWithCopyWarning I keep getting",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "commit and push the backtest changes",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the Prefect flow run is stuck in pending, what should I check?",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "write a test for the rolling fold splitter",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "rename the column consumption_m3 to demand_m3 across the pipeline",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "vectorize this loop over districts",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "add type hints to tidepool/train.py",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the DuckDB query is slow on the full year, look at the plan",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "open a PR for the new evaluation report",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "plot actual vs predicted for district 12",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "why does uv lock change every time I sync?",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "add logging to the data loading step",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the parquet file has mixed dtypes in one column, clean it",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "write a CLI entry point for running a single backtest",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "explain what this LightGBM warning about min_data_in_leaf means",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "cache the expensive feature computation between runs",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the S3 read fails with a credentials error on my laptop",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "add a docstring to the forecast writer",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "refactor the config into a dataclass",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "pytest is picking up the notebooks folder, exclude it",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "make the plots use the same color per district",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "clean up the old experiment scripts in scratch/",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the backtest MAPE jumped for two districts, help me dig in",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "add the new Portuguese holiday to the calendar features test",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "write the forecasts_daily upsert so reruns don't duplicate rows",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "register the new model in MLflow but don't promote it yet",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the Open-Meteo cache file is stale, why didn't it refresh?",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "add a 14-day lag and compare the backtest",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "send a ntfy test message from the failure hook",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the Sunday retrain flow took twice as long, profile it",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "move the feature code out of the notebook into tidepool/features.py",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "pin duckdb in pyproject and regenerate the lock",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "check the forecast flow finished before the dashboard refresh today",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "aggregate the meter data per district on the server before export",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "tune num_leaves on the last four folds only",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "اشرح لي ليه الـ MAPE عالي في المنطقة دي",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "اكتب اختبار للـ features الخاصة بالإجازات",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "the yhat_lower column is above yhat for some rows, find the bug",
+  "project": "tidepool-ml"
+ },
+ {
+  "prompt": "set up a new python project skeleton with a pyproject",
+  "project": ""
+ },
+ {
+  "prompt": "explain this zsh error when I source my dotfiles",
+  "project": ""
+ },
+ {
+  "prompt": "write a shell function that opens the current repo on GitHub",
+  "project": ""
+ },
+ {
+  "prompt": "my brew upgrade broke something, help me read the error",
+  "project": ""
+ },
+ {
+  "prompt": "what's a clean way to structure a monorepo for two small apps?",
+  "project": ""
+ },
+ {
+  "prompt": "commit and push my dotfiles changes",
+  "project": ""
+ },
+ {
+  "prompt": "write a small script that renames screenshots by date",
+  "project": ""
+ },
+ {
+  "prompt": "help me draft a short status update for a client",
+  "project": ""
+ },
+ {
+  "prompt": "write a cron line that runs a script every weekday at 8",
+  "project": ""
+ },
+ {
+  "prompt": "explain what this nginx config block does",
+  "project": ""
+ },
+ {
+  "prompt": "compare SQLite and Postgres for a small side project",
+  "project": ""
+ },
+ {
+  "prompt": "write a makefile with test, lint and run targets",
+  "project": ""
+ },
+ {
+  "prompt": "my ssh config has too many hosts, help me tidy it",
+  "project": ""
+ },
+ {
+  "prompt": "draft an email asking a client for missing requirements",
+  "project": ""
+ },
+ {
+  "prompt": "what's the difference between these two git log outputs?",
+  "project": ""
+ },
+ {
+  "prompt": "set up a Buildkite pipeline that runs the tests on every push",
+  "project": ""
+ },
+ {
+  "prompt": "write a python script that sums hours from a CSV",
+  "project": ""
+ },
+ {
+  "prompt": "help me plan my week across the five projects",
+  "project": ""
+ },
+ {
+  "prompt": "explain this Docker build cache miss",
+  "project": ""
+ },
+ {
+  "prompt": "generate a .gitignore for a Python and Node repo",
+  "project": ""
+ },
+ {
+  "prompt": "summarize this long GitHub issue thread for me",
+  "project": ""
+ },
+ {
+  "prompt": "my neovim LSP is not attaching to Go files, help",
+  "project": ""
+ },
+ {
+  "prompt": "write a quick quote for a two-week fixed-scope job",
+  "project": ""
+ },
+ {
+  "prompt": "check this regex for matching invoice ids",
+  "project": ""
+ },
+ {
+  "prompt": "rotate the Cloudflare API token and update the script that uses it",
+  "project": ""
+ },
+ {
+  "prompt": "add the staging site as a new monitor in Better Stack",
+  "project": ""
+ },
+ {
+  "prompt": "write a stow package for my starship config",
+  "project": ""
+ },
+ {
+  "prompt": "my Time Machine backup has not run for two days, check it",
+  "project": ""
+ },
+ {
+  "prompt": "set up a new ed25519 key for the pebble Raspberry Pi",
+  "project": ""
+ },
+ {
+  "prompt": "draft the monthly invoice CSV summary for the agency client",
+  "project": ""
+ },
+ {
+  "prompt": "move the op CLI lookups in my scripts to one helper",
+  "project": ""
+ },
+ {
+  "prompt": "the Buildkite agent on the linux-arm queue is not picking up jobs, check it",
+  "project": ""
+ },
+ {
+  "prompt": "write notes for today's call with the docs client",
+  "project": ""
+ },
+ {
+  "prompt": "set up fnm completion in zsh",
+  "project": ""
+ },
+ {
+  "prompt": "help me explain Rust lifetimes with a tiny example",
+  "project": ""
+ },
+ {
+  "prompt": "configure OrbStack to start at login",
+  "project": ""
+ },
+ {
+  "prompt": "اكتب لي ملخص قصير لاجتماع النهارده",
+  "project": ""
+ },
+ {
+  "prompt": "ساعدني في ترتيب مهام هذا الأسبوع",
+  "project": ""
+ },
+ {
+  "prompt": "write an ntfy curl command for a test alert",
+  "project": ""
+ },
+ {
+  "prompt": "I need a checklist for onboarding a new freelance client",
+  "project": ""
+ }
+]

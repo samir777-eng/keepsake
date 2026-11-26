@@ -1,0 +1,24 @@
+# Memory
+
+- [fern-accessibility](fern-accessibility.md) — In fern-garden every touchable needs an accessibilityLabel and a 44 point minimum target
+- [fern-analytics](fern-analytics.md) — fern-garden analytics use PostHog with autocapture off; only named events are sent
+- [fern-arabic-support](fern-arabic-support.md) — fern-garden supports Arabic with I18nManager.forceRTL and translations in locales/ar.json
+- [fern-crash-reporting](fern-crash-reporting.md) — Crashes are reported with Sentry for React Native; source maps uploaded by EAS build hook
+- [fern-design-tokens](fern-design-tokens.md) — Colours and spacing come from tokens in src/theme/tokens.ts; no hex values in components
+- [fern-emulators](fern-emulators.md) — fern-garden local development uses the Firebase emulators: Firestore on port 8181 and Auth on port 9199
+- [fern-feedback-ui-copy](fern-feedback-ui-copy.md) — fern-garden UI copy is friendly and short; no exclamation marks in error messages
+- [fern-firestore-region](fern-firestore-region.md) — The fern-garden Firestore database is in the europe-west3 (Frankfurt) location
+- [fern-images](fern-images.md) — Plant photos are resized to 1600 px on device before upload to the Cloud Storage bucket plant-photos
+- [fern-light-sensor](fern-light-sensor.md) — The light-level feature reads the ambient light sensor on Android only; iOS shows a manual picker
+- [fern-node-version](fern-node-version.md) — fern-garden needs Node 20 because the Expo CLI version pinned there fails on newer Node
+- [fern-offline](fern-offline.md) — fern-garden works offline: watering logs queue in SQLite and sync when the connection returns
+- [fern-ota](fern-ota.md) — Over-the-air updates use EAS Update on the production channel; native changes need a store build
+- [fern-plant-id](fern-plant-id.md) — Plant identification calls a third-party vision API through the identifyPlant Cloud Function so the key never ships in the app
+- [fern-push](fern-push.md) — Remote push notifications are not used; only local reminders
+- [fern-push-conflict](fern-push-conflict.md) — Remote push notifications are used for community replies
+- [fern-release](fern-release.md) — fern-garden builds with EAS; iOS goes to TestFlight and Android to the internal testing track
+- [fern-security-rules](fern-security-rules.md) — Every fern-garden Firestore collection has security rules that require request.auth.uid to equal the document's ownerId
+- [fern-stack](fern-stack.md) — fern-garden is a React Native plant-care app built with Expo SDK 52 and TypeScript, backed by Firebase
+- [fern-subscription](fern-subscription.md) — Premium is a yearly subscription through RevenueCat; free tier allows 10 plants
+- [fern-tests](fern-tests.md) — fern-garden unit tests use Jest with React Native Testing Library; end-to-end uses Maestro flows
+- [fern-watering-reminders](fern-watering-reminders.md) — Watering reminders are local notifications scheduled per plant; the default interval is 7 days

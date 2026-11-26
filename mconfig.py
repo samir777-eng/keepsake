@@ -1,0 +1,321 @@
+"""mconfig: where mind keeps its settings and data, read in one place. Stdlib only; imports nothing of mind.
+
+  data dir     env MIND_DATA_DIR, else "data_dir" in a config file named by MIND_CONFIG, else ~/.claude/mind when
+               it already holds data (config.json or index.db: the first install keeps working unchanged), else
+               ~/.claude/keepsake (a new install). Never the plugin's CLAUDE_PLUGIN_DATA: Claude Code deletes that
+               folder when the plugin is uninstalled. index.db, inbox.json and state/ live here (MIND_STATE_DIR still
+               overrides state/ alone).
+  config file  env MIND_CONFIG, else <data dir>/config.json. Missing or unreadable = {} (defaults apply).
+
+Every key is optional; `mind init` writes them all. Keys the file leaves out take GENERIC_DEFAULTS, whatever the data
+dir: no personal value ships in the code (a first install keeps its own values by writing them in its config.json).
+"""
+import json, os, re, unicodedata
+from pathlib import Path
+
+GENERIC_DEFAULTS = {
+    "user_name": "the user",
+    "memory_root": "~/.claude/projects",
+    "project_roots": [],
+    "vault": None,  # Obsidian vault module off
+    "journal": None,  # no journal folder
+    "backup": None,  # no private git backup
+    "pronoun": "they",  # he / she / they: wording of the extractor prompt and the guard
+    "example_project": "my-app",  # the project folder name used in examples (prompt, inbox page)
+}
+PRONOUNS = {"he": ("he", "his", "types", "clicks"), "she": ("she", "her", "types", "clicks"),
+            "they": ("they", "their", "type", "click")}
+EXAMPLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
+KEYS = tuple(GENERIC_DEFAULTS)
+OPTIONAL_PATHS = ("vault", "journal", "backup")  # null (or "") switches the feature off
+NAME_MAX = 40
+_BAD_NAME = re.compile(r"[\"`<>{}\\\[\]()*#]")
+_ROLE_NAMES = {"assistant", "user", "system", "human", "tool"}
+_ROLE_PREFIX = re.compile(r"^\s*(?:assistant|user|system|human|tool)\s*:", re.I)
+_JOINERS = {"\u200c", "\u200d"}  # ZWNJ / ZWJ are part of Persian and other spellings
+
+
+def _expand(p):
+    return Path(os.path.expanduser(str(p)))
+
+
+def legacy_data_dir():
+    return Path.home() / ".claude/mind"
+
+
+def new_data_dir():
+    return Path.home() / ".claude/keepsake"
+
+
+def legacy_in_use():
+    """The first install's folder already holds data (a config file or an index), not only a copy of the code."""
+    d = legacy_data_dir()
+    return (d / "config.json").is_file() or (d / "index.db").is_file()
+
+
+def default_data_dir():
+    return legacy_data_dir() if legacy_in_use() else new_data_dir()
+
+
+def default_values():
+    """The values every key the config file leaves out takes: always GENERIC_DEFAULTS."""
+    return GENERIC_DEFAULTS
+
+
+def config_path():
+    if os.environ.get("MIND_CONFIG"):
+        return _expand(os.environ["MIND_CONFIG"])
+    return (_expand(os.environ["MIND_DATA_DIR"]) if os.environ.get("MIND_DATA_DIR") else default_data_dir()) / "config.json"
+
+
+def read_file(path=None):
+    """The raw config file as a dict; {} when it is missing, unreadable or not a JSON object."""
+    try:
+        data = json.loads(Path(path or config_path()).read_text())
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def data_dir(raw=None):
+    if os.environ.get("MIND_DATA_DIR"):
+        return _expand(os.environ["MIND_DATA_DIR"])
+    raw = read_file() if raw is None else raw
+    if os.environ.get("MIND_CONFIG") and isinstance(raw.get("data_dir"), str) and raw["data_dir"].strip():
+        return _expand(raw["data_dir"])  # only a config file outside the data dir can move it
+    return default_data_dir()
+
+
+def state_dir():
+    return _expand(os.environ["MIND_STATE_DIR"]) if os.environ.get("MIND_STATE_DIR") else data_dir() / "state"
+
+
+def name_ok(v):
+    """user_name goes into the extractor prompt, dialogs and the guard's JSON: one short line; no control, format,
+    line or paragraph separator characters (ZWNJ/ZWJ allowed); no quotes, markup or brackets; not a chat role; no
+    injected-instruction phrase."""
+    if not isinstance(v, str) or _BAD_NAME.search(v):
+        return False
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") and c not in _JOINERS for c in v):
+        return False
+    v = " ".join(v.split())
+    if not v or len(v) > NAME_MAX or v.lower() in _ROLE_NAMES or _ROLE_PREFIX.match(v):
+        return False
+    import mind  # INJECTION lives there; mind imports mconfig only inside functions
+    return not mind.INJECTION.search(v)
+
+
+def _name(v, default):
+    return " ".join(v.split()) if name_ok(v) else default
+
+
+def _path_ok(v):
+    return isinstance(v, str) and bool(v.strip()) and "\x00" not in v
+
+
+def _recall_ok(k, v):
+    """A recall setting must have the type of its default in RECALL_DEFAULTS (int, float, str or bool)."""
+    if k == "agent_prompt_memory":
+        return isinstance(v, bool)
+    if k not in RECALL_DEFAULTS:
+        return True  # unknown keys are ignored by recall
+    if k in _RECALL_CHOICES:
+        return isinstance(v, str) and v in _RECALL_CHOICES[k]
+    want = RECALL_DEFAULTS[k]
+    if isinstance(want, bool):
+        return isinstance(v, bool)
+    if isinstance(want, int) and not (isinstance(v, int) and not isinstance(v, bool)):
+        return False
+    if isinstance(want, float) and (not isinstance(v, (int, float)) or isinstance(v, bool)):
+        return False
+    if isinstance(want, (int, float)):
+        lo, hi, lo_open = _RECALL_RANGES.get(k, (None, None, False))
+        return ((lo is None or (v > lo if lo_open else v >= lo)) and (hi is None or v <= hi))
+    return isinstance(v, type(want))
+
+
+# Recall settings (config "recall": {...}) and their defaults; mindex uses this dict. Kept here, not imported from
+# mindex, so mconfig loads without the rest of mind (guard.sh runs it under the system Python 3.9).
+RECALL_DEFAULTS = {"max_notes": 2, "min_prompt_words": 4, "gate_mode": "pct", "top": 10,
+            "bm25_min_alone": 14.0,  # retired in B5 (the keyword gate below replaced it); still accepted in old configs
+            "other_project_margin": 0.10,  # session in project A, note from project B: 5 judged injections, 0 useful (2026-11-22)
+            "outside_margin": 0.05,  # session outside every project (outside_project_ok, chosen on eval dev)
+            "rel_margin": 0.01,
+            "z_min": 3.0,  # the note must stand out from all notes for this prompt (eval/stand_out.py, chosen on dev)
+            "session_token_budget": 1500,  # approx tokens (chars/4) recall may inject into one session's main context
+            # PreToolUse(Agent): full text of the standing rules whose cosine with the task prompt clears the bar;
+            # chosen on the dev half of 80 judge-labelled subagent prompts (2026-11-23)
+            "agent_rules_min_cos": 0.48, "agent_rules_max": 2,
+            # Keyword-only recall (no vector hits: no embed_model, Ollama down, no vectors yet); B5, eval/gate_bm25.py,
+            # chosen on the dev half. A note fires when it is in the top 10 lexical hits, its BM25 is above
+            # max(bm25_gate_floor, its own bm25_gate_pct percentile vs other projects' past prompts) and its z over all
+            # indexed notes (non-matching = 0; capped at 0.9 x sqrt(N-1) for tiny corpora) is >= bm25_z_min; a 2nd note
+            # must score >= bm25_rel x the best. A note not calibrated yet fires only as top-1 with BM25 >=
+            # bm25_fallback_k x sqrt(query tokens).
+            # bm25_gate_floor applies from 13 notes up; below, it and the fallback bar shrink (mindex.keyword_floor_scale)
+            "bm25_gate_pct": 0.98, "bm25_gate_floor": 8.0, "bm25_z_min": 3.0, "bm25_rel": 0.7, "bm25_fallback_k": 5.0,
+            # session in project A, note from project B: BM25 above its gate x 3. Not measurable on the dev half (no
+            # session projects); set from one judge pass on 99 held-out prompts with session projects: other-project
+            # notes were the main wrong injections; 2.0 cut wrong 24% -> 18% and lost no useful note (judged, not held-out)
+            "bm25_other_project_margin": 2.0,
+            # session outside every project, lone note of a project (no sibling in the top 10, project not named):
+            # BM25 above its gate x (1 + this). 0.0 was chosen on dev (0.25 and 0.5 each lost a dev hit).
+            "bm25_outside_margin": 0.0,
+            # B9 spike (bench/B9-SPIKE.md): candidate harm-cutting rules applied after the gate (mindex.harm_rules).
+            # Every one is OFF at its default (0), so recall behaves exactly as before; nothing here is shipped on.
+            # coverage = share of the prompt's IDF weight (its distinct index words, BM25's idf over this index; a word
+            # no note contains weighs most) that the note contains (title, description or body).
+            "bm25_min_coverage": 0.0, "bm25_second_coverage": 0.0, "bm25_min_gap": 0.0,  # keyword-only path
+            "min_coverage": 0.0, "second_coverage": 0.0, "lex_agree_top": 0,  # meaning + keywords path
+            # B11: flag a shown note whose cited file is gone ("missing"), or also newer than the note's last check
+            # ("changed"); "off" = the old "mentions a missing path" mark only. Default "missing": the owner's choice
+            # on b11-verify.html, 2026-11-25 (bench/B11-VERIFY.md)
+            "verify_at_read": "missing"}
+_RECALL_CHOICES = {"verify_at_read": ("off", "missing", "changed")}
+# (low, high, low excluded) for the keyword gate's numbers; out of range = invalid (default used, reported)
+_RECALL_RANGES = {"bm25_gate_pct": (0, 1, True), "bm25_rel": (0, 1, True), "bm25_gate_floor": (0, None, False),
+                  "bm25_z_min": (0, None, False), "bm25_fallback_k": (0, None, False),
+                  "bm25_other_project_margin": (0, None, False), "bm25_outside_margin": (0, None, False),
+                  "bm25_min_coverage": (0, 1, False), "bm25_second_coverage": (0, 1, False),
+                  "bm25_min_gap": (0, None, False), "min_coverage": (0, 1, False), "second_coverage": (0, 1, False),
+                  "lex_agree_top": (0, None, False)}
+_CHECKS = {
+    "user_name": name_ok,
+    "memory_root": _path_ok,
+    "project_roots": lambda v: _path_ok(v) or (isinstance(v, list) and all(_path_ok(r) for r in v)),
+    "vault": lambda v: v is None or v is False or isinstance(v, str),
+    "journal": lambda v: v is None or v is False or isinstance(v, str),
+    "backup": lambda v: v is None or v is False or isinstance(v, str),
+    "pronoun": lambda v: isinstance(v, str) and v in PRONOUNS,
+    "example_project": lambda v: isinstance(v, str) and bool(EXAMPLE_RE.fullmatch(v)),
+    "data_dir": _path_ok,
+    "embed_model": lambda v: v is None or _path_ok(v),
+    "capture": lambda v: isinstance(v, bool),
+    "hold_unapproved": lambda v: isinstance(v, bool),  # B6c: false = waiting notes are injected with a label
+    "tools_show_beta": lambda v: isinstance(v, bool),  # B13: true = approved `beta` tools are injected too
+    "capture_daily_max": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
+    "recall": lambda v: isinstance(v, dict),
+    "ui_language": lambda v: isinstance(v, str) and v in ("en", "ar"),  # `mind serve` page; absent = the page decides
+}
+
+
+def clean(raw, problems=None):
+    """The config file with every invalid value left out (so its default applies); each one is appended to
+    `problems` ('recall.<key>' for a recall setting). Never raises."""
+    bad = problems if problems is not None else []
+    out = {}
+    for k, v in (raw or {}).items():
+        check = _CHECKS.get(k)
+        if check and not check(v):
+            bad.append(k)
+            continue
+        if k == "recall":
+            v = dict(v)
+            for rk in list(v):
+                if not _recall_ok(rk, v[rk]):
+                    bad.append(f"recall.{rk}")
+                    del v[rk]
+        out[k] = v
+    return out
+
+
+def read_clean():
+    """The config file, invalid values left out (see clean)."""
+    return clean(read_file())
+
+
+def settings(raw=None, defaults=None, problems=None):
+    """Resolved values: {user_name: str, memory_root: Path, project_roots: [Path], vault/journal/backup: Path|None,
+    pronoun, example_project, data_dir: Path, auto_memory: Path|None}. A key whose file value is invalid falls back to
+    its default and is appended to `problems` (shown by `mind config --show` and `mind doctor`). For vault, journal
+    and backup, null, false and "" all mean off. Never raises on a bad config file."""
+    d = dict(defaults or default_values())
+    raw = clean(read_file() if raw is None else raw, problems)
+    out = {"user_name": _name(raw.get("user_name"), _name(d["user_name"], "the user"))}
+    out["memory_root"] = _expand(raw.get("memory_root") or d["memory_root"])
+    roots = raw.get("project_roots", d["project_roots"])
+    roots = [roots] if isinstance(roots, str) else roots
+    out["project_roots"] = [_expand(r) for r in roots if r.strip()]
+    for k in OPTIONAL_PATHS:
+        v = raw[k] if k in raw else d[k]
+        out[k] = _expand(v) if isinstance(v, str) and v.strip() else None
+    out["pronoun"] = raw.get("pronoun", d["pronoun"])
+    out["example_project"] = raw.get("example_project", d["example_project"])
+    out["data_dir"] = data_dir(raw)
+    out["auto_memory"] = auto_memory_dir()
+    return out
+
+
+def problems():
+    """Config keys whose file value is invalid (their default is used)."""
+    bad = []
+    settings(problems=bad)
+    return bad
+
+
+def auto_memory_dir(home=None):
+    """Claude Code's `autoMemoryDirectory` from the user settings (~/.claude/settings.json, then settings.local.json,
+    which wins), or None. Per the Claude Code docs it is the auto-memory directory itself (MEMORY.md + one file per
+    memory), must be absolute or start with "~/", and replaces the per-project ~/.claude/projects/<slug>/memory dir.
+    Set at user level it applies to every session, so mind treats it as the global memory directory. Project-level
+    settings files are not read here (they need workspace trust in Claude Code)."""
+    home = Path(home or Path.home())
+    found = None
+    for f in (home / ".claude/settings.json", home / ".claude/settings.local.json"):
+        try:
+            v = json.loads(f.read_text()).get("autoMemoryDirectory")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(v, str) and (v.startswith("/") or v.startswith("~/")):
+            found = Path(os.path.expanduser(v)) if v.startswith("~/") else Path(v)
+    return found
+
+
+def slug(path):
+    """Claude Code's folder name for a path under ~/.claude/projects: every non-alphanumeric character becomes '-'."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
+
+def user_name():
+    return settings()["user_name"]
+
+
+def words():
+    """(user name, he/she/they, his/her/their, 'types'/'type', 'clicks'/'click', example project)."""
+    s = settings()
+    return (s["user_name"], *PRONOUNS[s["pronoun"]], s["example_project"])
+
+
+def guard_reason():
+    name, he, _his, types, clicks, _ex = words()
+    return f"Memory decisions are made only by {name} ({he} {types} the decision in the chat and {clicks} Save)."
+
+
+def possessive(name, start=False):
+    """"Lina's" / "the user's"; start=True capitalises the first letter for the start of a sentence."""
+    s = f"{name}'s"
+    return s[:1].upper() + s[1:] if start else s
+
+
+def show(defaults=None):
+    """`mind config --show`: every resolved value (paths as strings, null = off) and where each came from."""
+    raw = read_file()
+    bad = []
+    s = settings(raw, defaults, bad)
+    out = {"config_file": str(config_path()), "config_file_found": config_path().is_file()}
+    for k, v in s.items():
+        out[k] = [str(x) for x in v] if isinstance(v, list) else (str(v) if isinstance(v, Path) else v)
+    src = {k: ("default (file value invalid)" if k in bad else "file" if k in raw else "default") for k in KEYS}
+    for k in ("embed_model", "capture", "capture_daily_max", "hold_unapproved", "recall", "ui_language"):
+        src[k] = "default (file value invalid)" if k in bad else "file" if k in raw else "default"
+    out["invalid"] = bad
+    src["data_dir"] = ("env MIND_DATA_DIR" if os.environ.get("MIND_DATA_DIR") else
+                       "default (file value invalid)" if "data_dir" in bad else
+                       "file" if os.environ.get("MIND_CONFIG") and raw.get("data_dir") else
+                       "default (existing ~/.claude/mind data)" if legacy_in_use() else
+                       "default (new install: ~/.claude/keepsake)")
+    src["auto_memory"] = "Claude Code settings (autoMemoryDirectory)" if s["auto_memory"] else "not set"
+    out["state_dir"] = str(state_dir())
+    out["sources"] = src
+    return out
+

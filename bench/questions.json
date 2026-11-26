@@ -1,0 +1,1799 @@
+[
+ {
+  "id": "q001",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "for the Arabic version of the invoice list, which digit style do the amounts show?",
+  "gold": [
+   "feedback-arabic-numerals"
+  ],
+  "also_ok": [
+   "harbor-arabic-invoices"
+  ]
+ },
+ {
+  "id": "q002",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "أكتب نصًا عربيًا جديدًا للصفحة الرئيسية، فأي مستوى لغوي أستخدم، وكيف أتعامل مع المصطلحات التقنية؟",
+  "gold": [
+   "feedback-arabic-tone-ar"
+  ],
+  "also_ok": [
+   "quill-ar-glossary-ar"
+  ]
+ },
+ {
+  "id": "q003",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "writing a long reporting query by hand, how should I lay out the SQL text?",
+  "gold": [
+   "feedback-sql-style"
+  ]
+ },
+ {
+  "id": "q004",
+  "kind": "answerable",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "how long is the first line of my commit message allowed to be?",
+  "gold": [
+   "feedback-commit-style"
+  ]
+ },
+ {
+  "id": "q005",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "adding a fade-in on the plant card, what do I have to honour for people who dislike animation?",
+  "gold": [
+   "feedback-reduced-motion"
+  ]
+ },
+ {
+  "id": "q006",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "thinking of pulling in a new markdown plugin package, what do I vet before adding it?",
+  "gold": [
+   "feedback-dependency-review"
+  ]
+ },
+ {
+  "id": "q007",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "where do I record this endpoint change for users, and does it go in this PR?",
+  "gold": [
+   "feedback-changelog"
+  ]
+ },
+ {
+  "id": "q008",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "how should I word the text a user sees when the CSV import blows up?",
+  "gold": [
+   "feedback-error-messages"
+  ]
+ },
+ {
+  "id": "q009",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "when you walk me through how the services fit together, what visual should you include?",
+  "gold": [
+   "feedback-diagrams"
+  ]
+ },
+ {
+  "id": "q010",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "just hung up with the client, how do I write up the call and what do I name the file?",
+  "gold": [
+   "feedback-meeting-notes"
+  ]
+ },
+ {
+  "id": "q011",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "can I put a little rocket emoji in the commit subject for this release?",
+  "gold": [
+   "feedback-no-emojis"
+  ]
+ },
+ {
+  "id": "q012",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "I rebased the branch my collaborator also uses, okay to push it with --force?",
+  "gold": [
+   "feedback-no-force-push"
+  ]
+ },
+ {
+  "id": "q013",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "the bootstrap script needs a system package installed, should it run sudo apt itself?",
+  "gold": [
+   "feedback-no-sudo-scripts"
+  ]
+ },
+ {
+  "id": "q014",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "when you write up the results of a long investigation, how should the report be structured?",
+  "gold": [
+   "feedback-summary-first"
+  ]
+ },
+ {
+  "id": "q015",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "which spelling convention applies to user-facing text, and is it the same for identifiers in code?",
+  "gold": [
+   "feedback-british-spelling"
+  ]
+ },
+ {
+  "id": "q016",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "writing a 40-line helper that calls an HTTP endpoint, fine to pip install requests for it?",
+  "gold": [
+   "feedback-prefer-stdlib"
+  ]
+ },
+ {
+  "id": "q017",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "what minimum interpreter version must a script I deliver to a client support?",
+  "gold": [
+   "feedback-python-version"
+  ]
+ },
+ {
+  "id": "q018",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "this branch has grown huge, how big may a single pull request get before I split it?",
+  "gold": [
+   "feedback-pr-size"
+  ]
+ },
+ {
+  "id": "q019",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "showing a timestamp in the example output of a guide, how should the date and time be written?",
+  "gold": [
+   "feedback-iso-dates"
+  ]
+ },
+ {
+  "id": "q020",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "how do pull requests land on main, and what becomes the commit subject?",
+  "gold": [
+   "feedback-squash-merge"
+  ],
+  "also_ok": [
+   "feedback-commit-style"
+  ]
+ },
+ {
+  "id": "q021",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "what should I call the new test functions for the discount calculation?",
+  "gold": [
+   "feedback-test-names"
+  ]
+ },
+ {
+  "id": "q022",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "the VPS disk is filling with old app logs, can I delete the ones from last week?",
+  "gold": [
+   "feedback-log-retention"
+  ]
+ },
+ {
+  "id": "q023",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "what's the minimum tap area for buttons in the plant screens?",
+  "gold": [
+   "fern-accessibility"
+  ]
+ },
+ {
+  "id": "q024",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "before a TestFlight upload of the Expo app, what accessibility check do I run?",
+  "gold": [
+   "fern-accessibility"
+  ]
+ },
+ {
+  "id": "q025",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "which product analytics service receives the plant app's events?",
+  "gold": [
+   "fern-analytics"
+  ]
+ },
+ {
+  "id": "q026",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "where do the Arabic UI strings for the mobile gardening app live?",
+  "gold": [
+   "fern-arabic-support"
+  ]
+ },
+ {
+  "id": "q027",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "crash traces from the plant app are minified, how are they supposed to get symbolicated?",
+  "gold": [
+   "fern-crash-reporting"
+  ]
+ },
+ {
+  "id": "q028",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "what hex is our brand green and where am I supposed to pull it from?",
+  "gold": [
+   "fern-design-tokens"
+  ]
+ },
+ {
+  "id": "q029",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "writing the text for the empty garden screen, what voice should it have?",
+  "gold": [
+   "fern-feedback-ui-copy"
+  ]
+ },
+ {
+  "id": "q030",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "كيف نقيس شدة الإضاءة في الغرفة على الآيفون في تطبيق النباتات؟",
+  "gold": [
+   "fern-light-sensor"
+  ]
+ },
+ {
+  "id": "q031",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "expo start is crashing on my node, which version should I switch to?",
+  "gold": [
+   "fern-node-version"
+  ],
+  "also_ok": [
+   "reference-node-version"
+  ]
+ },
+ {
+  "id": "q032",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "two phones edit the same plant while offline, which edit survives the sync?",
+  "gold": [
+   "fern-offline"
+  ]
+ },
+ {
+  "id": "q033",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "this is a JS-only fix, can I get it to users without a new store build?",
+  "gold": [
+   "fern-ota"
+  ]
+ },
+ {
+  "id": "q034",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "the species identification call, which server-side function proxies it so the vision key stays off the phone?",
+  "gold": [
+   "fern-plant-id"
+  ]
+ },
+ {
+  "id": "q035",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "where do I bump the app version before kicking off an EAS build?",
+  "gold": [
+   "fern-release"
+  ]
+ },
+ {
+  "id": "q036",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "adding a collection for plant journal entries, what access rule does it need and how is that verified?",
+  "gold": [
+   "fern-security-rules"
+  ]
+ },
+ {
+  "id": "q037",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "what backend services does the plant care app run on?",
+  "gold": [
+   "fern-stack"
+  ]
+ },
+ {
+  "id": "q038",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "what port does the local Firestore emulator listen on?",
+  "gold": [
+   "fern-emulators"
+  ]
+ },
+ {
+  "id": "q039",
+  "kind": "answerable",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "which tool drives the end-to-end UI flows on the phone app?",
+  "gold": [
+   "fern-tests"
+  ]
+ },
+ {
+  "id": "q040",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "على الفاتورة العربي الأرقام بتتلخبط مع اتجاه النص، إزاي بنحافظ عليها سليمة؟",
+  "gold": [
+   "harbor-arabic-invoices"
+  ]
+ },
+ {
+  "id": "q041",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "how many days of database dumps do we keep for the invoicing app?",
+  "gold": [
+   "harbor-backup"
+  ]
+ },
+ {
+  "id": "q042",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "how often are we meant to rehearse restoring the ledger database?",
+  "gold": [
+   "harbor-backup"
+  ]
+ },
+ {
+  "id": "q043",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "how many PDF renders can the worker do at the same time?",
+  "gold": [
+   "harbor-celery-queue"
+  ]
+ },
+ {
+  "id": "q044",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "what's the best way to reach the agency client about a bug, email?",
+  "gold": [
+   "harbor-client-contact"
+  ]
+ },
+ {
+  "id": "q045",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "ما نوع الحقل الذي ينبغي أن أخزن فيه المبلغ في نموذج بنود الفاتورة الجديد؟",
+  "gold": [
+   "harbor-currency"
+  ]
+ },
+ {
+  "id": "q046",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "my DATABASE_URL for the billing project locally, which port goes in it?",
+  "gold": [
+   "harbor-db-port"
+  ]
+ },
+ {
+  "id": "q047",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "a release of the ledger went bad in production, how do I undo it?",
+  "gold": [
+   "harbor-deploy"
+  ]
+ },
+ {
+  "id": "q048",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "what actually kicks off a production deploy for the agency invoicing app?",
+  "gold": [
+   "harbor-deploy"
+  ]
+ },
+ {
+  "id": "q049",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "in the agency billing app, which transactional mail service sends invoices out to customers?",
+  "gold": [
+   "harbor-email"
+  ]
+ },
+ {
+  "id": "q050",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "I'm gating the new billing screen behind a toggle, how do I name it and roll it out?",
+  "gold": [
+   "harbor-feature-flags"
+  ]
+ },
+ {
+  "id": "q051",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "two invoices came out with the same number under load, how is the sequence supposed to be guarded?",
+  "gold": [
+   "harbor-invoice-numbering"
+  ]
+ },
+ {
+  "id": "q052",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "the linter flags one line and I want to suppress it inline, is that okay?",
+  "gold": [
+   "harbor-lint"
+  ]
+ },
+ {
+  "id": "q053",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "I tweaked the invoice PDF layout, what do I need to attach to the pull request?",
+  "gold": [
+   "harbor-pdf-template-review"
+  ]
+ },
+ {
+  "id": "q054",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "which typeface do the Arabic PDF invoices render with?",
+  "gold": [
+   "harbor-pdf-rendering"
+  ]
+ },
+ {
+  "id": "q055",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "what time of night does the repeating-invoice job run, and who gets skipped?",
+  "gold": [
+   "harbor-recurring"
+  ]
+ },
+ {
+  "id": "q056",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "do customer email addresses end up in our error tracker for the billing app?",
+  "gold": [
+   "harbor-sentry"
+  ]
+ },
+ {
+  "id": "q057",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "is the ledger frontend React or something server-rendered?",
+  "gold": [
+   "harbor-stack"
+  ]
+ },
+ {
+  "id": "q058",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "the payment provider can deliver the same event twice, how do we dedupe in the handler?",
+  "gold": [
+   "harbor-stripe"
+  ]
+ },
+ {
+  "id": "q059",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "writing a raw SQL report, what must I add so agencies can't see each other's rows?",
+  "gold": [
+   "harbor-tenant-isolation"
+  ]
+ },
+ {
+  "id": "q060",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "what coverage floor does the ledger test suite have to stay above?",
+  "gold": [
+   "harbor-test-command"
+  ]
+ },
+ {
+  "id": "q061",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "what rate of VAT does the billing code charge Portuguese customers?",
+  "gold": [
+   "harbor-vat-rules"
+  ]
+ },
+ {
+  "id": "q062",
+  "kind": "answerable",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "when does a B2B customer get reverse charge instead of VAT?",
+  "gold": [
+   "harbor-vat-rules"
+  ]
+ },
+ {
+  "id": "q063",
+  "kind": "answerable",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "how much clock drift do we tolerate when checking token expiry?",
+  "gold": [
+   "orbit-auth"
+  ]
+ },
+ {
+  "id": "q064",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "the new admin frontend hits CORS errors, can I just allow every origin?",
+  "gold": [
+   "orbit-cors"
+  ]
+ },
+ {
+  "id": "q065",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "which region do the Go API's machines run in?",
+  "gold": [
+   "orbit-deploy"
+  ]
+ },
+ {
+  "id": "q066",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "what body format should a 400 response from the API use?",
+  "gold": [
+   "orbit-errors-format"
+  ]
+ },
+ {
+  "id": "q067",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "bubbling an error up from the repository layer in Go, how should I wrap it?",
+  "gold": [
+   "orbit-feedback-errors"
+  ]
+ },
+ {
+  "id": "q068",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "for the Go API, under what condition should the readiness probe start failing?",
+  "gold": [
+   "orbit-healthcheck"
+  ]
+ },
+ {
+  "id": "q069",
+  "kind": "answerable",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "what latency bar does the performance run have to clear?",
+  "gold": [
+   "orbit-load-test"
+  ]
+ },
+ {
+  "id": "q070",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "can I dump the incoming JSON payload to the logs to debug this request?",
+  "gold": [
+   "orbit-logging"
+  ]
+ },
+ {
+  "id": "q071",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "which port do I point Prometheus at to scrape the API?",
+  "gold": [
+   "orbit-metrics"
+  ]
+ },
+ {
+  "id": "q072",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "adding a new endpoint, do I start from the handler or somewhere else?",
+  "gold": [
+   "orbit-openapi"
+  ]
+ },
+ {
+  "id": "q073",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "which managed Redis does the Go API talk to in production?",
+  "gold": [
+   "orbit-redis"
+  ]
+ },
+ {
+  "id": "q074",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "where does a new production API key go so the deploy picks it up?",
+  "gold": [
+   "orbit-secrets"
+  ]
+ },
+ {
+  "id": "q075",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "which HTTP router is the Go service built on?",
+  "gold": [
+   "orbit-stack"
+  ]
+ },
+ {
+  "id": "q076",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "how do I run the integration tests for the service locally?",
+  "gold": [
+   "orbit-tests"
+  ]
+ },
+ {
+  "id": "q077",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "how long do we wait on an upstream call before giving up?",
+  "gold": [
+   "orbit-timeouts"
+  ]
+ },
+ {
+  "id": "q078",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "ما النسبة المئوية من الـ traces التي نحتفظ بها في بيئة الإنتاج؟",
+  "gold": [
+   "orbit-tracing-sample"
+  ]
+ },
+ {
+  "id": "q079",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "can I add a new field to the old version one responses?",
+  "gold": [
+   "orbit-versioning"
+  ]
+ },
+ {
+  "id": "q080",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "الصفحات العربي من اليمين للشمال، طب بلوكات الكود جواها بتتعرض إزاي؟",
+  "gold": [
+   "quill-ar-direction-ar"
+  ]
+ },
+ {
+  "id": "q081",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "فين قائمة المصطلحات العربية المعتمدة للتوثيق، وإمتى أضيف كلمة جديدة؟",
+  "gold": [
+   "quill-ar-glossary-ar"
+  ]
+ },
+ {
+  "id": "q082",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "where do the snippets in the docs guides come from, and does anything test them?",
+  "gold": [
+   "quill-code-samples"
+  ]
+ },
+ {
+  "id": "q083",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "how do I get the docs live on production?",
+  "gold": [
+   "quill-deploy"
+  ]
+ },
+ {
+  "id": "q084",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "what file size and format should screenshots in the guides be?",
+  "gold": [
+   "quill-images"
+  ]
+ },
+ {
+  "id": "q085",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "what catches dead links in the client API documentation site?",
+  "gold": [
+   "quill-links-check"
+  ]
+ },
+ {
+  "id": "q086",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "which node release should I use to build the docs?",
+  "gold": [
+   "quill-node-version"
+  ]
+ },
+ {
+  "id": "q087",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "I'm renaming a guide page, can I just drop the old URL?",
+  "gold": [
+   "quill-redirects"
+  ]
+ },
+ {
+  "id": "q088",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "how is search set up for the Arabic side of the docs?",
+  "gold": [
+   "quill-search"
+  ]
+ },
+ {
+  "id": "q089",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "CI says a product name is misspelled, where do I whitelist it?",
+  "gold": [
+   "quill-spellcheck"
+  ]
+ },
+ {
+  "id": "q090",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "what static site framework is the docs project built with?",
+  "gold": [
+   "quill-stack"
+  ]
+ },
+ {
+  "id": "q091",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "what grammatical person and tense should the guide pages be written in?",
+  "gold": [
+   "quill-style-guide"
+  ]
+ },
+ {
+  "id": "q092",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "a page has no Arabic translation yet, what does a reader of the Arabic site see?",
+  "gold": [
+   "quill-translation-flow"
+  ]
+ },
+ {
+  "id": "q093",
+  "kind": "answerable",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "how are the older v1 docs kept apart from the current ones?",
+  "gold": [
+   "quill-versioning"
+  ]
+ },
+ {
+  "id": "q094",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "when did I last actually test restoring from my laptop backups?",
+  "gold": [
+   "reference-backup-policy"
+  ]
+ },
+ {
+  "id": "q095",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "في الكوورك سبيس الـ SSH مش راضي يتصل خالص، أعمل إيه؟",
+  "gold": [
+   "reference-coworking-ar"
+  ]
+ },
+ {
+  "id": "q096",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "where are my domains registered and who serves the DNS?",
+  "gold": [
+   "reference-dns-provider"
+  ]
+ },
+ {
+  "id": "q097",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "what do I run containers with on the Mac instead of Docker Desktop?",
+  "gold": [
+   "reference-docker-desktop"
+  ]
+ },
+ {
+  "id": "q098",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "which formatter runs on save for Python files in my editor?",
+  "gold": [
+   "reference-editor-setup"
+  ]
+ },
+ {
+  "id": "q099",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "where should I create the repo for a new client project?",
+  "gold": [
+   "reference-git-hosting"
+  ]
+ },
+ {
+  "id": "q100",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "which service watches my sites' uptime, and how do the alerts reach me?",
+  "gold": [
+   "reference-monitor"
+  ]
+ },
+ {
+  "id": "q101",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "how should a script read credentials without hardcoding them?",
+  "gold": [
+   "reference-password-manager"
+  ]
+ },
+ {
+  "id": "q102",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "setting up access to a fresh server, what kind of SSH key and what file name?",
+  "gold": [
+   "reference-ssh-keys"
+  ]
+ },
+ {
+  "id": "q103",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "which timezone should cron expressions be written in?",
+  "gold": [
+   "reference-timezone"
+  ]
+ },
+ {
+  "id": "q104",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "when the nightly forecast flow fails, who hears about it and how?",
+  "gold": [
+   "tide-alerts"
+  ]
+ },
+ {
+  "id": "q105",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "the client wants an extra chart in the forecasting app, is that within scope?",
+  "gold": [
+   "tide-contract"
+  ]
+ },
+ {
+  "id": "q106",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "which table does the client dashboard read the predictions from?",
+  "gold": [
+   "tide-dashboard"
+  ]
+ },
+ {
+  "id": "q107",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "can I copy a sample of raw meter readings to my laptop to debug this?",
+  "gold": [
+   "tide-data-privacy"
+  ]
+ },
+ {
+  "id": "q108",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "which lag windows feed the demand model?",
+  "gold": [
+   "tide-features"
+  ]
+ },
+ {
+  "id": "q109",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "for the water demand forecast, which library gives us public holidays, and with which region code?",
+  "gold": [
+   "tide-holiday-source"
+  ],
+  "also_ok": [
+   "tide-features"
+  ]
+ },
+ {
+  "id": "q110",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "what learning rate and leaf count is the booster trained with?",
+  "gold": [
+   "tide-lightgbm-params"
+  ]
+ },
+ {
+  "id": "q111",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "what error threshold does each district's forecast need to meet to be accepted?",
+  "gold": [
+   "tide-metric"
+  ]
+ },
+ {
+  "id": "q112",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "how do I reach the experiment tracking UI from my machine?",
+  "gold": [
+   "tide-mlflow-port"
+  ]
+ },
+ {
+  "id": "q113",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "can the pipeline import a helper function from my exploration notebook?",
+  "gold": [
+   "tide-notebooks"
+  ]
+ },
+ {
+  "id": "q114",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "when does a freshly trained model replace the one currently serving?",
+  "gold": [
+   "tide-retrain"
+  ]
+ },
+ {
+  "id": "q115",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "ما الرقم اللي بنثبته كـ seed عشان النتايج تتكرر؟",
+  "gold": [
+   "tide-seed"
+  ]
+ },
+ {
+  "id": "q116",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "which orchestrator runs the forecasting flows for the water client?",
+  "gold": [
+   "tide-stack"
+  ]
+ },
+ {
+  "id": "q117",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "fresh clone of the forecasting repo, how do I install everything?",
+  "gold": [
+   "tide-uv"
+  ]
+ },
+ {
+  "id": "q118",
+  "kind": "answerable",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "which weather service do we pull temperature forecasts from?",
+  "gold": [
+   "tide-weather-api"
+  ]
+ },
+ {
+  "id": "q119",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "stuck on a borrow checker complaint in my Rust side project, help me understand it",
+  "gold": [
+   "user-learning-rust"
+  ]
+ },
+ {
+  "id": "q120",
+  "kind": "answerable",
+  "split": "test",
+  "project": "",
+  "prompt": "what style of answers do I prefer from you?",
+  "gold": [
+   "user-bio-tamsin"
+  ]
+ },
+ {
+  "id": "q121",
+  "kind": "answerable",
+  "split": "dev",
+  "project": "",
+  "prompt": "which hours of the day do I normally work?",
+  "gold": [
+   "reference-timezone"
+  ]
+ },
+ {
+  "id": "q122",
+  "kind": "stale",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "how many plants can someone on the free plan add before the paywall?",
+  "gold": [
+   "fern-subscription"
+  ],
+  "current": "15 plants",
+  "old": "10 plants"
+ },
+ {
+  "id": "q123",
+  "kind": "stale",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "a newly added plant gets reminded every how many days by default?",
+  "gold": [
+   "fern-watering-reminders"
+  ],
+  "current": "5 days",
+  "old": "7 days"
+ },
+ {
+  "id": "q124",
+  "kind": "stale",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "how long do the dashboard totals stay in the cache before expiring?",
+  "gold": [
+   "harbor-cache"
+  ],
+  "current": "2 minutes",
+  "old": "5 minutes"
+ },
+ {
+  "id": "q125",
+  "kind": "stale",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "which localhost port do I open to see the ledger's runserver?",
+  "gold": [
+   "harbor-dev-server-port"
+  ],
+  "current": "8020",
+  "old": "8010"
+ },
+ {
+  "id": "q126",
+  "kind": "stale",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "which Go toolchain version should go.mod and the Dockerfile declare?",
+  "gold": [
+   "orbit-go-version"
+  ],
+  "current": "1.24",
+  "old": "1.23"
+ },
+ {
+  "id": "q127",
+  "kind": "stale",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "how many requests a minute does one API key get before throttling?",
+  "gold": [
+   "orbit-rate-limit"
+  ],
+  "current": "200 requests per minute",
+  "old": "100 requests per minute"
+ },
+ {
+  "id": "q128",
+  "kind": "stale",
+  "split": "test",
+  "project": "",
+  "prompt": "which typeface renders the Arabic pages of the docs site?",
+  "gold": [
+   "quill-arabic-font"
+  ],
+  "current": "Noto Kufi Arabic",
+  "old": "Harmattan Sans"
+ },
+ {
+  "id": "q129",
+  "kind": "stale",
+  "split": "test",
+  "project": "",
+  "prompt": "how many days do my clients get to pay an invoice?",
+  "gold": [
+   "reference-invoice-schedule"
+  ],
+  "current": "net 14",
+  "old": "net 30"
+ },
+ {
+  "id": "q130",
+  "kind": "stale",
+  "split": "dev",
+  "project": "",
+  "prompt": "which node major is the default on my machine these days?",
+  "gold": [
+   "reference-node-version"
+  ],
+  "current": "24 LTS",
+  "old": "22 LTS"
+ },
+ {
+  "id": "q131",
+  "kind": "stale",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "which DuckDB release should the forecasting environment pin?",
+  "gold": [
+   "tide-duckdb-version"
+  ],
+  "current": "1.2",
+  "old": "1.1"
+ },
+ {
+  "id": "q132",
+  "kind": "stale",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "at what time does the daily forecast job kick off?",
+  "gold": [
+   "tide-schedule"
+  ],
+  "current": "04:45 UTC",
+  "old": "05:30 UTC"
+ },
+ {
+  "id": "q133",
+  "kind": "none",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "how many Gunicorn workers run on the production VPS for the ledger?",
+  "gold": []
+ },
+ {
+  "id": "q134",
+  "kind": "none",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "which Redis database number does Celery use for its broker?",
+  "gold": []
+ },
+ {
+  "id": "q135",
+  "kind": "none",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "how do we issue a credit note against an already paid invoice?",
+  "gold": []
+ },
+ {
+  "id": "q136",
+  "kind": "none",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "what's the session timeout for logged-in agency users?",
+  "gold": []
+ },
+ {
+  "id": "q137",
+  "kind": "none",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "are invoice PDFs printed on A4 or US Letter paper?",
+  "gold": []
+ },
+ {
+  "id": "q138",
+  "kind": "none",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "ما الحد الأقصى لحجم المرفق الذي يمكن للعميل رفعه مع الفاتورة؟",
+  "gold": []
+ },
+ {
+  "id": "q139",
+  "kind": "none",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "what's the maximum request body size the API accepts?",
+  "gold": []
+ },
+ {
+  "id": "q140",
+  "kind": "none",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "do list endpoints paginate with cursors or offsets?",
+  "gold": []
+ },
+ {
+  "id": "q141",
+  "kind": "none",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "which OpenTelemetry collector endpoint do traces get exported to?",
+  "gold": []
+ },
+ {
+  "id": "q142",
+  "kind": "none",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "how often do customer API keys have to be rotated?",
+  "gold": []
+ },
+ {
+  "id": "q143",
+  "kind": "none",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "do we gzip responses from the API, and above what size?",
+  "gold": []
+ },
+ {
+  "id": "q144",
+  "kind": "none",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "what's the maximum number of photos a single plant can have?",
+  "gold": []
+ },
+ {
+  "id": "q145",
+  "kind": "none",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "which map library shows where plants were bought?",
+  "gold": []
+ },
+ {
+  "id": "q146",
+  "kind": "none",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "what's the minimum iOS version the gardening app supports?",
+  "gold": []
+ },
+ {
+  "id": "q147",
+  "kind": "none",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "إيه أقل نسخة أندرويد التطبيق بيشتغل عليها؟",
+  "gold": []
+ },
+ {
+  "id": "q148",
+  "kind": "none",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "what's the deep link URL scheme for the plant app?",
+  "gold": []
+ },
+ {
+  "id": "q149",
+  "kind": "none",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "what accent color does the Starlight theme use on the docs?",
+  "gold": []
+ },
+ {
+  "id": "q150",
+  "kind": "none",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "which Astro integration generates the docs sitemap?",
+  "gold": []
+ },
+ {
+  "id": "q151",
+  "kind": "none",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "is there a maximum word count for a single docs page?",
+  "gold": []
+ },
+ {
+  "id": "q152",
+  "kind": "none",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "how long does a full Cloudflare Pages build of the docs take?",
+  "gold": []
+ },
+ {
+  "id": "q153",
+  "kind": "none",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "how many districts does the water forecast cover?",
+  "gold": []
+ },
+ {
+  "id": "q154",
+  "kind": "none",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "what's the S3 bucket name where the DuckDB files live?",
+  "gold": []
+ },
+ {
+  "id": "q155",
+  "kind": "none",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "which hyperparameter tuning library did we use for the booster?",
+  "gold": []
+ },
+ {
+  "id": "q156",
+  "kind": "none",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "what type of Prefect work pool runs the flows, process or docker?",
+  "gold": []
+ },
+ {
+  "id": "q157",
+  "kind": "none",
+  "split": "test",
+  "project": "",
+  "prompt": "what's my hourly rate for new freelance clients?",
+  "gold": []
+ },
+ {
+  "id": "q158",
+  "kind": "none",
+  "split": "test",
+  "project": "",
+  "prompt": "which VPN do I use when working from cafes abroad?",
+  "gold": []
+ },
+ {
+  "id": "q159",
+  "kind": "none",
+  "split": "test",
+  "project": "",
+  "prompt": "which git GUI client do I use for resolving merge conflicts?",
+  "gold": []
+ },
+ {
+  "id": "q160",
+  "kind": "none",
+  "split": "dev",
+  "project": "",
+  "prompt": "which browser do I use for manual frontend testing?",
+  "gold": []
+ },
+ {
+  "id": "q161",
+  "kind": "none",
+  "split": "dev",
+  "project": "",
+  "prompt": "what keyboard layout do I type on?",
+  "gold": []
+ },
+ {
+  "id": "q162",
+  "kind": "none",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "which Postgres connection pool size does the API use?",
+  "gold": []
+ },
+ {
+  "id": "q163",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "",
+  "prompt": "how do I reverse a linked list in C without recursion?",
+  "gold": []
+ },
+ {
+  "id": "q164",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "explain the difference between a process and a thread in simple terms",
+  "gold": []
+ },
+ {
+  "id": "q165",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "what is the time complexity of binary search and why?",
+  "gold": []
+ },
+ {
+  "id": "q166",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "write a regex that matches a valid IPv4 address",
+  "gold": []
+ },
+ {
+  "id": "q167",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "how do I center a div vertically and horizontally with flexbox?",
+  "gold": []
+ },
+ {
+  "id": "q168",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "what does the yield keyword do in a Python generator?",
+  "gold": []
+ },
+ {
+  "id": "q169",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "",
+  "prompt": "convert this bash for loop to use xargs for parallel execution",
+  "gold": []
+ },
+ {
+  "id": "q170",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "harbor-ledger",
+  "prompt": "what's the difference between TCP and UDP for a beginner?",
+  "gold": []
+ },
+ {
+  "id": "q171",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "how do I implement a LRU cache in Java?",
+  "gold": []
+ },
+ {
+  "id": "q172",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "explain closures in JavaScript with a short example",
+  "gold": []
+ },
+ {
+  "id": "q173",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "what is the CAP theorem in distributed systems?",
+  "gold": []
+ },
+ {
+  "id": "q174",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "how do I compute the median of a stream of numbers efficiently?",
+  "gold": []
+ },
+ {
+  "id": "q175",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "",
+  "prompt": "give me a quick recipe for banana bread without eggs",
+  "gold": []
+ },
+ {
+  "id": "q176",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "how many bytes are in a kilobyte versus a kibibyte?",
+  "gold": []
+ },
+ {
+  "id": "q177",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "orbit-api",
+  "prompt": "what's the difference between git merge and git rebase in general?",
+  "gold": []
+ },
+ {
+  "id": "q178",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "fern-garden",
+  "prompt": "how does garbage collection work in the JVM?",
+  "gold": []
+ },
+ {
+  "id": "q179",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "quill-docs",
+  "prompt": "write a haskell function to compute fibonacci numbers lazily",
+  "gold": []
+ },
+ {
+  "id": "q180",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "tidepool-ml",
+  "prompt": "explain big O notation like I am five years old",
+  "gold": []
+ },
+ {
+  "id": "q181",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "",
+  "prompt": "what is the capital city of Australia again?",
+  "gold": []
+ },
+ {
+  "id": "q182",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "harbor-ledger",
+  "prompt": "how do I check which process is using port 80 on Linux?",
+  "gold": []
+ },
+ {
+  "id": "q183",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "orbit-api",
+  "prompt": "what's a good way to learn dynamic programming problems?",
+  "gold": []
+ },
+ {
+  "id": "q184",
+  "kind": "off_domain",
+  "split": "test",
+  "project": "fern-garden",
+  "prompt": "how do I make a simple HTTP server in Node with no frameworks?",
+  "gold": []
+ },
+ {
+  "id": "q185",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "quill-docs",
+  "prompt": "what is the difference between SQL inner join and left join?",
+  "gold": []
+ },
+ {
+  "id": "q186",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "tidepool-ml",
+  "prompt": "how do I transpose a matrix in numpy?",
+  "gold": []
+ },
+ {
+  "id": "q187",
+  "kind": "off_domain",
+  "split": "dev",
+  "project": "",
+  "prompt": "translate 'good morning, how are you' into French please",
+  "gold": []
+ }
+]

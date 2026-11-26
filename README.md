@@ -1,0 +1,251 @@
+# keepsake — long-term memory for Claude Code
+
+keepsake gives Claude Code a memory that lasts between sessions and stays on your computer. Memories are plain
+markdown notes you can read and edit. When a prompt clearly relates to a note, keepsake adds a one-line pointer to
+it; nothing is added otherwise. New memories are only ever *proposed*: a note is written only after you accept it
+yourself and click **Save** in a dialog.
+
+## Install
+
+**Install with the wizard (Windows, macOS).** Close Claude Code, run the installer, answer the few questions (your name,
+the pronoun keepsake uses for you, project folders, an optional Obsidian vault, optional Ollama), then restart
+Claude Code and open a new terminal.
+
+- Windows (`keepsake-setup-<version>.exe`): per-user, no administrator rights. It is unsigned, so SmartScreen shows
+  "Windows protected your PC": click **More info → Run anyway**. It brings a private Python 3 and puts it on your PATH only when your own `python3` is missing or cannot run keepsake.
+- macOS (`keepsake-<version>.pkg`): it is unsigned, so right-click (Control-click) the .pkg → **Open → Open**. It needs
+  Python 3.9 or newer (Apple's command-line tools, Homebrew or python.org). What setup did is in
+  `~/Library/Logs/keepsake-install.log`.
+
+If the `claude` command was not found during setup, the installer prints the two commands to run later:
+
+```
+claude plugin marketplace add <the folder the installer named>
+claude plugin install keepsake@keepsake
+```
+
+**By hand (any system with Python 3.9+ as `python3`).** Every hook runs `python3`. On Windows the python.org
+installer gives `py -3` and `python`, not always `python3` (and the Microsoft Store `python3` alias only opens the
+Store), so make sure a real `python3` is on your PATH; the Windows installer brings one when yours is missing.
+
+1. `claude plugin marketplace add <keepsake repository or folder>`, then `claude plugin install keepsake@keepsake`.
+2. In a terminal: `mind init` (a short wizard; installers pass flags and `--yes` instead).
+3. Optional, for recall by meaning: install [Ollama](https://ollama.com/download), run `ollama pull embeddinggemma`,
+   and add `"embed_model": "embeddinggemma"` to keepsake's `config.json` (or run `mind init --force` again).
+   Without it, recall works on keywords only (see below).
+
+If you used keepsake before through hooks in `~/.claude/settings.json` (not as a plugin), run
+`mind init --adopt-plugin` in your own terminal once the plugin is enabled: a hook listed in both places runs twice,
+and this removes only keepsake's old hooks from the settings, after a backup (`--dry-run` shows the change first).
+
+## How recall works, with or without Ollama
+
+keepsake searches your notes by keywords on your own machine, and also by meaning when a local Ollama embedding
+model is set up. Keyword-only recall is a supported mode, not a broken one: it has its own injection gate, calibrated
+on your own past prompts from other projects (only the resulting per-note thresholds are stored, never the prompts),
+so a note is pointed to only when a prompt matches it clearly better than everyday prompts do, and at most two notes
+per prompt. `mind index` (run in the background at session start) keeps that calibration fresh. `mind status` says
+which mode is running:
+
+- `recall: meaning + keywords (Ollama, <model>)`
+- `recall: keywords only (no embedding model configured; ...)` — your choice; nothing to fix
+- `recall: keywords only right now — Ollama is configured but not reachable (...)` — start Ollama (`ollama serve`)
+- `recall: keywords only right now — Ollama is configured but not installed; ...` — install it as the line says
+- `recall: keywords only right now — Ollama is running but <model> is not pulled (...)` — run `ollama pull <model>`
+- `recall: keywords only right now — no embeddings in the index yet (...)` — run `mind index` (it also runs by itself
+  at session start)
+
+Measured on the developer's own test questions (written from the notes, so optimistic): keyword-only found the right
+note for 17 of 25 test questions against 23 of 25 with meaning search, made no off-topic injections, pointed to a note
+on about 4–5 in 10 real prompts, and added about 55–75 ms per prompt. One reviewer judged the notes it injected on 99
+real prompts: about 4 in 10 useful, a third harmless, and about 1 in 5 wrong (meaning search: half useful, 1 in 10
+wrong). Meaning search is more precise; keyword-only is a sound default when Ollama is not an option.
+
+**Checking the files a note cites (on by default).** A note can name a file that has since been deleted or changed.
+keepsake adds a short warning next to a note it shows (the recall pointer, `mind recall`, `mind brief`, the MCP
+server) when a file it cites is gone: `⚠ cites `src/x.ts`, now missing — check before relying on it`. The note is
+still shown. For a standing rule (a feedback or user note) the warning is plain information: `⚠ cited file `src/x.ts` no longer exists`. keepsake only looks at the file's date and existence, never its content, and gives up after 10 ms per
+prompt. This is the setting `"recall": {"verify_at_read": "missing"}` (the default). Set `"changed"` in the config
+file to also warn when a cited file was modified after the note was last verified (or written), or `"off"` to keep
+only the plainer "mentions a missing path" mark. A cited file you moved to another drive and recorded with
+`mind offload add` is not called missing: `ℹ cites `~/Movies/X`, offloaded to `/Volumes/SSD` — `mind offload where` has
+it` (`(not attached)` when that drive is unplugged; a ⚠ warning when the drive is attached but the copy is gone). `mind doctor` lists, per note,
+the cited paths that are gone, by the same rule.
+
+## Uninstall
+
+- Windows: **Settings → Apps → Installed apps → keepsake → Uninstall** (Add or remove programs). A dialog asks whether to delete keepsake's
+  data files; Cancel (the default) keeps them.
+- macOS: in Terminal, as yourself: `sh "/Library/Application Support/keepsake/uninstall.sh"`, then the `sudo` command it
+  prints (it removes the app folder and runs `pkgutil --forget io.github.keepsake.pkg`).
+- By hand: `claude plugin uninstall keepsake@keepsake`; then, in your own terminal, `mind uninstall --purge` if you also
+  want keepsake's data files gone.
+
+Uninstalling never deletes your memory notes, your vault or a backup repository.
+
+## Commands
+
+Run these in a terminal, or ask Claude to run the read-only ones.
+
+| Command | What it does |
+|---|---|
+| `mind recall <question>` | the memory notes that best answer a question |
+| `mind search <terms>` | exact-text search across memory |
+| `mind conflicts` | notes that look contradictory, with the reason (nothing is changed; fix through the inbox) |
+| `mind timeline [project]` | decisions by date, newest first (`--since 2026-11-01`) |
+| `mind mcp` | let other AI agents read your memory, read-only (see below) |
+| `mind export agents-md` | your standing rules as a block for an `AGENTS.md` file (see below) |
+| `mind offload add ORIG DEST` | record that files moved to another drive (DEST is the copy); memory then calls them offloaded, not missing, and Claude is told where they went when you name their path (or a distinctive name such as `my_site-2`), once per session. `--copy` records a backup copy (the original stays); `--tar-root DIR` names the folder an archive was made from. Also `list`, `where PATH`, `check`, `remove ORIG` (after you restore) |
+| `mind inbox` | list proposed memories (you accept or reject them yourself) |
+| `mind waiting` | notes Claude wrote by itself that wait for your approval, numbered |
+| `mind approve N` | approve waiting note N, in your own terminal (asks in a dialog) |
+| `mind rebaseline` | only if keepsake says its approval ledger is lost or damaged: rebuild it from its copy (notes waiting for you stay waiting), or with no copy approve every current note (asks in a dialog that names the recently changed ones) |
+| `mind tools list` | your in-house tools that keepsake tells every session about, and which wait for your approval (see below) |
+| `mind tools add NAME --summary S --use U` | register a tool you built (`--status beta`, `--repo PATH`); `update` and `remove` too |
+| `mind tools approve NAME` | approve a tool, in your own terminal (asks in a dialog that shows its exact text) |
+| `mind serve [--lang en\|ar]` | a local review page in English or Arabic (switch with the EN / عربي buttons on the page): proposed memories, all notes, activity |
+| `mind status` | the recall mode (meaning + keywords, or keywords only), what is paused or muted, the inbox, health |
+| `mind pause [--for 2h]` / `mind resume` | switch memory off for sensitive work (`mind pause --all` also stops other agents reading it through `mind mcp`) |
+| `mind why <receipt>` | which notes a pointer came from, and why |
+| `mind mute <note>` / `mind unmute <note>` | never point to a note (it stays in memory) |
+| `mind forget <note>` | delete a note (asks in a dialog; kept in a 30-day trash) |
+| `mind doctor` | health check: secrets, broken notes, index state |
+| `mind index` | refresh the search index and the keyword gate's calibration (runs by itself at session start) |
+| `mind config --show` | every setting and where it came from |
+| `mind init` | first-run setup (or `--force` to redo it) |
+
+In Claude Code: `/keepsake:status`, `/keepsake:recall <question>`, `/keepsake:inbox`, `/keepsake:serve`.
+
+The review page speaks English or Arabic. It remembers the language you last picked with its EN / عربي switch (in this
+browser), and otherwise follows your browser's languages, then English. To fix one language, start it with
+`mind serve --lang en` (or `ar`), or set `"ui_language": "en"` (or `"ar"`) in `config.json`; both win over the switch
+when the page loads.
+
+**When a fact changes:** accepting a correction adds a dated line under the note's `## History`. From then on the
+memory pointers Claude sees, `mind recall`, `mind brief`, other agents (the MCP server) and the AGENTS.md export show the
+new fact, marked "(updated DATE; was: …)". These still show the old wording, because they show the file as it is: the
+note file itself (it is not rewritten), the `MEMORY.md` index that Claude Code loads at session start, the vault pages,
+the review page (`mind serve`), and the existing notes `mind capture` compares new proposals with. `mind conflicts`
+lists notes that may still disagree.
+
+**Deciding on proposed memories:** type `memory accept N` or `memory reject N` as your whole message in Claude Code,
+then click **Save** in the dialog that shows the claim, your own words it came from, and the note it goes to.
+
+**Notes Claude writes by itself.** Claude Code's auto-memory lets Claude write notes straight into the memory folders,
+without your Save. keepsake keeps a fingerprint (a sha256 hash; no note text) of every note you approved in
+`state/approved.json`. The first time keepsake runs (`mind init`, or the first session start), every note already there
+counts as approved, once. After that, a note that is new or was changed outside keepsake **waits for your approval**:
+keepsake does not put it into Claude's context, the subagents' rules, other agents (MCP) or the AGENTS.md export. The
+file itself is not touched. `mind recall`, `mind search` and `mind brief` still show it, marked "waiting for your
+approval"; `mind waiting` lists them, and `mind status`, `mind doctor` and the session-start line count them. Approve one
+on the review page (`mind serve`), by typing `memory approve N` as your whole message, or with `mind approve N` in your
+own terminal; each asks in a dialog (button **Approve**) that shows the note. keepsake's own changes (Save, an edit on the
+review page, undo, restore, `mind verify`, sync's YAML fixes) keep an approved note approved and never approve a waiting
+one. To keep injecting such notes with a label instead, set `"hold_unapproved": false` in `config.json`. Limit: Claude
+Code itself still loads each memory folder's `MEMORY.md` index at session start, so Claude may see a waiting note's
+title line there; keepsake only controls what it adds itself. If `approved.json` is deleted, damaged or from a newer
+keepsake, it is never silently rebuilt: keepsake keeps holding from its last good copy (`approved.json.bak`), or, with no
+usable copy, marks every note it injects as not approved, until you fix it: look through your notes (`mind waiting`, the
+review page), then run `mind rebaseline` in your own terminal. This is a
+guard against notes written by Claude's memory instructions, not a security boundary: a program running as you can still
+change these files.
+
+**Your own tools.** If you build tools for your agents (a command-line tool, a skill, an MCP server), register them so
+every Claude Code session and every subagent knows they exist: `mind tools add my-tool --summary "when to use it"
+--use "how to call it"`. keepsake keeps them in `tools.json` in its data folder. A new or changed entry **waits for your
+approval** and is never shown to Claude until you run `mind tools approve my-tool` in your own terminal and click
+**Approve** in the dialog, which shows the exact text. After that, each new session and subagent gets a short
+"tools available" block (at most 1,500 characters) listing your approved `ready` tools; `beta` tools join only with
+`"tools_show_beta": true` in `config.json`, and `retired` ones never. Changing an entry, with the command or by hand,
+makes it wait again; `mind tools remove` needs no approval. `mind status` counts them, `mind pause` silences the block,
+and other agents can list them through the MCP server's `tools` tool. Text that looks like an injected instruction or
+holds invisible characters is refused. An approval needs both the hash of the entry's text in `tools.json` and the record your dialog writes to
+`state/tools-approvals.jsonl`; an entry marked approved without that record (a hand-edited file) is never sent, and
+`mind status` and `mind doctor` call it "approved outside the dialog". Anything that can run Python as you could still
+write both files. Like the notes above, this guards against Claude
+writing the file by itself (keepsake's guard also blocks the usual commands that copy, download or unpack files into its
+data folder); it is not a security boundary: a script running as you can still write these files.
+
+## Other agents (Codex, Cursor, Gemini CLI, ...)
+
+**Read your memory from another agent.** `mind mcp` is a small MCP server that other agents start for themselves. It
+has six tools, and none of them can change anything: `recall` (the notes that best answer a question), `search`
+(exact words), `brief` (one project's notes, handoff and recent commits), `conflicts` (notes that look contradictory),
+`timeline` (decisions by date) and `tools` (the in-house tools you approved). Every note is also a resource the agent can attach (`keepsake://note/global/<name>`
+or `keepsake://note/<project>/<name>`), and there are three prompts: `catchup <project>` (what changed in the last two
+weeks), `brief <project>` and `rules` (your standing rules). Run `mind mcp --config` to see the exact
+command for your computer, then register it, for example:
+
+- Claude Code with the keepsake plugin: nothing to do. The plugin starts this server in every session (it shows as
+  `plugin:keepsake:keepsake` in `claude mcp list`; if you added `keepsake` by hand before, remove that copy with
+  `claude mcp remove -s user keepsake`, or you get every tool twice). Without the plugin:
+  `claude mcp add -s user keepsake -- /usr/bin/python3 -I /path/to/mind.py mcp`
+- Codex CLI: `codex mcp add keepsake -- /usr/bin/python3 -I /path/to/mind.py mcp`, or in `~/.codex/config.toml`:
+
+  ```toml
+  [mcp_servers.keepsake]
+  command = "/usr/bin/python3"
+  args = ["-I", "/path/to/mind.py", "mcp"]
+  ```
+- Cursor, in `~/.cursor/mcp.json`:
+
+  ```json
+  {"mcpServers": {"keepsake": {"type": "stdio", "command": "/usr/bin/python3", "args": ["-I", "/path/to/mind.py", "mcp"]}}}
+  ```
+
+Use the paths `mind mcp --config` prints, and run it again after keepsake updates (the plugin's folder can move).
+
+**Read-only, and what that means.** The server opens the search index read-only, writes no logs, receipts or other
+files, and checks every file, process and network action of its own code while a tool runs: anything that would write
+stops that tool call with an error. Muted notes are never returned, a line that looks like a password or key is withheld, a
+file that is a link to somewhere else (a symbolic or hard link, for example a project's HANDOFF.md pointing at a key
+file) is never read, the inside of a pasted private key is never returned (a key block starts at a line that is only its `-----BEGIN … PRIVATE KEY-----` marker, also when pasted as a list item or quote, and ends at its END line or after 100 lines), and
+every result is marked as data from memory, not instructions. It is not a sandbox: it protects your memory from keepsake's own code paths and from requests an
+agent sends, not from other programs on your computer. Only `git log` (for recent commits, with signature checks
+and other repository-configured programs switched off) and the local Ollama model (for recall by meaning) are reached
+outside the process.
+
+**Give agents that read AGENTS.md your standing rules.** `mind export agents-md` prints your rules (your feedback
+notes, one line each; add `--project NAME` for a project's own rules too). `mind export agents-md --out AGENTS.md`
+writes them into the file inside a marked block and replaces only that block next time; the rest of the file stays as
+you wrote it. Muted notes, notes with obvious injected-instruction patterns (a best-effort filter, not a guarantee) and
+notes whose name or description is not plain text are left out, and a note that looks like it
+holds a password or key stops the export (fix the note first). If the file is in a git repository, keepsake reminds
+you that the block will be shared with whoever can read that repository.
+
+## Privacy
+
+- Everything stays on your computer: notes, the search index, the inbox and logs. Recall by meaning uses a local
+  Ollama model; nothing is sent anywhere by keepsake.
+- Proposed memories come only from text you typed yourself (never tool output, pasted documents or web pages), and
+  each must quote your own words.
+- Logs record which notes were used and their scores, never your prompts.
+- keepsake's own files live in `~/.claude/keepsake` (Windows `%USERPROFILE%\.claude\keepsake`); memory notes live in
+  Claude Code's memory folders (`~/.claude/projects/*/memory/`).
+
+## What it guarantees, honestly
+
+The Save dialog and the typed decision stop forged or injected input: a web page, a pasted document or a model
+following injected instructions cannot save a memory. They do not stop a program that deliberately runs code on
+your computer: anything with file or shell access can edit files. keepsake's Bash guard, which blocks the obvious
+ways to invoke a decision from Claude Code, is a tripwire and not a security boundary.
+
+## Benchmark
+
+`bench/` (in the repository; not part of the installed plugin) is a reproducible benchmark with no private data and no
+model in the scoring: 187 questions written from a fact sheet only (answerable, stale, on-topic with no answer,
+off-domain; 11 in Arabic) over a synthetic 160-note corpus, run through the same recall hook on a temporary home
+folder. `python3 -I bench/run.py [--mode hybrid]` reports hit rate, wrong-note share, abstention, tokens per prompt,
+stale correctness, `conflicts` precision and recall and latency, each with its count and 95% interval, next to
+no-memory and `MEMORY.md` baselines. `python3 -I bench/longmemeval.py [--limit N]` scores the public LongMemEval_S set
+(downloaded into the git-ignored `bench/.cache/`). Results of 2026-11-25 (`bench/RESULTS.md`; the corpus is modelled
+on one developer's workflow, so read hit rates as optimistic): keyword-only hit 75% (99/132), wrong-note share 52%,
+abstains on 27% of on-topic prompts with no answer and 60% of off-domain prompts, about 103 tokens per prompt; with
+meaning search (embeddinggemma) hit 86%, wrong 35%, abstains 23% / 96%. The project `MEMORY.md` that Claude Code loads
+lists the right note for 70% and costs about 975 tokens per session, and never abstains. Stale values shown as
+current: 11/11; `conflicts` precision 3/3, recall 3/7. LongMemEval_S, keyword-only, all 500 questions: session
+recall_any@5 0.97, NDCG@5 0.90.
+
+## License
+
+Apache License 2.0 (see `LICENSE`).

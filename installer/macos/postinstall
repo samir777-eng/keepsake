@@ -1,0 +1,74 @@
+#!/bin/sh
+# keepsake .pkg postinstall. Installer runs it as root; every user-level step runs as the console user
+# (launchctl asuser + sudo -u USER -H), so nothing root-owned is ever written into the user's home.
+# The steps themselves are minstall.py (tested in test_install.py): questions in native dialogs, `mind init`,
+# plugin registration with the claude CLI; Ollama (only when the user says yes) and the last dialog run in a detached
+# job, because Installer kills a script after 600 s: this one waits at most `setup --budget` seconds (review B4c I2).
+APP="/Library/Application Support/keepsake"
+SRC="$APP/plugin"
+log() { echo "keepsake postinstall: $*"; }  # goes to /var/log/install.log
+later_cmd="python3 -I \"$SRC/minstall.py\" setup --source \"$SRC\" --gui"
+
+target="${3:-/}"  # the volume installed to: user setup only makes sense on the running system
+if [ "$target" != / ]; then
+  log "installed on $target, not the running system: setup skipped. After starting from it, each user runs: $later_cmd"
+  exit 0
+fi
+
+user=$(/usr/bin/stat -f%Su /dev/console 2>/dev/null)
+case "$user" in
+  ""|root|loginwindow|_mbsetupuser)
+    log "no user is logged in at the console; each user runs later: $later_cmd"
+    exit 0 ;;
+esac
+if [ "${COMMAND_LINE_INSTALL:-}" = 1 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "$user" ]; then
+  # `sudo installer -pkg` by another account (an admin over SSH): the console user did not start this, so nothing
+  # runs as them. An empty SUDO_USER proves nothing (not every launcher passes it on to this script), so then the
+  # console user's setup runs, without dialogs: also for a root shell or a management tool without sudo.
+  log "installed from the command line by $SUDO_USER, not by $user at the console: setup skipped. Each user runs: $later_cmd"
+  exit 0
+fi
+uid=$(/usr/bin/id -u "$user") || exit 0
+as_user() { /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" -H "$@"; }
+home=$(as_user /bin/sh -c 'printf %s "$HOME"')
+report="$home/Library/Logs/keepsake-install.log"
+later="$home/Library/Logs/keepsake-install.later"
+gui=--gui
+[ "${COMMAND_LINE_INSTALL:-}" = 1 ] && gui=""  # `installer -pkg` from a terminal or CI: no dialogs, defaults
+
+# Python: Homebrew, python.org, then Apple's (only when the command-line tools are there: otherwise /usr/bin/python3
+# is a stub that opens the tools installer). keepsake needs 3.9+ with sqlite3 FTS5; `minstall.py check` decides.
+py=""
+for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 \
+         /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /usr/bin/python3; do
+  [ -x "$c" ] || continue
+  if [ "$c" = /usr/bin/python3 ] && ! /usr/bin/xcode-select -p >/dev/null 2>&1; then continue; fi
+  if as_user "$c" -I "$SRC/minstall.py" check >/dev/null 2>&1; then py=$c; break; fi
+done
+
+as_user /bin/mkdir -p "$home/Library/Logs"
+if [ -z "$py" ]; then
+  msg="keepsake is copied to $APP, but it needs Python 3.9 or newer, and none was found.
+Install one of these, then run the command below in Terminal:
+  - Apple's command-line tools: xcode-select --install
+  - or Homebrew: brew install python
+  - or python.org: https://www.python.org/downloads/macos/
+Then: $later_cmd"
+  log "$msg"
+  printf '%s\n' "$msg" | as_user /bin/sh -c 'cat >> "$HOME/Library/Logs/keepsake-install.log"'
+  if [ -n "$gui" ]; then  # one OK dialog as the user, in the background (nothing waits on it); text is an argument
+    as_user /usr/bin/nohup /usr/bin/osascript -e 'on run argv' \
+      -e 'display dialog (item 1 of argv) with title "keepsake" buttons {"OK"} default button "OK" giving up after 900' \
+      -e 'end run' "$msg" >/dev/null 2>&1 </dev/null &
+  fi
+  exit 0
+fi
+
+log "running setup as $user with $py"
+as_user /bin/rm -f "$later"
+as_user "$py" -I "$SRC/minstall.py" setup --source "$SRC" $gui --report "$report" --later "$later" --budget 420
+rc=$?
+log "setup exit code $rc; report: $report"
+# Ollama (brew install + a 600 MB download) and the last dialog: a detached job as the user, so this script ends now
+as_user /usr/bin/nohup "$py" -I "$SRC/minstall.py" finish --later "$later" --report "$report" $gui >/dev/null 2>&1 </dev/null &
+exit 0  # the files are in place either way; what is left is explained in the report

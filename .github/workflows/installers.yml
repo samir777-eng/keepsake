@@ -1,0 +1,149 @@
+# Build and smoke-test the unsigned installer wizards on GitHub-hosted runners.
+# For the PUBLIC keepsake repo only (B7): a public repo runs strangers' PR code, so it never uses the self-hosted
+# fleet (the maintainer's decision, 2026-11-24). Every job is skipped in a private repository.
+name: installers
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["installer/**", "minstall.py", "minit.py", "hooks/**", ".claude-plugin/**", "docs/**", ".github/workflows/installers.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - name: Build (pinned embeddable Python + Inno Setup, SHA-256 checked)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\windows\build.ps1
+
+      - name: Install silently (no claude CLI on this runner)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build\windows\out\keepsake-setup-*.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log'
+          Get-Content install.log -Tail 30
+          if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
+
+      - name: Check the install
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\keepsake"
+          foreach ($f in 'python\python3.exe', 'plugin\minstall.py', 'plugin\hooks\hooks.json', 'plugin\LICENSE', 'unins000.exe') {
+            if (-not (Test-Path "$app\$f")) { throw "missing $f" }
+          }
+          foreach ($f in 'python\python.exe', 'python\pythonw.exe', 'plugin\test_mind.py', 'plugin\eval', 'plugin\HANDOFF.md') {
+            if (Test-Path "$app\$f") { throw "must not ship $f" }
+          }
+          # review B4c I5: the private Python goes first only when python3 is missing or the Store alias, last when the
+          # user's own python3 cannot run keepsake, and nowhere when it can; the report says which
+          $userPath = (Get-ItemProperty HKCU:\Environment).Path
+          $entries = @($userPath -split ';' | Where-Object { $_ -ieq "$app\python" })
+          if ($entries.Count -gt 1) { throw "python dir on the user PATH more than once: $userPath" }
+          $cfg = Get-Content -Raw "$env:USERPROFILE\.claude\keepsake\config.json" | ConvertFrom-Json
+          if ($cfg.pronoun -ne 'they' -or $cfg.user_name -ne 'the user') { throw "unexpected config: $($cfg | ConvertTo-Json)" }
+          $report = Get-Content -Raw "$app\install-report.txt"
+          Write-Output $report
+          if ($report -notmatch 'claude plugin install keepsake@keepsake') { throw 'the report does not print the plugin commands' }
+          if ($report -notmatch 'Python for the hooks: ') { throw 'the report does not say which python3 the hooks use' }
+          if ($report -match 'your own python3' -and $entries.Count -ne 0) { throw "PATH changed although the user's python3 works: $userPath" }
+          if ($report -match 'goes first' -and ($userPath -split ';')[0] -ine "$app\python") { throw "python dir is not first: $userPath" }
+          & "$app\python\python3.exe" -I "$app\plugin\minstall.py" check
+          if ($LASTEXITCODE -ne 0) { throw 'python check failed' }
+
+      - name: Hooks run through `python3` (PowerShell and Git Bash), as Claude Code runs them
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\keepsake"
+          # a new login's PATH: the machine PATH, then the user PATH (where the installer put the private Python first)
+          $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $env:Path = $machine + ';' + (Get-ItemProperty HKCU:\Environment).Path
+          $first = (Get-Command python3 -ErrorAction Stop).Source
+          "python3 resolves to $first"
+          & python3 -I "$app\plugin\minstall.py" check
+          if ($LASTEXITCODE -ne 0) { throw "the python3 a new login finds ($first) cannot run keepsake" }
+          '{"prompt":"hello","session_id":"ci","cwd":"C:\\"}' | python3 -I "$app\plugin\mind.py" recall --hook
+          if ($LASTEXITCODE -ne 0) { throw 'recall hook failed' }
+          $deny = '{"tool_name":"Bash","tool_input":{"command":"mind inbox accept 1"}}' | python3 -I "$app\plugin\guard.py"
+          if ($deny -notmatch '"deny"') { throw "guard did not deny: $deny" }
+          $root = ($app + '\plugin') -replace '\\', '/'
+          & "$env:ProgramFiles\Git\bin\bash.exe" -c "command -v python3 && echo '{}' | python3 -I `"$root/mind.py`" subagent-start"
+          if ($LASTEXITCODE -ne 0) { throw 'Git Bash could not run the hook' }
+          & "$app\plugin\bin\mind.cmd" config --show
+          if ($LASTEXITCODE -ne 0) { throw 'mind.cmd failed' }
+
+      - name: Uninstall silently (data kept, PATH entry removed)
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\keepsake"
+          Start-Process "$app\unins000.exe" -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          for ($i = 0; $i -lt 60 -and (Test-Path "$app\plugin"); $i++) { Start-Sleep 2 }  # the uninstaller re-runs itself from TEMP
+          if (Test-Path "$app\plugin") { throw 'plugin folder still there' }
+          if ((Get-ItemProperty HKCU:\Environment).Path -split ';' | Where-Object { $_ -ieq "$app\python" }) { throw 'PATH entry left behind' }
+          if (-not (Test-Path "$env:USERPROFILE\.claude\keepsake\config.json")) { throw 'a silent uninstall must keep the data' }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2 (v4 on 2026-11-24)
+        with:
+          name: keepsake-windows-installer
+          path: build/windows/out/*.exe
+
+  macos:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - name: Build the .pkg (pkgbuild + productbuild, nothing downloaded)
+        run: |
+          sh -n installer/macos/postinstall && sh -n installer/macos/uninstall.sh
+          sh installer/macos/build.sh "$PWD/build/macos"
+
+      - name: Inspect the package
+        run: |
+          pkg=$(ls build/macos/keepsake-*.pkg)
+          pkgutil --payload-files "$pkg" | tee files.txt
+          grep -q 'plugin/minstall.py' files.txt
+          if grep -E 'test_|/eval|HANDOFF|PLAN\.md|index\.db|inbox\.json|config\.json' files.txt; then exit 1; fi
+          pkgutil --expand "$pkg" expanded && grep -q 'install-location="/Library/Application Support/keepsake"' expanded/keepsake-component.pkg/PackageInfo
+
+      - name: Install from the command line (COMMAND_LINE_INSTALL=1, so no dialogs; no claude CLI here)
+        run: |
+          sudo installer -pkg build/macos/keepsake-*.pkg -target / -verboseR
+          sudo tail -40 /var/log/install.log | grep -i keepsake || true
+
+      - name: Check the install (user files owned by the user, never root)
+        run: |
+          app="/Library/Application Support/keepsake"
+          test "$(stat -f%Su "$app/plugin/minstall.py")" = root
+          cat "$HOME/Library/Logs/keepsake-install.log"
+          test "$(stat -f%Su "$HOME/Library/Logs/keepsake-install.log")" = "$USER"
+          test "$(stat -f%Su "$HOME/.claude/keepsake/config.json")" = "$USER"
+          grep -q 'claude plugin install keepsake@keepsake' "$HOME/Library/Logs/keepsake-install.log"
+          if find "$HOME/.claude" "$HOME/Library/Logs" -user root | grep .; then echo "root-owned files in HOME"; exit 1; fi
+          echo '{"prompt":"hello","session_id":"ci","cwd":"/tmp"}' | python3 -I "$app/plugin/mind.py" recall --hook
+          echo '{"tool_name":"Bash","tool_input":{"command":"mind inbox accept 1"}}' | python3 -I "$app/plugin/guard.py" | grep -q '"deny"'
+
+      - name: Uninstall steps (the dialog step is skipped on CI)
+        run: |
+          app="/Library/Application Support/keepsake"
+          python3 -I "$app/plugin/minstall.py" unregister --source "$app/plugin"
+          sudo rm -rf "$app" && sudo pkgutil --forget io.github.keepsake.pkg
+          test -f "$HOME/.claude/keepsake/config.json"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2 (v4 on 2026-11-24)
+        with:
+          name: keepsake-macos-installer
+          path: build/macos/keepsake-*.pkg

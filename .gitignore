@@ -1,0 +1,16 @@
+hardening-plan.html
+*.bak-*
+__pycache__/
+.lock
+index.db*
+state/
+config.json
+inbox.json
+.index.lock
+*.lock
+state/
+.claude/
+build/
+.serena/
+bench/.cache/
+bench/.denylist

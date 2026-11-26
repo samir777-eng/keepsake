@@ -1,0 +1,24 @@
+# Memory
+
+- [quill-analytics](quill-analytics.md) — quill-docs uses Cloudflare Web Analytics, no cookies, no consent banner needed
+- [quill-ar-direction-ar](quill-ar-direction-ar.md) — صفحات التوثيق العربية تستخدم الاتجاه من اليمين إلى اليسار مع إبقاء مقاطع الشيفرة من اليسار إلى اليمين
+- [quill-ar-glossary-ar](quill-ar-glossary-ar.md) — قاموس المصطلحات العربية للتوثيق محفوظ في ملف glossary-ar.csv ويراجعه المترجم كل شهر
+- [quill-arabic-font](quill-arabic-font.md) — Arabic pages in quill-docs use the Harmattan Sans font, self-hosted
+- [quill-client-review](quill-client-review.md) — The client reviews docs changes on the PR preview link; approval is a thumbs-up comment in the PR
+- [quill-code-samples](quill-code-samples.md) — Code samples in quill-docs are tested: snippets live in samples/ and are imported, never pasted
+- [quill-deploy](quill-deploy.md) — quill-docs deploys automatically on push to main; every PR gets a Cloudflare Pages preview URL
+- [quill-images](quill-images.md) — Screenshots in quill-docs are PNG under 200 KB, with alt text in both languages
+- [quill-links-check](quill-links-check.md) — A link checker (lychee) runs in CI on the built site and fails on broken internal links
+- [quill-node-version](quill-node-version.md) — quill-docs builds on Node 22
+- [quill-preview-port](quill-preview-port.md) — quill-docs preview server runs on port 4321
+- [quill-preview-port-conflict](quill-preview-port-conflict.md) — quill-docs preview server runs on port 4322
+- [quill-redirects](quill-redirects.md) — Moved pages get a redirect in public/_redirects; never delete a published URL
+- [quill-search](quill-search.md) — Pagefind indexes both languages separately; Arabic search uses its own stemming setting
+- [quill-sidebar](quill-sidebar.md) — The sidebar order is set in astro.config.mjs, not by file names
+- [quill-spellcheck](quill-spellcheck.md) — cspell runs on English pages in CI with a project word list in cspell.json
+- [quill-stack](quill-stack.md) — quill-docs is an Astro 5 documentation site with Starlight, published in English and Arabic
+- [quill-style-guide](quill-style-guide.md) — quill-docs pages use second person, present tense, and one idea per paragraph
+- [quill-tone-lookalike-a](quill-tone-lookalike-a.md) — Error pages in quill-docs should apologise briefly and link to search
+- [quill-tone-lookalike-b](quill-tone-lookalike-b.md) — Release notes in quill-docs should list breaking changes first and link to migration guides
+- [quill-translation-flow](quill-translation-flow.md) — Arabic translations are drafted by the client's translator in a shared spreadsheet, then imported with scripts/import-ar.mjs
+- [quill-versioning](quill-versioning.md) — Docs are versioned per API version: /v1/ and /v2/ folders; v1 pages carry a deprecation banner

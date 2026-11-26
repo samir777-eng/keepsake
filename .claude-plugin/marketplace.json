@@ -1,0 +1,14 @@
+{
+  "name": "keepsake",
+  "description": "keepsake: local, private, human-approved long-term memory for Claude Code (one plugin).",
+  "owner": {
+    "name": "keepsake contributors"
+  },
+  "plugins": [
+    {
+      "name": "keepsake",
+      "source": "./",
+      "description": "Local, private, human-approved long-term memory for Claude Code."
+    }
+  ]
+}

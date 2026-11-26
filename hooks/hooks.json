@@ -1,0 +1,60 @@
+{
+  "description": "keepsake memory hooks: recall on every prompt, standing rules for subagents, capture proposals at compaction and session end, vault sync at session start, a tripwire against memory decisions run from a tool, and one against tools writing keepsake's approval ledger. Every command needs python3 on PATH, exits 0 and writes its errors to <data dir>/state/hooks.err.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" agent-prompt", "timeout": 5}
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/guard.py\"", "timeout": 5}
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/guard.py\"", "timeout": 5}
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" sync --hook", "timeout": 10}
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" capture --hook", "timeout": 10}
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" recall --hook", "timeout": 60}
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" capture --hook", "timeout": 5}
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" subagent-start", "timeout": 5}
+        ]
+      }
+    ]
+  }
+}

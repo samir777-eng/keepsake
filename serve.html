@@ -1,0 +1,1195 @@
+<!doctype html>
+<html dir="ltr" lang="en" data-ui-lang="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Claude</title>
+<style>
+:root {
+  --bg: #f6f4ef; --surface: #ffffff; --surface-2: #f0ede6; --text: #1d1b18; --muted: #5a554d; --border: #ddd7cc;
+  --accent: #0e5a56; --accent-text: #ffffff; --accent-weak: #e2efed; --danger: #a2302a; --danger-weak: #f8e6e4;
+  --warn: #7f5300; --warn-weak: #fbf0d9; --ok: #2b6436; --focus: #0e5a56;
+  --radius: 10px; --gap: 12px;
+  --font: "SF Arabic", "Geeza Pro", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131210; --surface: #1c1b18; --surface-2: #24221e; --text: #ece8e1; --muted: #aaa398; --border: #36332d;
+    --accent: #62c4bb; --accent-text: #0b1716; --accent-weak: #18302d; --danger: #f2928a; --danger-weak: #3a1d1a;
+    --warn: #e6b866; --warn-weak: #30260f; --ok: #86c992; --focus: #62c4bb;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 16px; line-height: 1.65; }
+.wrap { max-width: 980px; margin-inline: auto; padding-inline: 16px; }
+header.top { background: var(--surface); border-block-end: 1px solid var(--border); }
+header.top .wrap { padding-block: 14px 0; }
+h1 { font-size: 1.35rem; margin: 0; }
+.sub { color: var(--muted); font-size: .9rem; margin: 2px 0 10px; }
+[role="tablist"] { display: flex; gap: 4px; overflow-x: auto; }
+[role="tab"] { font: inherit; background: none; border: 0; border-block-end: 3px solid transparent; color: var(--muted);
+  padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+[role="tab"][aria-selected="true"] { color: var(--text); border-block-end-color: var(--accent); font-weight: 700; }
+.count { display: inline-block; min-width: 1.6em; padding-inline: 6px; margin-inline-start: 6px; border-radius: 999px;
+  background: var(--accent-weak); color: var(--text); font-size: .8rem; text-align: center; }
+main { padding-block: 18px 120px; }
+[role="tabpanel"][hidden] { display: none; }
+.intro { color: var(--muted); margin: 0 0 14px; max-width: 70ch; }
+h2 { font-size: 1.1rem; margin: 26px 0 10px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-block-end: var(--gap); }
+.card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.row { display: flex; gap: 10px; align-items: flex-start; }
+.row > .grow { flex: 1; min-width: 0; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-block-end: 8px; font-size: .85rem; }
+.tag { border: 1px solid var(--border); border-radius: 999px; padding: 0 9px; background: var(--surface-2); color: var(--text); }
+.tag.op { background: var(--accent-weak); border-color: transparent; font-weight: 600; }
+.tag.warn { background: var(--warn-weak); color: var(--warn); border-color: transparent; }
+.tag.bad { background: var(--danger-weak); color: var(--danger); border-color: transparent; }
+.age { color: var(--muted); }
+.ltr { direction: ltr; unicode-bidi: isolate; }
+code, .mono { font-family: var(--mono); font-size: .88em; }
+label.lbl { display: block; font-size: .85rem; color: var(--muted); margin-block: 4px 2px; }
+textarea, input[type="search"], select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; width: 100%; }
+textarea { resize: vertical; min-height: 3.2em; line-height: 1.6; }
+textarea.body { min-height: 18em; font-family: var(--mono); font-size: .9rem; }
+textarea.edited { border-color: var(--warn); }
+input[type="checkbox"] { inline-size: 20px; block-size: 20px; margin: 4px 0 0; accent-color: var(--accent); flex: none; }
+blockquote { margin: 10px 0 0; padding: 6px 12px; border-inline-start: 3px solid var(--border); color: var(--text); background: var(--surface-2); border-radius: 6px; }
+blockquote .who { display: block; font-size: .8rem; color: var(--muted); }
+details { margin-block-start: 8px; }
+summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+details > div { white-space: pre-wrap; padding: 8px 12px; background: var(--surface-2); border-radius: 6px; margin-block-start: 6px; font-size: .92rem; }
+button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  padding: 7px 14px; min-height: 40px; }
+button:hover:not(:disabled) { background: var(--surface-2); }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button.link { border: 0; background: none; color: var(--accent); padding: 4px 6px; min-height: 32px; text-decoration: underline; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 10px; }
+.bar { position: sticky; inset-block-end: 0; z-index: 5; background: var(--surface); border-block-start: 1px solid var(--border);
+  box-shadow: 0 -4px 14px rgba(0,0,0,.08); padding-block: 10px; margin-block-start: 12px; }
+.bar .wrap { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.bar .note { color: var(--warn); font-size: .9rem; flex-basis: 100%; }
+.bar .note:empty { display: none; }
+.spacer { flex: 1; }
+.toast { position: fixed; inset-inline: 16px; inset-block-start: 12px; margin-inline: auto; max-width: 640px; z-index: 20;
+  background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.toast:empty { display: none; }
+.banner { background: var(--danger-weak); color: var(--danger); border-radius: var(--radius); padding: 12px 14px; margin-block-end: 14px; }
+.banner:empty { display: none; }
+.empty { color: var(--muted); padding: 24px; text-align: center; background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
+.filters { display: grid; grid-template-columns: 1fr 180px 180px; gap: 8px; margin-block-end: 8px; }
+.mode { color: var(--muted); font-size: .9rem; margin-block-end: 10px; }
+.note-name { font-weight: 700; }
+.desc { margin: 2px 0 0; }
+.meta { color: var(--muted); font-size: .85rem; margin-block-start: 4px; }
+pre.body { white-space: pre-wrap; word-break: break-word; background: var(--surface-2); padding: 12px; border-radius: 8px;
+  font-family: var(--mono); font-size: .88rem; max-height: 28em; overflow: auto; margin: 10px 0 0; }
+.help { color: var(--muted); font-size: .85rem; margin: 6px 0 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--gap); }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+.stat b { display: block; font-size: 1.5rem; }
+.stat span { color: var(--muted); font-size: .9rem; }
+.state-ok { color: var(--ok); font-weight: 700; }
+.state-warn { color: var(--warn); font-weight: 700; }
+ul.plain { list-style: none; padding: 0; margin: 0; }
+ul.plain li { padding-block: 4px; border-block-end: 1px solid var(--border); }
+ul.plain li:last-child { border-block-end: 0; }
+.why { margin: 6px 0 0; padding-inline-start: 0; list-style: none; }
+.why li { padding-block: 3px; }
+.small { font-size: .85rem; color: var(--muted); }
+.scope-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 6px; padding: 8px 10px;
+  background: var(--warn-weak); border-radius: 8px; color: var(--warn); }
+.scope-pick select { width: auto; min-width: 160px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 640px) {
+  .filters { grid-template-columns: 1fr 1fr; }
+  .filters input[type="search"] { grid-column: 1 / -1; }
+  .card { padding: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button, .card { transition: background-color .15s, border-color .15s, box-shadow .15s; }
+}
+html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.head { display: flex; align-items: center; gap: 12px; }
+.head h1 { flex: 1; min-width: 0; }
+.lang { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.lang button { border: 0; border-radius: 0; min-height: 32px; padding: 2px 12px; background: var(--surface); color: var(--muted); }
+.lang button + button { border-inline-start: 1px solid var(--border); }
+.lang button[aria-pressed="true"] { background: var(--accent-weak); color: var(--text); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<header class="top">
+  <div class="wrap">
+    <div class="head">
+      <h1 data-t="title"></h1>
+      <div class="lang" role="group" data-t-aria="lang_label">
+        <button type="button" data-lang-pick="en" lang="en" dir="ltr" aria-label="English" aria-pressed="false">EN</button>
+        <button type="button" data-lang-pick="ar" lang="ar" dir="rtl" aria-pressed="false">عربي</button>
+      </div>
+    </div>
+    <p class="sub" data-t="sub"></p>
+    <div role="tablist" data-t-aria="tabs_label" id="tabs">
+      <button role="tab" id="tab-inbox" aria-controls="p-inbox" aria-selected="true"><span data-t="tab_inbox"></span><span class="count" id="n-inbox">0</span></button>
+      <button role="tab" id="tab-mem" aria-controls="p-mem" aria-selected="false" tabindex="-1"><span data-t="tab_mem"></span><span class="count" id="n-mem">0</span></button>
+      <button role="tab" id="tab-act" aria-controls="p-act" aria-selected="false" tabindex="-1"><span data-t="tab_act"></span></button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="banner" id="banner" role="alert"></div>
+
+  <section role="tabpanel" id="p-inbox" aria-labelledby="tab-inbox">
+    <p class="intro" data-t="intro_inbox"></p>
+    <div id="inbox-list"></div>
+    <h2 data-t="h_decisions"></h2>
+    <p class="intro" data-t="intro_decisions"></p>
+    <div id="decisions"></div>
+  </section>
+
+  <section role="tabpanel" id="p-mem" aria-labelledby="tab-mem" hidden>
+    <p class="intro" data-t="intro_mem"></p>
+    <div class="filters">
+      <label class="sr" for="q" data-t="search_label"></label>
+      <input type="search" id="q" data-t-placeholder="search_ph" autocomplete="off">
+      <label class="sr" for="f-type" data-t="type_label"></label>
+      <select id="f-type"></select>
+      <label class="sr" for="f-proj" data-t="proj_label"></label>
+      <select id="f-proj"></select>
+    </div>
+    <section id="w-box" hidden aria-labelledby="w-h">
+      <h2 id="w-h" data-t="w_h"></h2>
+      <p class="intro" data-t="w_intro"></p>
+      <div id="waiting"></div>
+    </section>
+    <div class="mode" id="mode" aria-live="polite"></div>
+    <div id="mem-list"></div>
+    <h2 data-t="h_trash"></h2>
+    <p class="intro" data-t="intro_trash"></p>
+    <div id="trash"></div>
+  </section>
+
+  <section role="tabpanel" id="p-act" aria-labelledby="tab-act" hidden>
+    <p class="intro" data-t="intro_act"></p>
+    <div class="card" id="pause-card"></div>
+    <div class="grid" id="stats"></div>
+    <h2 data-t="h_top"></h2>
+    <div class="card"><ul class="plain" id="top"></ul></div>
+    <h2 data-t="h_receipts"></h2>
+    <div id="receipts"></div>
+  </section>
+</main>
+<div class="bar" id="bar">
+  <div class="wrap">
+    <label class="row"><input type="checkbox" id="all"> <span data-t="select_all"></span></label>
+    <span id="picked"></span>
+    <span class="spacer"></span>
+    <button class="primary" id="save" disabled data-t="save_sel"></button>
+    <button class="danger" id="reject" disabled data-t="reject_sel"></button>
+    <div class="note" id="bar-note"></div>
+  </div>
+</div>
+<script type="application/json" id="i18n">
+{
+"ar": {
+  "title": "ذاكرة Claude",
+  "sub": "صفحة مراجعة على جهازك بس. أي حفظ أو مسح بيطلعلك مربع على الماك لازم تضغط فيه بنفسك.",
+  "lang_label": "اللغة",
+  "tabs_label": "أقسام الصفحة",
+  "tab_inbox": "الوارد",
+  "tab_mem": "الذكريات",
+  "tab_act": "النشاط",
+  "intro_inbox": "دي حاجات Claude اقترح يفتكرها من كلامك، ولسه ولا حاجة منها اتحفظت. علّم على اللي عايزه، وتقدر تعدّل الجملة قبل ما تحفظ.",
+  "h_decisions": "آخر قراراتك من الصفحة دي",
+  "intro_decisions": "تقدر تتراجع عن أي حفظ أو رفض لحد 30 يوم. التراجع برضه بيطلعلك مربع على الماك.",
+  "intro_mem": "كل الملاحظات اللي Claude فاكرها. «اكتمها» يعني متتذكّرش تاني بس تفضل محفوظة. «انساها» بتوديها السلة 30 يوم.",
+  "search_label": "دوّر",
+  "search_ph": "دوّر في الذكريات… (بالمعنى لو Ollama شغال)",
+  "type_label": "النوع",
+  "proj_label": "المشروع",
+  "w_h": "مستنية موافقتك: اتكتبت من برّه keepsake",
+  "w_intro": "الملاحظات دي Claude كتبها أو عدّلها بنفسه في فولدر الذاكرة، من غير زرار Save. keepsake مش بيحطّها في التذكّر ولا في قواعد الـ subagents ولا بيدّيها للوكلاء التانيين لحد ما توافق عليها. الموافقة بتطلعلك مربع على الماك (زرار «Approve»). حدود: Claude Code نفسه بيقرا ملف الفهرس MEMORY.md في أول كل جلسة، وkeepsake ما يقدرش يمنع ده.",
+  "h_trash": "السلة",
+  "intro_trash": "الملاحظات اللي نسيتها. بتفضل هنا 30 يوم وبعدين تتمسح خالص.",
+  "intro_act": "كل مرة Claude بيفتكر حاجة بيتسجل إيصال، من غير نص رسالتك. هنا تشوف إيه اللي اتفتكر وليه.",
+  "h_top": "أكتر ملاحظات اتفتكرت (آخر 7 أيام)",
+  "h_receipts": "آخر الإيصالات",
+  "select_all": "اختار الكل",
+  "picked": "اخترت {n}",
+  "save_sel": "احفظ المختار",
+  "reject_sel": "ارفض المختار",
+  "banner_down": "السيرفر مش شغال. شغّل mind serve تاني من التيرمنال.",
+  "banner_old": "الرابط ده قديم أو ناقص. افتح الرابط اللي mind serve طبعه في التيرمنال.",
+  "banner_missing": "الرابط ناقص. افتح الرابط اللي mind serve طبعه في التيرمنال.",
+  "fail_cancelled": "محصلش حاجة: مضغطتش على الزرار في المربع اللي على الماك (أو المربع قفل لوحده بعد 40 ثانية).",
+  "fail_batch": "الكلام كتير على مربع واحد على الماك، فمحصلش حاجة. اختار اقتراحات أقل وجرب تاني.",
+  "fail_evidence": "محصلش حاجة: في اقتراح فقرتك فيه مش هتظهر كاملة أو فيها نفي مش موجود في الجملة. ارفضه.",
+  "fail_undo": "القرار ده كبير على مربع واحد على الماك، فمحصلش حاجة. امسح الملاحظات اللي اتحفظت فيه واحدة واحدة من تبويب الذكريات.",
+  "fail_restore": "سطور الفهرس بتاعة الملاحظة دي أطول من مربع واحد على الماك، فمرجعتهاش.",
+  "fail_edit": "التعديل ده كبير على مربع واحد على الماك، فمحصلش حاجة. اعمله على أجزاء أصغر.",
+  "fail_scope": "في اقتراح من غير مشروع. اختار له مشروع الأول.",
+  "fail_busy": "في مربع موافقة تاني مفتوح على الماك. خلّصه الأول وجرب تاني.",
+  "fail_stale": "الملاحظة اتغيّرت على الجهاز من ساعة ما فتحتها. كلامك لسه موجود: راجعه واحفظ تاني.",
+  "fail_403": "الرابط ده قديم. افتح الرابط اللي mind serve طبعه.",
+  "fail_other": "مقدرتش أعمل كده: {msg}",
+  "op_ADD": "ملاحظة جديدة",
+  "op_UPDATE": "إضافة لملاحظة موجودة",
+  "op_SUPERSEDE": "بدل كلام في ملاحظة موجودة",
+  "op_NOOP": "تأكيد إن ملاحظة لسه صح",
+  "type_feedback": "قاعدة شغل",
+  "type_user": "عنك",
+  "type_project": "مشروع",
+  "type_reference": "مرجع",
+  "type_none": "من غير نوع",
+  "scope_global": "عامة",
+  "ago_0": "من النهارده",
+  "ago_1": "من امبارح",
+  "ago_2": "من يومين",
+  "ago_few": "من {n} أيام",
+  "ago_many": "من {n} يوم",
+  "inbox_empty": "الوارد فاضي. مفيش اقتراحات مستنياك.",
+  "pick_aria": "اختار الاقتراح رقم {id}",
+  "scope_unknown": "المشروع مش معروف",
+  "on_target": "على: {name}",
+  "edited": "متعدّلة",
+  "restore_claim": "رجّع الجملة اللي Claude اقترحها",
+  "orig_before": "الأصل قبل تعديلك: {text}",
+  "pick_project_aria": "اختار المشروع",
+  "pick_placeholder": "اختار…",
+  "global_all": "عامة (لكل المشاريع)",
+  "scope_set": "اتحدد المشروع.",
+  "which_project": "الاقتراح ده لأنهي مشروع؟",
+  "claude_guessed": "Claude خمّن: {guess}",
+  "will_save": "الجملة اللي هتتحفظ {mark}",
+  "your_words": "كلامك بالنص (الفقرة كلها، زي ما هتظهر في المربع):",
+  "quote": "«{q}»",
+  "evidence_bad": "الاقتراح ده مش هينفع يتحفظ: فقرتك مش هتظهر كاملة أو فيها نفي مش موجود في الجملة. ارفضه.",
+  "whole_msg": "رسالتك كاملة",
+  "max_batch": "أقصى حاجة {max} في المرة الواحدة.",
+  "no_scope_note": "في اقتراح مختار من غير مشروع: اختار له مشروع الأول.",
+  "too_long_note": "في جملة فاضية أو أطول من 300 حرف.",
+  "skipped": " ({n} منهم اتاخد فيهم قرار من مكان تاني وانت المربع مفتوح، فاتسابوا زي ما هما.)",
+  "skipped_one": " ({n} منهم اتاخد فيهم قرار من مكان تاني وانت المربع مفتوح، فاتسابوا زي ما هما.)",
+  "wait_save": "مستني تضغط «Save» في المربع اللي على الماك…",
+  "saved_toast": "اتحفظ {n} في الذاكرة. لو غيرت رأيك، «تراجع» تحت.{skipped}",
+  "wait_reject": "مستني تضغط «Reject» في المربع اللي على الماك…",
+  "rejected_toast": "اترفض {n}. تقدر تتراجع تحت.{skipped}",
+  "what_accept": "حفظ",
+  "what_reject": "رفض",
+  "what_undo": "تراجع",
+  "kind_add": "ملاحظة جديدة",
+  "kind_update": "سطر في History",
+  "kind_verify": "تأكيد ملاحظة",
+  "kind_reject": "رفض",
+  "no_decisions": "لسه مخدتش قرارات من الصفحة دي.",
+  "undo_btn": "تراجع",
+  "undone_tag": "اتراجعت عنه",
+  "wait_undo": "مستني تضغط «Undo» في المربع اللي على الماك…",
+  "undone_toast": "اتراجعت. الاقتراحات رجعت للوارد، والملاحظات الجديدة راحت السلة.",
+  "all_types": "كل الأنواع",
+  "all_projects": "كل المشاريع",
+  "show_full": "اعرض النص كله",
+  "hide_full": "اقفل النص",
+  "approve_btn": "وافق عليها",
+  "w_new": "ملاحظة جديدة",
+  "w_changed": "اتغيّرت بعد ما وافقت عليها",
+  "last_edit": "آخر تعديل {t}",
+  "diff_from": "التغيير من آخر نسخة وافقت عليها (من الباك أب الخاص):",
+  "no_old_copy": "مفيش نسخة قديمة في الباك أب أقارن بيها؛ اقرا النص كله.",
+  "or_type": "أو اكتب في الشات: {cmd}",
+  "wait_approve": "مستني تضغط «Approve» في المربع اللي على الماك…",
+  "approved_toast": "اتوافق عليها. keepsake هيستخدمها تاني في التذكّر.",
+  "mode_meaning": "الأقرب في المعنى لـ «⁨{q}⁩»: {n}",
+  "mode_text": "ملاحظات فيها «⁨{q}⁩»: {n} (البحث بالمعنى مش متاح دلوقتي)",
+  "mode_count": "{n} ملاحظة",
+  "mode_count_one": "{n} ملاحظة",
+  "no_notes": "مفيش ملاحظات بالشكل ده.",
+  "muted_tag": "مكتومة",
+  "waiting_tag": "مستنية موافقتك",
+  "missing_tag": "⚠ بتذكر مسار مش موجود",
+  "no_desc": "من غير وصف",
+  "verified": "اتأكدت: {d}",
+  "never_verified": "متأكدتش منها قبل كده",
+  "source": " · المصدر: {s}",
+  "missing_paths": "المسارات اللي مش موجودة: {paths}",
+  "list_sep": "، ",
+  "close": "اقفل",
+  "show_note": "اعرض الملاحظة",
+  "unmute": "فك الكتم",
+  "mute": "اكتمها",
+  "forget_btn": "انساها",
+  "where": "مكانها: {path}",
+  "symlink": "الملاحظة دي لينك لملف تاني، فمش هينفع تتعدّل من هنا.",
+  "edit_btn": "عدّل",
+  "save_edit": "احفظ التعديل",
+  "cancel": "إلغاء",
+  "no_change": "مفيش تغيير.",
+  "edit_saved": "اتحفظ التعديل. النسخة القديمة في الباك أب.",
+  "edit_label": "نص الملاحظة كله (سيب الجزء اللي بين --- زي ما هو)",
+  "edit_help": "الحفظ بيطلعلك مربع على الماك. مفيش حاجة بتتضاف للملاحظة؛ النسخة القديمة بتفضل في الباك أب الخاص.",
+  "muted_toast": "اتكتمت: مش هتتفتكر تاني لحد ما تفك الكتم.",
+  "unmuted_toast": "اتفك الكتم.",
+  "wait_delete": "مستني تضغط «Delete» في المربع اللي على الماك…",
+  "forgot_toast": "الملاحظة راحت السلة. تقدر ترجّعها لحد 30 يوم.",
+  "trash_empty": "السلة فاضية.",
+  "deleted_left": "اتحذفت {date} · فاضل {n} يوم",
+  "deleted_left_one": "اتحذفت {date} · فاضل {n} يوم",
+  "restore_btn": "رجّعها",
+  "wait_restore": "مستني تضغط «Restore» في المربع اللي على الماك…",
+  "restored_toast": "رجعت الملاحظة.",
+  "paused_now": "الذاكرة واقفة دلوقتي",
+  "resume_btn": "شغّلها تاني",
+  "running": "الذاكرة شغالة.",
+  "pause_1h": "وقّفها ساعة",
+  "pause_1d": "وقّفها يوم",
+  "pause_forever": "وقّفها لحد ما أرجّعها",
+  "pause_help": "الإيقاف بيوقف التذكير والحفظ في كل الجلسات.",
+  "health": "الصحة: {text}",
+  "health_ok": "كله تمام آخر 24 ساعة.",
+  "health_kw": "البحث بالمعنى وقف {n} مرة (Ollama مش شغال؛ شغّل ollama serve).",
+  "health_kw_one": "البحث بالمعنى وقف {n} مرة (Ollama مش شغال؛ شغّل ollama serve).",
+  "health_err": "في {n} غلطة في الهوكس؛ شوف mind doctor.",
+  "health_err_one": "في {n} غلطة في الهوكس؛ شوف mind doctor.",
+  "stat_today": "توكن اتضاف النهارده (تقريبًا)",
+  "stat_sessions": "جلسة فيها ذاكرة آخر 7 أيام",
+  "stat_main": "توكن في المحادثات",
+  "stat_sub": "توكن في الوكلاء الفرعيين",
+  "stat_pending": "اقتراح مستنيك",
+  "stat_muted": "ملاحظة مكتومة",
+  "none_yet": "لسه مفيش.",
+  "times": " · {n} مرة",
+  "times_one": " · {n} مرة",
+  "no_receipts": "مفيش إيصالات آخر 7 أيام.",
+  "receipt": "إيصال {id}",
+  "session": "جلسة {id}",
+  "tokens": "~{n} توكن",
+  "kw_only": "بالكلمات بس",
+  "no_receipt_notes": "مفيش ملاحظات اتحطت في الإيصال ده.",
+  "paused_toast": "الذاكرة وقفت.",
+  "resumed_toast": "الذاكرة اشتغلت تاني."
+},
+"en": {
+  "title": "Claude's memory",
+  "sub": "A review page that runs only on this computer. Every save or delete asks you in a dialog, and nothing happens until you click it.",
+  "lang_label": "Language",
+  "tabs_label": "Page sections",
+  "tab_inbox": "Inbox",
+  "tab_mem": "Memories",
+  "tab_act": "Activity",
+  "intro_inbox": "Things Claude suggested remembering from what you said. None of them is saved yet. Tick the ones you want; you can edit the sentence before saving.",
+  "h_decisions": "Your recent decisions on this page",
+  "intro_decisions": "You can undo any save or reject for 30 days. Undo asks you in a dialog too.",
+  "intro_mem": "Every note Claude remembers. “Mute” means it is not recalled again but stays saved. “Forget” moves it to the trash for 30 days.",
+  "search_label": "Search",
+  "search_ph": "Search memories… (by meaning when Ollama is running)",
+  "type_label": "Type",
+  "proj_label": "Project",
+  "w_h": "Waiting for your approval: written outside keepsake",
+  "w_intro": "Claude wrote or changed these notes in the memory folder by itself, without the Save button. keepsake keeps them out of recall and out of the subagents' rules, and does not give them to other agents, until you approve them. Approving asks you in a dialog (button “Approve”). Limit: Claude Code itself reads the index file MEMORY.md at the start of every session, and keepsake cannot stop that.",
+  "h_trash": "Trash",
+  "intro_trash": "Notes you forgot. They stay here for 30 days, then they are deleted for good.",
+  "intro_act": "Each time Claude recalls something, a receipt is logged, without the text of your message. Here you can see what was recalled and why.",
+  "h_top": "Most recalled notes (last 7 days)",
+  "h_receipts": "Latest receipts",
+  "select_all": "Select all",
+  "picked": "{n} selected",
+  "save_sel": "Save selected",
+  "reject_sel": "Reject selected",
+  "banner_down": "The server is not running. Run mind serve again in the terminal.",
+  "banner_old": "This link is old or incomplete. Open the link mind serve printed in the terminal.",
+  "banner_missing": "The link is incomplete. Open the link mind serve printed in the terminal.",
+  "fail_cancelled": "Nothing happened: you did not click the button in the dialog (or the dialog closed by itself after 40 seconds).",
+  "fail_batch": "Too much text for one dialog, so nothing happened. Select fewer suggestions and try again.",
+  "fail_evidence": "Nothing happened: for one suggestion, your paragraph can't be shown in full, or it has a negation the sentence doesn't. Reject it.",
+  "fail_undo": "This decision is too big for one dialog, so nothing happened. Forget the notes it saved one by one in the Memories tab.",
+  "fail_restore": "This note's index lines are too long for one dialog, so it was not restored.",
+  "fail_edit": "This edit is too big for one dialog, so nothing happened. Make it in smaller parts.",
+  "fail_scope": "A suggestion has no project. Pick one for it first.",
+  "fail_busy": "Another approval dialog is open. Finish it first, then try again.",
+  "fail_stale": "The note changed on disk; your text is kept. Check it and save again.",
+  "fail_403": "This link is old. Open the link mind serve printed.",
+  "fail_other": "Couldn't do that: {msg}",
+  "op_ADD": "New note",
+  "op_UPDATE": "Addition to an existing note",
+  "op_SUPERSEDE": "Replaces text in an existing note",
+  "op_NOOP": "Confirms a note is still right",
+  "type_feedback": "Work rule",
+  "type_user": "About you",
+  "type_project": "Project",
+  "type_reference": "Reference",
+  "type_none": "No type",
+  "scope_global": "Global",
+  "ago_0": "today",
+  "ago_1": "yesterday",
+  "ago_2": "2 days ago",
+  "ago_few": "{n} days ago",
+  "ago_many": "{n} days ago",
+  "inbox_empty": "The inbox is empty. No suggestions are waiting for you.",
+  "pick_aria": "Select suggestion {id}",
+  "scope_unknown": "Project unknown",
+  "on_target": "On: {name}",
+  "edited": "Edited",
+  "restore_claim": "Restore the sentence Claude suggested",
+  "orig_before": "Original before your edit: {text}",
+  "pick_project_aria": "Pick the project",
+  "pick_placeholder": "Pick…",
+  "global_all": "Global (all projects)",
+  "scope_set": "Project set.",
+  "which_project": "Which project is this suggestion for?",
+  "claude_guessed": "Claude guessed: {guess}",
+  "will_save": "The sentence that will be saved {mark}",
+  "your_words": "Your exact words (the whole paragraph, as the dialog will show it):",
+  "quote": "“{q}”",
+  "evidence_bad": "This suggestion can't be saved: your paragraph can't be shown in full, or it has a negation the sentence doesn't. Reject it.",
+  "whole_msg": "Your whole message",
+  "max_batch": "At most {max} at a time.",
+  "no_scope_note": "A selected suggestion has no project: pick one for it first.",
+  "too_long_note": "A sentence is empty or longer than 300 characters.",
+  "skipped": " ({n} of them were decided elsewhere while the dialog was open, so they were left as they are.)",
+  "skipped_one": " ({n} of them was decided elsewhere while the dialog was open, so it was left as it is.)",
+  "wait_save": "Waiting for you to click “Save” in the dialog…",
+  "saved_toast": "Saved {n} to memory. If you change your mind, use “Undo” below.{skipped}",
+  "wait_reject": "Waiting for you to click “Reject” in the dialog…",
+  "rejected_toast": "Rejected {n}. You can undo it below.{skipped}",
+  "what_accept": "Save",
+  "what_reject": "Reject",
+  "what_undo": "Undo",
+  "kind_add": "New note",
+  "kind_update": "Line in History",
+  "kind_verify": "Note confirmed",
+  "kind_reject": "Rejected",
+  "no_decisions": "No decisions from this page yet.",
+  "undo_btn": "Undo",
+  "undone_tag": "Undone",
+  "wait_undo": "Waiting for you to click “Undo” in the dialog…",
+  "undone_toast": "Undone. The suggestions are back in the inbox, and new notes went to the trash.",
+  "all_types": "All types",
+  "all_projects": "All projects",
+  "show_full": "Show the full text",
+  "hide_full": "Hide the text",
+  "approve_btn": "Approve",
+  "w_new": "New note",
+  "w_changed": "Changed since you approved it",
+  "last_edit": "Last changed {t}",
+  "diff_from": "What changed since the copy you last approved (from the private backup):",
+  "no_old_copy": "No older copy in the backup to compare with; read the full text.",
+  "or_type": "Or type in the chat: {cmd}",
+  "wait_approve": "Waiting for you to click “Approve” in the dialog…",
+  "approved_toast": "Approved. keepsake will use it in recall again.",
+  "mode_meaning": "Closest in meaning to “⁨{q}⁩”: {n}",
+  "mode_text": "Notes containing “⁨{q}⁩”: {n} (search by meaning isn't available right now)",
+  "mode_count": "{n} notes",
+  "mode_count_one": "{n} note",
+  "no_notes": "No notes match.",
+  "muted_tag": "Muted",
+  "waiting_tag": "Waiting for your approval",
+  "missing_tag": "⚠ Mentions a path that doesn't exist",
+  "no_desc": "No description",
+  "verified": "Verified: {d}",
+  "never_verified": "Never verified",
+  "source": " · Source: {s}",
+  "missing_paths": "Paths that don't exist: {paths}",
+  "list_sep": ", ",
+  "close": "Close",
+  "show_note": "Show the note",
+  "unmute": "Unmute",
+  "mute": "Mute",
+  "forget_btn": "Forget",
+  "where": "Location: {path}",
+  "symlink": "This note is a link to another file, so it can't be edited here.",
+  "edit_btn": "Edit",
+  "save_edit": "Save the edit",
+  "cancel": "Cancel",
+  "no_change": "Nothing changed.",
+  "edit_saved": "Edit saved. The old version is in the backup.",
+  "edit_label": "The whole note (leave the part between --- as it is)",
+  "edit_help": "Saving asks you in a dialog. Nothing is appended to the note; the old version stays in the private backup.",
+  "muted_toast": "Muted: it won't be recalled until you unmute it.",
+  "unmuted_toast": "Unmuted.",
+  "wait_delete": "Waiting for you to click “Delete” in the dialog…",
+  "forgot_toast": "The note went to the trash. You can restore it for 30 days.",
+  "trash_empty": "The trash is empty.",
+  "deleted_left": "Deleted {date} · {n} days left",
+  "deleted_left_one": "Deleted {date} · {n} day left",
+  "restore_btn": "Restore",
+  "wait_restore": "Waiting for you to click “Restore” in the dialog…",
+  "restored_toast": "Note restored.",
+  "paused_now": "Memory is paused",
+  "resume_btn": "Turn it back on",
+  "running": "Memory is on.",
+  "pause_1h": "Pause for an hour",
+  "pause_1d": "Pause for a day",
+  "pause_forever": "Pause until I turn it back on",
+  "pause_help": "Pausing stops recall and capture in every session.",
+  "health": "Health: {text}",
+  "health_ok": "All fine in the last 24 hours.",
+  "health_kw": "Search by meaning stopped {n} times (Ollama isn't running; start it with ollama serve).",
+  "health_kw_one": "Search by meaning stopped {n} time (Ollama isn't running; start it with ollama serve).",
+  "health_err": "{n} hook errors; see mind doctor.",
+  "health_err_one": "{n} hook error; see mind doctor.",
+  "stat_today": "tokens added today (approx.)",
+  "stat_sessions": "sessions with memory, last 7 days",
+  "stat_main": "tokens in conversations",
+  "stat_sub": "tokens in subagents",
+  "stat_pending": "suggestions waiting for you",
+  "stat_muted": "muted notes",
+  "none_yet": "Nothing yet.",
+  "times": " · {n} times",
+  "times_one": " · {n} time",
+  "no_receipts": "No receipts in the last 7 days.",
+  "receipt": "Receipt {id}",
+  "session": "Session {id}",
+  "tokens": "~{n} tokens",
+  "kw_only": "Keywords only",
+  "no_receipt_notes": "No notes were added in this receipt.",
+  "paused_toast": "Memory paused.",
+  "resumed_toast": "Memory is back on."
+}
+}
+</script>
+<script>
+"use strict";
+const KEY = "mind-token";
+let token = "";
+(function readToken() {
+  const m = location.hash.match(/(?:^#|&)t=([A-Za-z0-9_-]{20,})/);
+  if (m) {
+    token = m[1];
+    try { sessionStorage.setItem(KEY, token); } catch (e) { /* private mode */ }
+    history.replaceState(null, "", location.pathname);
+  } else {
+    try { token = sessionStorage.getItem(KEY) || ""; } catch (e) { token = ""; }
+  }
+})();
+
+const $ = (id) => document.getElementById(id);
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k === "ev") for (const [name, fn] of Object.entries(v)) el.addEventListener(name, fn);
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of kids.flat(3)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+const ltr = (s, cls) => h("bdi", { dir: "ltr", class: "ltr" + (cls ? " " + cls : "") }, String(s == null ? "" : s));
+const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+
+/* ---------------------------------------------------------------- language (B7a)
+   Order: the server's choice (mind serve --lang, else config ui_language) > the last pick on the EN / Arabic switch
+   (localStorage) > the browser's languages (ar* = Arabic, en* = English) > English. Every visible string is in the
+   i18n table above (JSON, never executed); {x} in a string is filled by t() as text or by tn() as text and nodes. */
+const I18N = JSON.parse($("i18n").textContent);
+const LANG_KEY = "mind-lang";
+const isLang = (l) => l === "en" || l === "ar";
+let LANG = (function pickLang() {
+  const forced = document.documentElement.getAttribute("data-ui-lang");
+  if (isLang(forced)) return forced;
+  try { const s = localStorage.getItem(LANG_KEY); if (isLang(s)) return s; } catch (e) { /* storage off */ }
+  const prefs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
+  for (const l of prefs) {
+    const b = String(l).toLowerCase();
+    if (b === "ar" || b.startsWith("ar-")) return "ar";
+    if (b === "en" || b.startsWith("en-")) return "en";
+  }
+  return "en";
+})();
+function str(key, vars) {
+  const tab = I18N[LANG];
+  if (vars && vars.n === 1 && typeof tab[key + "_one"] === "string") return tab[key + "_one"];
+  return typeof tab[key] === "string" ? tab[key] : key;
+}
+function t(key, vars) {
+  return str(key, vars).replace(/\{([a-z_]+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
+}
+function tn(key, vars) {
+  const s = str(key, vars), out = [];
+  let last = 0;
+  s.replace(/\{([a-z_]+)\}/g, (m, k, at) => { out.push(s.slice(last, at), vars && k in vars ? vars[k] : m); last = at + m.length; return m; });
+  out.push(s.slice(last));
+  return out.filter((x) => x !== "");
+}
+const tOr = (key, fallback) => (typeof I18N[LANG][key] === "string" ? I18N[LANG][key] : fallback);
+let bannerKey = "";
+function applyStatic() {
+  const root = document.documentElement;
+  root.lang = LANG;
+  root.dir = LANG === "ar" ? "rtl" : "ltr";
+  document.title = t("title");
+  for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+  for (const el of document.querySelectorAll("[data-t-placeholder]")) el.placeholder = t(el.dataset.tPlaceholder);
+  for (const el of document.querySelectorAll("[data-t-aria]")) el.setAttribute("aria-label", t(el.dataset.tAria));
+  for (const b of document.querySelectorAll("[data-lang-pick]")) b.setAttribute("aria-pressed", b.dataset.langPick === LANG ? "true" : "false");
+  $("banner").textContent = bannerKey ? t(bannerKey) : "";
+}
+applyStatic();
+
+let toastTimer = 0;
+function toast(msg, stay) {
+  const el = $("toast");
+  el.textContent = msg;
+  clearTimeout(toastTimer);
+  if (!stay) toastTimer = setTimeout(() => { el.textContent = ""; }, 6000);
+}
+function banner(key) { bannerKey = key || ""; $("banner").textContent = bannerKey ? t(bannerKey) : ""; }
+
+async function api(method, path, body) {
+  const opts = { method, headers: { "X-Mind-Token": token }, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" };
+  if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  let res;
+  try { res = await fetch(path, opts); } catch (e) {
+    banner("banner_down");
+    throw e;
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (res.status === 403) banner("banner_old");
+  if (!res.ok) { const err = new Error((data && data.error) || String(res.status)); err.status = res.status; err.data = data || {}; throw err; }
+  banner("");
+  return data;
+}
+
+function failMsg(err) {
+  if (err.data && err.data.cancelled) return t("fail_cancelled");
+  if (err.data && err.data.too_long === "batch") return t("fail_batch");
+  if (err.data && err.data.evidence_refused) return t("fail_evidence");
+  if (err.data && err.data.too_long === "undo") return t("fail_undo");
+  if (err.data && err.data.too_long === "restore") return t("fail_restore");
+  if (err.data && err.data.too_long === "edit") return t("fail_edit");
+  if (err.data && err.data.scope_unknown) return t("fail_scope");
+  if (err.data && err.data.busy) return t("fail_busy");
+  if (err.data && err.data.stale) return t("fail_stale");
+  if (err.status === 403) return t("fail_403");
+  return t("fail_other", { msg: err.message });
+}
+
+let waitKey = "";  // the "waiting for your click" toast while a dialog is open; a language switch re-says it
+async function decide(key, fn, onErr) {
+  if (busy) { toast(t("fail_busy")); return null; }  // one dialog at a time: a second one would end the first's busy state
+  setBusy(true);
+  waitKey = key;
+  toast(t(key), true);
+  try { const out = await fn(); return out; }
+  catch (err) { if (onErr) await onErr(err); toast(failMsg(err)); return null; }
+  finally { waitKey = ""; setBusy(false); }
+}
+let busy = false;
+function setBusy(b) { busy = b; document.body.setAttribute("aria-busy", b ? "true" : "false"); updateBar(); }
+
+const opName = (op) => tOr("op_" + op, op);
+const typeName = (ty) => (ty ? tOr("type_" + ty, ty) : t("type_none"));
+const scopeName = (s) => (s === "global" ? t("scope_global") : s);
+function ago(days) {
+  if (days === null || days === undefined) return "";
+  if (days === 0) return t("ago_0");
+  if (days === 1) return t("ago_1");
+  if (days === 2) return t("ago_2");
+  if (days <= 10) return t("ago_few", { n: days });
+  return t("ago_many", { n: days });
+}
+
+/* ---------------------------------------------------------------- tabs */
+const TABS = [["tab-inbox", "p-inbox"], ["tab-mem", "p-mem"], ["tab-act", "p-act"]];
+function showTab(id) {
+  for (const [tb, p] of TABS) {
+    const sel = tb === id;
+    $(tb).setAttribute("aria-selected", sel ? "true" : "false");
+    $(tb).tabIndex = sel ? 0 : -1;
+    $(p).hidden = !sel;
+  }
+  $("bar").hidden = id !== "tab-inbox";
+  try { sessionStorage.setItem("mind-tab", id); } catch (e) { /* ignore */ }
+  if (id === "tab-inbox") loadInbox();
+  if (id === "tab-mem") loadMemories();
+  if (id === "tab-act") loadActivity();
+}
+for (const [tb] of TABS) $(tb).addEventListener("click", () => showTab(tb));
+$("tabs").addEventListener("keydown", (e) => {
+  const i = TABS.findIndex(([tb]) => tb === document.activeElement.id);
+  if (i < 0) return;
+  const rtl = document.documentElement.dir === "rtl";  // the next tab is on the reading side
+  let j = null;
+  if (e.key === (rtl ? "ArrowLeft" : "ArrowRight")) j = (i + 1) % TABS.length;
+  if (e.key === (rtl ? "ArrowRight" : "ArrowLeft")) j = (i - 1 + TABS.length) % TABS.length;
+  if (e.key === "Home") j = 0;
+  if (e.key === "End") j = TABS.length - 1;
+  if (j !== null) { e.preventDefault(); $(TABS[j][0]).focus(); showTab(TABS[j][0]); }
+});
+const currentTab = () => (TABS.find(([tb]) => $(tb).getAttribute("aria-selected") === "true") || TABS[0])[0];
+
+for (const b of document.querySelectorAll("[data-lang-pick]")) {
+  b.addEventListener("click", () => {
+    const l = b.dataset.langPick;
+    if (!isLang(l) || l === LANG) return;
+    LANG = l;
+    try { localStorage.setItem(LANG_KEY, l); } catch (e) { /* storage off */ }
+    applyStatic();
+    if (busy && waitKey) toast(t(waitKey), true);  // a dialog is still open: keep telling the owner, in the new language
+    else toast("");
+    updateBar();
+    showTab(currentTab());  // re-render the open tab in the new language; edited inbox sentences and open note edits are kept (edits, drafts)
+  });
+}
+
+/* ---------------------------------------------------------------- 1. inbox */
+let inbox = { items: [], projects: [], max_batch: 10 };
+const picked = new Set();
+const edits = new Map();
+
+async function loadInbox() {
+  let data;
+  try { data = await api("GET", "/api/inbox"); } catch (e) { return; }
+  inbox = data;
+  const ids = new Set(data.items.map((i) => i.id));
+  for (const id of [...picked]) if (!ids.has(id)) picked.delete(id);
+  for (const id of [...edits.keys()]) if (!ids.has(id)) edits.delete(id);
+  $("n-inbox").textContent = String(data.items.length);
+  renderInbox();
+  loadDecisions();
+}
+
+function claimOf(i) { return edits.has(i.id) ? edits.get(i.id) : i.claim; }
+
+function renderInbox() {
+  const box = clear($("inbox-list"));
+  if (!inbox.items.length) {
+    box.append(h("div", { class: "empty" }, t("inbox_empty")));
+    updateBar();
+    return;
+  }
+  for (const i of inbox.items) box.append(inboxCard(i));
+  updateBar();
+}
+
+function inboxCard(i) {
+  const sel = picked.has(i.id);
+  const check = h("input", { type: "checkbox", id: "c-" + i.id, checked: sel, "aria-label": t("pick_aria", { id: i.id }),
+    ev: { change: (e) => { if (e.target.checked) picked.add(i.id); else picked.delete(i.id); card.classList.toggle("sel", e.target.checked); updateBar(); } } });
+  const tags = h("div", { class: "tags" },
+    h("span", { class: "tag op" }, opName(i.op)),
+    h("span", { class: "tag" }, typeName(i.type)),
+    i.scope === "?" ? h("span", { class: "tag warn" }, t("scope_unknown")) : h("span", { class: "tag" }, i.scope === "global" ? t("scope_global") : ltr(i.scope)),
+    i.target ? h("span", { class: "tag" }, tn("on_target", { name: ltr(i.target.name) })) : null,
+    h("span", { class: "age" }, ago(i.age_days)),
+    h("span", { class: "small" }, ltr("#" + i.id)));
+
+  const original = i.claim_original || i.claim;
+  const ta = h("textarea", { id: "t-" + i.id, dir: "auto", rows: String(Math.min(6, Math.max(2, Math.ceil(claimOf(i).length / 70)))),
+    maxlength: "300", value: claimOf(i) });
+  const editedMark = h("span", { class: "tag warn" }, t("edited"));
+  const restore = h("button", { class: "link", type: "button", ev: { click: () => { edits.delete(i.id); ta.value = i.claim; syncEdit(); } } },
+    t("restore_claim"));
+  function syncEdit() {
+    const v = ta.value;
+    if (v !== i.claim) edits.set(i.id, v); else edits.delete(i.id);
+    ta.classList.toggle("edited", edits.has(i.id));
+    editedMark.hidden = !edits.has(i.id);
+    restore.hidden = !edits.has(i.id);
+    origNote.hidden = !(i.claim_original && i.claim_original !== i.claim) || edits.has(i.id);
+  }
+  ta.addEventListener("input", syncEdit);
+  const origNote = h("p", { class: "help" }, tn("orig_before", { text: h("span", { dir: "auto" }, original) }));
+
+  let scopeBox = null;
+  if (i.scope === "?") {
+    const sel2 = h("select", { id: "s-" + i.id, "aria-label": t("pick_project_aria") },
+      h("option", { value: "" }, t("pick_placeholder")),
+      inbox.projects.map((p) => h("option", { value: p }, p === "global" ? t("global_all") : p)));
+    sel2.addEventListener("change", async () => {
+      if (!sel2.value) return;
+      try {
+        await api("POST", "/api/inbox/scope", { id: i.id, scope: sel2.value });
+        toast(t("scope_set"));
+        loadInbox();
+      } catch (err) { toast(failMsg(err)); }
+    });
+    scopeBox = h("div", { class: "scope-pick" },
+      h("label", { for: "s-" + i.id }, t("which_project")), sel2,
+      i.scope_guess ? h("span", { class: "small" }, tn("claude_guessed", { guess: ltr(i.scope_guess) })) : null);
+  }
+
+  const card = h("article", { class: "card" + (sel ? " sel" : "") },
+    h("div", { class: "row" }, check,
+      h("div", { class: "grow" }, tags, scopeBox,
+        h("label", { class: "lbl", for: "t-" + i.id }, tn("will_save", { mark: editedMark })),
+        ta, restore, origNote,
+        h("blockquote", {}, h("span", { class: "who" }, t("your_words")),
+          h("span", { dir: "auto" }, tn("quote", { q: i.paragraph || i.quote }))),
+        i.evidence_problem ? h("p", { class: "small", role: "note" }, t("evidence_bad")) : null,
+        i.message ? h("details", {}, h("summary", {}, t("whole_msg")), h("div", { dir: "auto" }, i.message)) : null)));
+  syncEdit();
+  return card;
+}
+
+function selectedItems() { return inbox.items.filter((i) => picked.has(i.id)); }
+
+function updateBar() {
+  const items = selectedItems();
+  const n = items.length;
+  const max = inbox.max_batch || 10;
+  $("picked").textContent = t("picked", { n });
+  const all = $("all");
+  all.checked = n > 0 && n === inbox.items.length;
+  all.indeterminate = n > 0 && n < inbox.items.length;
+  all.disabled = !inbox.items.length;
+  let note = "";
+  if (n > max) note = t("max_batch", { max });
+  const noScope = items.some((i) => i.scope === "?" && !(i.target && i.target.id));
+  if (noScope) note = (note ? note + " " : "") + t("no_scope_note");
+  const tooLong = items.some((i) => !claimOf(i).trim() || claimOf(i).length > 300);
+  if (tooLong) note = (note ? note + " " : "") + t("too_long_note");
+  $("bar-note").textContent = note;
+  $("save").disabled = busy || n === 0 || n > max || noScope || tooLong;
+  $("reject").disabled = busy || n === 0 || n > max;
+}
+
+$("all").addEventListener("change", (e) => {
+  picked.clear();
+  if (e.target.checked) for (const i of inbox.items.slice(0, inbox.max_batch || 10)) picked.add(i.id);
+  renderInbox();
+});
+
+function skippedNote(out) {
+  const n = (out && out.skipped && out.skipped.length) || 0;
+  return n ? t("skipped", { n }) : "";
+}
+
+$("save").addEventListener("click", async () => {
+  const items = selectedItems();
+  const body = { ids: items.map((i) => i.id), edits: {} };
+  for (const i of items) if (edits.has(i.id)) body.edits[i.id] = edits.get(i.id);
+  const out = await decide("wait_save", () => api("POST", "/api/inbox/accept", body));
+  if (out) {
+    toast(t("saved_toast", { n: out.saved.length, skipped: skippedNote(out) }));
+    for (const i of items) { picked.delete(i.id); edits.delete(i.id); }
+    loadInbox();
+  }
+});
+
+$("reject").addEventListener("click", async () => {
+  const items = selectedItems();
+  const out = await decide("wait_reject", () => api("POST", "/api/inbox/reject", { ids: items.map((i) => i.id) }));
+  if (out) {
+    toast(t("rejected_toast", { n: out.rejected.length, skipped: skippedNote(out) }));
+    for (const i of items) { picked.delete(i.id); edits.delete(i.id); }
+    loadInbox();
+  }
+});
+
+async function loadDecisions() {
+  let data;
+  try { data = await api("GET", "/api/decisions"); } catch (e) { return; }
+  const box = clear($("decisions"));
+  if (!data.items.length) { box.append(h("div", { class: "empty" }, t("no_decisions"))); return; }
+  for (const d of data.items.slice(0, 15)) {
+    const btn = d.undoable ? h("button", { type: "button", ev: { click: () => undo(d) } }, t("undo_btn")) : null;
+    box.append(h("div", { class: "card" },
+      h("div", { class: "tags" }, h("span", { class: "tag op" }, tOr("what_" + d.what, d.what)), h("span", { class: "age" }, ltr(d.ts)),
+        d.undone ? h("span", { class: "tag" }, t("undone_tag")) : null),
+      h("ul", { class: "plain" }, d.items.map((x) => h("li", {},
+        h("span", { class: "small" }, (x.kind ? tOr("kind_" + x.kind, x.kind) : "") + " · ", ltr("#" + x.cid), " "),
+        h("span", { dir: "auto" }, x.claim || ""),
+        x.name ? h("span", { class: "small" }, " · ", ltr(x.name)) : null))),
+      btn ? h("div", { class: "actions" }, btn) : null));
+  }
+}
+
+async function undo(d) {
+  const out = await decide("wait_undo", () => api("POST", "/api/undo", { decision: d.id }));
+  if (out) { toast(t("undone_toast")); loadInbox(); }
+}
+
+/* ---------------------------------------------------------------- 2. memories */
+let mem = { notes: [], projects: [], types: [] };
+let search = { mode: "all", ids: [] };
+const opened = new Set();
+const drafts = new Map();  // note id -> { data, text } of an open edit box: a re-render (language switch, reload) keeps it
+let searchTimer = 0;
+
+async function loadMemories() {
+  let data;
+  try { data = await api("GET", "/api/memories"); } catch (e) { return; }
+  mem = data;
+  const ids = new Set(data.notes.map((n) => n.id));
+  for (const id of [...drafts.keys()]) if (!ids.has(id)) drafts.delete(id);
+  $("n-mem").textContent = String(data.notes.length);
+  fillSelect($("f-type"), t("all_types"), data.types.map((ty) => [ty, typeName(ty)]));
+  fillSelect($("f-proj"), t("all_projects"), data.projects.map((p) => [p, scopeName(p)]));
+  renderMemories();
+  loadWaiting();
+  loadTrash();
+}
+
+async function loadWaiting() {
+  let data;
+  try { data = await api("GET", "/api/waiting"); } catch (e) { return; }
+  const box = clear($("waiting"));
+  $("w-box").hidden = !data.items.length;
+  for (const w of data.items) {
+    const full = h("div", {});
+    const show = h("button", { type: "button", "aria-expanded": "false" }, t("show_full"));
+    show.addEventListener("click", () => {
+      const open = show.getAttribute("aria-expanded") === "true";
+      clear(full);
+      if (!open) full.append(h("pre", { class: "body", dir: "auto" }, w.text));
+      show.setAttribute("aria-expanded", open ? "false" : "true");
+      show.textContent = open ? t("show_full") : t("hide_full");
+    });
+    const ok = h("button", { type: "button", class: "primary" }, t("approve_btn"));
+    ok.addEventListener("click", () => approveNote(w));
+    box.append(h("article", { class: "card" },
+      h("div", { class: "tags" },
+        h("span", { class: "note-name" }, "#", String(w.n), " ", ltr(w.name)),
+        h("span", { class: "tag" }, w.project === "global" ? t("scope_global") : ltr(w.project)),
+        h("span", { class: "tag warn" }, w.kind === "new" ? t("w_new") : t("w_changed")),
+        h("span", { class: "age" }, tn("last_edit", { t: ltr(w.modified) }))),
+      w.diff ? [h("p", { class: "help" }, t("diff_from")), h("pre", { class: "body", dir: "ltr" }, w.diff)]
+        : w.kind === "changed" ? h("p", { class: "help" }, t("no_old_copy"))
+        : h("pre", { class: "body", dir: "auto" }, w.text),
+      h("p", { class: "help" }, tn("or_type", { cmd: ltr("memory approve " + w.n) })),
+      h("div", { class: "actions" }, ok, w.diff || w.kind === "changed" ? show : null),
+      full));
+  }
+}
+
+async function approveNote(w) {
+  const out = await decide("wait_approve",
+    () => api("POST", "/api/memories/approve", { id: w.id, base: w.sha }));
+  if (out) { toast(t("approved_toast")); loadMemories(); }
+}
+
+function fillSelect(sel, all, opts) {
+  const keep = sel.value;
+  clear(sel).append(h("option", { value: "" }, all), ...opts.map(([v, label]) => h("option", { value: v }, label)));
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+}
+
+$("q").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 300);
+});
+$("f-type").addEventListener("change", renderMemories);
+$("f-proj").addEventListener("change", renderMemories);
+
+async function runSearch() {
+  const q = $("q").value.trim();
+  if (!q) { search = { mode: "all", ids: [] }; renderMemories(); return; }
+  try { search = await api("GET", "/api/memories/search?q=" + encodeURIComponent(q)); } catch (e) { return; }
+  renderMemories();
+}
+
+function renderMemories() {
+  const ty = $("f-type").value, p = $("f-proj").value, q = $("q").value.trim();
+  let list = mem.notes;
+  if (search.mode !== "all" && q) {
+    const order = new Map(search.ids.map((id, k) => [id, k]));
+    list = list.filter((n) => order.has(n.id)).sort((a, b) => order.get(a.id) - order.get(b.id));
+  }
+  list = list.filter((n) => (!ty || n.type === ty) && (!p || n.project === p));
+  const mode = $("mode");
+  if (search.mode === "meaning" && q) mode.textContent = t("mode_meaning", { q, n: list.length });
+  else if (search.mode === "text" && q) mode.textContent = t("mode_text", { q, n: list.length });
+  else mode.textContent = t("mode_count", { n: list.length });
+  const box = clear($("mem-list"));
+  if (!list.length) { box.append(h("div", { class: "empty" }, t("no_notes"))); return; }
+  for (const n of list) box.append(noteCard(n));
+}
+
+function noteCard(n) {
+  const body = h("div", {});
+  const card = h("article", { class: "card" },
+    h("div", { class: "tags" },
+      h("span", { class: "note-name" }, ltr(n.name)),
+      h("span", { class: "tag" }, typeName(n.type)),
+      h("span", { class: "tag" }, n.project === "global" ? t("scope_global") : ltr(n.project)),
+      n.muted ? h("span", { class: "tag bad" }, t("muted_tag")) : null,
+      n.waiting ? h("span", { class: "tag warn" }, t("waiting_tag")) : null,
+      n.missing.length ? h("span", { class: "tag warn" }, t("missing_tag")) : null),
+    h("p", { class: "desc", dir: "auto" }, n.description || t("no_desc")),
+    h("div", { class: "meta" }, n.verified ? tn("verified", { d: ltr(n.verified) }) : t("never_verified"),
+      n.source ? tn("source", { s: ltr(n.source) }) : null),
+    n.missing.length ? h("p", { class: "help" }, tn("missing_paths", { paths: n.missing.map((m, k) => [k ? t("list_sep") : "", h("code", { dir: "ltr" }, m)]) })) : null,
+    h("div", { class: "actions" },
+      h("button", { type: "button", "aria-expanded": opened.has(n.id) ? "true" : "false",
+        ev: { click: (e) => toggleBody(n, body, e.currentTarget) } }, opened.has(n.id) ? t("close") : t("show_note")),
+      h("button", { type: "button", ev: { click: () => setMute(n, !n.muted) } }, n.muted ? t("unmute") : t("mute")),
+      h("button", { type: "button", class: "danger", ev: { click: () => forget(n) } }, t("forget_btn"))),
+    body);
+  const draft = drafts.get(n.id);
+  if (opened.has(n.id) && draft) editBody(n, body, draft.data, draft.text, false, draft.stale);
+  else if (opened.has(n.id)) showBody(n, body);
+  return card;
+}
+
+function toggleBody(n, body, btn) {
+  if (opened.has(n.id)) { opened.delete(n.id); drafts.delete(n.id); clear(body); btn.textContent = t("show_note"); btn.setAttribute("aria-expanded", "false"); return; }
+  opened.add(n.id); btn.textContent = t("close"); btn.setAttribute("aria-expanded", "true");
+  showBody(n, body);
+}
+
+async function showBody(n, box) {
+  let data;
+  try { data = await api("GET", "/api/memories/body?id=" + encodeURIComponent(n.id)); } catch (err) { toast(failMsg(err)); return; }
+  clear(box).append(
+    h("pre", { class: "body", dir: "auto" }, data.text),
+    h("p", { class: "help" }, tn("where", { path: h("code", { dir: "ltr" }, data.where) })),
+    data.symlink ? h("p", { class: "help" }, t("symlink")) :
+      h("div", { class: "actions" }, h("button", { type: "button", ev: { click: () => editBody(n, box, data) } }, t("edit_btn"))));
+}
+
+function editBody(n, box, data, text, focus, stale) {
+  const ta = h("textarea", { class: "body", dir: "auto", id: "e-" + n.id, value: text === undefined ? data.text : text, spellcheck: "false" });
+  // the base (data.sha) stays the one the edit started from; it moves only after a stale save, and then the box says so
+  drafts.set(n.id, { data, text: ta.value, stale: !!stale });
+  ta.addEventListener("input", () => { drafts.set(n.id, { data, text: ta.value, stale: !!stale }); });
+  const save = h("button", { type: "button", class: "primary" }, t("save_edit"));
+  const cancel = h("button", { type: "button", ev: { click: () => { drafts.delete(n.id); showBody(n, box); } } }, t("cancel"));
+  save.addEventListener("click", async () => {
+    if (ta.value === data.text) { toast(t("no_change")); return; }
+    const typed = ta.value;
+    const out = await decide("wait_save",
+      () => api("POST", "/api/memories/edit", { id: n.id, text: typed, base: data.sha }),
+      async (err) => {  // the note changed on disk: keep the typed text, take the new base, and show the warning in the box
+        if (!(err.data && err.data.stale)) return;
+        let fresh;
+        try { fresh = await api("GET", "/api/memories/body?id=" + encodeURIComponent(n.id)); } catch (e) { return; }
+        editBody(n, box, fresh, typed, true, true);
+      });
+    if (out) { drafts.delete(n.id); toast(t("edit_saved")); loadMemories(); }
+  });
+  clear(box).append(...[stale ? h("p", { class: "state-warn", role: "alert" }, t("fail_stale")) : null,
+    h("label", { class: "lbl", for: "e-" + n.id }, t("edit_label")), ta,
+    h("p", { class: "help" }, t("edit_help")),
+    h("div", { class: "actions" }, save, cancel)].filter(Boolean));
+  if (focus !== false) ta.focus();
+}
+
+async function setMute(n, muted) {
+  try {
+    await api("POST", "/api/memories/mute", { id: n.id, muted });
+    toast(muted ? t("muted_toast") : t("unmuted_toast"));
+    loadMemories();
+  } catch (err) { toast(failMsg(err)); }
+}
+
+async function forget(n) {
+  const out = await decide("wait_delete", () => api("POST", "/api/memories/forget", { id: n.id }));
+  if (out) { opened.delete(n.id); toast(t("forgot_toast")); loadMemories(); }
+}
+
+async function loadTrash() {
+  let data;
+  try { data = await api("GET", "/api/trash"); } catch (e) { return; }
+  const box = clear($("trash"));
+  if (!data.items.length) { box.append(h("div", { class: "empty" }, t("trash_empty"))); return; }
+  for (const tr of data.items) {
+    box.append(h("div", { class: "card" },
+      h("div", { class: "tags" }, h("span", { class: "note-name" }, ltr(tr.name)),
+        h("span", { class: "tag" }, tr.project === "global" ? t("scope_global") : ltr(tr.project)),
+        h("span", { class: "age" }, tn("deleted_left", { date: ltr(tr.deleted), n: tr.days_left }))),
+      h("p", { class: "desc", dir: "auto" }, tr.description || ""),
+      h("div", { class: "actions" }, h("button", { type: "button", ev: { click: () => restore(tr) } }, t("restore_btn")))));
+  }
+}
+
+async function restore(tr) {
+  const out = await decide("wait_restore", () => api("POST", "/api/trash/restore", { id: tr.id }));
+  if (out) { toast(t("restored_toast")); loadMemories(); }
+}
+
+/* ---------------------------------------------------------------- 3. activity */
+async function loadActivity() {
+  const asked = LANG;
+  let d;
+  try { d = await api("GET", "/api/activity?lang=" + asked); } catch (e) { return; }
+  if (asked !== LANG) return;  // the language changed meanwhile; that newer load renders
+  const pc = clear($("pause-card"));
+  if (d.pauses.length) {
+    pc.append(h("p", { class: "state-warn" }, t("paused_now")),
+      h("ul", { class: "plain" }, d.pauses.map((p) => h("li", {}, p.text))),
+      h("div", { class: "actions" }, h("button", { class: "primary", type: "button", ev: { click: () => resume() } }, t("resume_btn"))));
+  } else {
+    pc.append(h("p", { class: "state-ok" }, t("running")),
+      h("div", { class: "actions" },
+        h("button", { type: "button", ev: { click: () => pause("1h") } }, t("pause_1h")),
+        h("button", { type: "button", ev: { click: () => pause("1d") } }, t("pause_1d")),
+        h("button", { type: "button", ev: { click: () => pause(null) } }, t("pause_forever"))),
+      h("p", { class: "help" }, t("pause_help")));
+  }
+  const hl = d.health;
+  const healthText = hl.ok ? t("health_ok") :
+    [hl.keyword_only ? t("health_kw", { n: hl.keyword_only }) : "",
+     hl.errors ? t("health_err", { n: hl.errors }) : ""].filter(Boolean).join(" ");
+  pc.append(h("p", { class: hl.ok ? "help" : "state-warn" }, t("health", { text: healthText })));
+
+  const st = clear($("stats"));
+  const stat = (n, label) => h("div", { class: "stat" }, h("b", {}, String(n)), h("span", {}, label));
+  st.append(stat(d.stats.today, t("stat_today")), stat(d.stats.sessions, t("stat_sessions")),
+    stat(d.stats.main, t("stat_main")), stat(d.stats.sub, t("stat_sub")),
+    stat(d.pending, t("stat_pending")), stat(d.muted, t("stat_muted")));
+
+  const top = clear($("top"));
+  if (!d.stats.top.length) top.append(h("li", { class: "small" }, t("none_yet")));
+  for (const [name, n] of d.stats.top) top.append(h("li", {}, ltr(name), h("span", { class: "small" }, t("times", { n }))));
+
+  const box = clear($("receipts"));
+  if (!d.receipts.length) { box.append(h("div", { class: "empty" }, t("no_receipts"))); return; }
+  for (const r of d.receipts) {
+    box.append(h("div", { class: "card" },
+      h("div", { class: "tags" },
+        h("span", { class: "tag op" }, r.hook_name || r.hook),
+        h("span", { class: "age" }, ltr((r.ts || "").replace("T", " "))),
+        h("span", { class: "tag" }, tn("receipt", { id: ltr(r.id) })),
+        r.session ? h("span", { class: "tag" }, tn("session", { id: ltr(r.session) })) : null,
+        h("span", { class: "small" }, t("tokens", { n: r.tokens })),
+        r.keyword_only ? h("span", { class: "tag warn" }, t("kw_only")) : null),
+      r.why.length ? h("ul", { class: "why" }, r.why.map((w) => h("li", {}, h("span", { class: "note-name" }, ltr(w.name)), ": ", w.text)))
+        : h("p", { class: "small" }, t("no_receipt_notes"))));
+  }
+}
+
+async function pause(dur) {
+  try { await api("POST", "/api/pause", dur ? { for: dur, lang: LANG } : { lang: LANG }); toast(t("paused_toast")); loadActivity(); }
+  catch (err) { toast(failMsg(err)); }
+}
+async function resume() {
+  try { await api("POST", "/api/resume", {}); toast(t("resumed_toast")); loadActivity(); }
+  catch (err) { toast(failMsg(err)); }
+}
+
+/* ---------------------------------------------------------------- start */
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || busy) return;
+  const cur = currentTab();
+  if (cur === "tab-act") loadActivity();
+  if (cur === "tab-inbox" && !edits.size) loadInbox();
+});
+if (!token) banner("banner_missing");
+updateBar();
+let first = "tab-inbox";
+try { first = sessionStorage.getItem("mind-tab") || first; } catch (e) { /* ignore */ }
+if (!TABS.some(([tb]) => tb === first)) first = "tab-inbox";
+showTab(first);
+if (first !== "tab-mem") api("GET", "/api/memories").then((d) => { $("n-mem").textContent = String(d.notes.length); }).catch(() => {});
+if (first !== "tab-inbox") api("GET", "/api/inbox").then((d) => { $("n-inbox").textContent = String(d.items.length); }).catch(() => {});
+</script>
+</body>
+</html>

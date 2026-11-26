@@ -1,0 +1,900 @@
+"""Tests for the platform layer (Phase B2): dialogs per OS (subprocess mocked: no real dialog is ever shown),
+terminal confirmation, file locks, detached jobs, browser, symlinks, secret advice."""
+import atexit, io, os, re, shutil, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+from unittest import mock
+os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
+sys.path.insert(0, str(Path(__file__).parent))
+from test_mind import tmpdir  # noqa: E402
+import mplatform
+
+HOSTILE = ("He said \"don't\" — it's `rm -rf /` $(whoami) ${HOME} %PATH% %% \\n \\\\ back\\slash\n"
+           "line 2 <b>bold</b> &amp; & <script>x</script> ' \" ; | && -- -e\n\tتاب عربي ✓ 🙂 é\u200d")
+
+
+def done(rc=0, out=""):
+    return subprocess.CompletedProcess([], rc, out, "")
+
+
+class Run:
+    """Records every subprocess.run call and answers with `result` (or raises it)."""
+    def __init__(self, result):
+        self.result, self.calls = result, []
+
+    def __call__(self, argv, **kw):
+        self.calls.append((argv, kw))
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return self.result
+
+
+class Base(unittest.TestCase):
+    def patch(self, target, value):
+        p = mock.patch(target, value); p.start(); self.addCleanup(p.stop)
+
+    def env(self, **kv):
+        p = mock.patch.dict(os.environ, kv); p.start(); self.addCleanup(p.stop)
+
+    def unset(self, *keys):
+        for k in keys:
+            if k in os.environ:
+                self.env()  # snapshot first so cleanup restores it
+                os.environ.pop(k)
+
+    def run_with(self, result):
+        r = Run(result)
+        self.patch("mplatform.subprocess.run", r)
+        return r
+
+
+class TestMac(Base):
+    def setUp(self):
+        self.patch("mplatform.os.path.exists", lambda p: p == "/usr/bin/osascript")
+
+    def test_exact_argv_and_env_unchanged_from_phase_a(self):
+        r = self.run_with(done(0, "button returned:Save, gave up:false"))
+        self.assertTrue(mplatform.confirm("Claude memory", HOSTILE, "Save", platform="darwin"))
+        argv, kw = r.calls[0]
+        self.assertEqual(argv, ["/usr/bin/osascript", "-e", "on run argv", "-e",
+                                'display dialog (item 1 of argv) with title "Claude memory" buttons {"Cancel", "Save"} '
+                                'default button "Cancel" cancel button "Cancel" giving up after 40', "-e", "end run",
+                                "--", HOSTILE])
+        self.assertEqual(kw["env"], {"PATH": "/usr/bin:/bin"})
+        self.assertEqual(kw["timeout"], 45)
+        self.assertNotIn("shell", kw)
+        self.assertEqual(mplatform.last_reason(), "")
+
+    def test_cancel_timeout_giveup_error_are_false(self):
+        for res in (done(1, ""), done(0, "button returned:Save, gave up:true"), done(0, "button returned:Cancel"),
+                    subprocess.TimeoutExpired("x", 45), OSError("boom"), RuntimeError("x")):
+            self.run_with(res)
+            self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="darwin"), res)
+
+    def test_osascript_error_other_than_cancel_is_no_dialog(self):
+        self.run_with(subprocess.CompletedProcess([], 1, "", "execution error: User canceled. (-128)"))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="darwin"))
+        self.assertEqual(mplatform.last_reason(), "")
+        self.run_with(subprocess.CompletedProcess([], 1, "", "execution error: No user interaction allowed. (-1713)"))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="darwin"))
+        self.assertIn("-1713", mplatform.last_reason())
+
+    def test_missing_osascript(self):
+        self.patch("mplatform.os.path.exists", lambda p: False)
+        r = self.run_with(done(0, "button returned:Save"))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="darwin"))
+        self.assertEqual(r.calls, [])
+        self.assertIn("osascript", mplatform.last_reason())
+
+    def test_title_and_label_cannot_carry_script(self):
+        r = self.run_with(done(0, 'button returned:Save" & x'))
+        for title, label in (('x" & do shell script "id', "Save"), ("Claude memory", 'Save"}'), ("", "Save"),
+                             ("Claude memory", "Sa\nve")):
+            self.assertFalse(mplatform.confirm(title, "t", label, platform="darwin"))
+        self.assertEqual(r.calls, [])
+
+
+class TestLinux(Base):
+    def setUp(self):
+        self.env(DISPLAY=":0", HOME="/home/u", XAUTHORITY="/home/u/.Xauthority", SECRET_TOKEN="nope")
+        self.unset("WAYLAND_DISPLAY", "LANG", "LC_ALL", "LC_MESSAGES", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+                   "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+
+    def tools(self, *have):
+        self.patch("mplatform.shutil.which", lambda n, **k: f"/usr/bin/{n}" if n in have else None)
+
+    def test_zenity_argv_text_literal_no_shell(self):
+        self.tools("zenity")
+        r = self.run_with(done(0))
+        self.assertTrue(mplatform.confirm("Claude memory", HOSTILE, "Save", platform="linux"))
+        argv, kw = r.calls[0]
+        self.assertEqual(argv, ["/usr/bin/zenity", "--text-info", "--title=Claude memory",
+                                "--checkbox=I have read all of this and want to save", "--ok-label=Save",
+                                "--cancel-label=Cancel", "--timeout=40", "--width=720", "--height=520"])
+        self.assertEqual(kw["input"], HOSTILE)  # the text goes in on stdin: never an argument, no markup, no --html
+        self.assertNotIn("stdin", kw)
+        self.assertFalse(any("--html" in a or "--editable" in a or HOSTILE in a for a in argv))
+        self.assertEqual(kw["env"], {"DISPLAY": ":0", "HOME": "/home/u", "XAUTHORITY": "/home/u/.Xauthority",
+                                     "PATH": "/usr/local/bin:/usr/bin:/bin"})
+        self.assertEqual(kw["timeout"], 45)
+        self.assertNotIn("shell", kw)
+
+    def test_zenity_cancel_and_timeout_codes(self):
+        self.tools("zenity")
+        for rc in (1, 5):  # Cancel / closed, timeout: a dialog was shown, the answer was no
+            self.run_with(done(rc))
+            self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+            self.assertEqual(mplatform.last_reason(), "")
+        for rc in (-9, 255, 2):  # anything else: no dialog was shown (display gone, crash): say why
+            r = self.run_with(subprocess.CompletedProcess([], rc, "", "cannot open display \x1b[31m"))
+            self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+            self.assertIn("zenity", mplatform.last_reason()); self.assertNotIn("\x1b", mplatform.last_reason())
+
+    def test_kdialog_is_never_used(self):  # its --yesno defaults to Yes (= Save) and cannot be changed
+        self.tools("kdialog")
+        self.patch("mplatform.tk_available", lambda: False)
+        r = self.run_with(done(0))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+        self.assertEqual(r.calls, [])
+        self.assertIn("zenity", mplatform.last_reason())
+        self.assertNotIn("kdialog", Path(mplatform.__file__).read_text().split("def _linux")[1].split("def ")[0])
+
+    def tk(self):
+        self.tools()
+        self.patch("mplatform.tk_available", lambda: True)
+
+    def test_tk_fallback_argv_env_and_answers(self):
+        self.tk()
+        r = self.run_with(done(0, "MIND-OK"))
+        ltr = HOSTILE.replace("تاب عربي ", "")  # Tk refuses right-to-left text (own test)
+        self.assertTrue(mplatform.confirm("Claude memory", ltr, "Delete", platform="linux"))
+        argv, kw = r.calls[0]
+        self.assertEqual(argv, [sys.executable, "-I", "-c", mplatform.TK_SCRIPT])
+        self.assertEqual(kw["env"]["MIND_DIALOG_TEXT"], ltr)  # text via the environment, never the script
+        self.assertEqual((kw["env"]["MIND_DIALOG_TITLE"], kw["env"]["MIND_DIALOG_OK"], kw["env"]["MIND_DIALOG_TIMEOUT"]),
+                         ("Claude memory", "Delete", "40"))
+        self.assertNotIn("SECRET_TOKEN", kw["env"])
+        self.assertEqual(kw["timeout"], 45); self.assertNotIn("shell", kw)
+        for res in (done(1, ""), done(0, ""), done(0, "OK"), subprocess.TimeoutExpired("tk", 45)):
+            self.run_with(res)
+            self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+            self.assertEqual(mplatform.last_reason(), "")
+        self.run_with(subprocess.CompletedProcess([], 3, "", "TclError"))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+        self.assertIn("Tk", mplatform.last_reason())
+
+    def test_tk_script_shows_everything_before_save(self):
+        src = mplatform.TK_SCRIPT
+        self.assertIn('"displaylines"', src)  # height from wrapped lines at the real width
+        self.assertIn("tk.Scrollbar", src); self.assertIn("yscrollcommand=on_scroll", src)
+        self.assertIn('state="disabled", command=lambda: close(True)', src)  # Save starts disabled
+        self.assertIn('if float(last) >= 1.0', src)  # … until the end of the text has been on screen
+
+    def test_tk_fits_the_screen_with_buttons_first(self):
+        src = mplatform.TK_SCRIPT
+        self.assertIn("winfo_screenheight()", src); self.assertIn('metrics("linespace")', src)
+        self.assertLess(src.index('bar.pack(side="bottom"'), src.index("frame.pack("))  # buttons can't be squeezed out
+        self.assertIn("root.geometry(", src)  # placed on screen
+
+    def test_tk_refuses_right_to_left_text(self):
+        self.tools(); self.patch("mplatform.tk_available", lambda: True)
+        r = self.run_with(done(0, "MIND-OK"))
+        for rtl in ("تاب عربي", "שלום"):
+            self.assertFalse(mplatform.confirm("Claude memory", "claim " + rtl, "Save", platform="linux"))
+            self.assertIn("right-to-left", mplatform.last_reason()); self.assertIn("mind decide", mplatform.last_reason())
+        self.assertEqual(r.calls, [])
+        self.tools("zenity")  # zenity (GTK) lays out right-to-left text: it is used
+        self.assertTrue(mplatform.confirm("Claude memory", "claim تاب", "Save", platform="linux"))
+
+    def test_text_over_the_dialog_cap_is_refused(self):
+        self.tools("zenity")
+        r = self.run_with(done(0))
+        for plat in ("darwin", "linux", "win32"):
+            self.assertFalse(mplatform.confirm("Claude memory", "x" * (mplatform.MAX_TEXT + 1), "Save", platform=plat))
+            self.assertIn("too long", mplatform.last_reason())
+            self.assertFalse(mplatform.confirm("Claude memory", "x\n" * (mplatform.MAX_LINES + 1), "Save", platform=plat))
+        self.assertFalse(mplatform.tty_confirm("x" * (mplatform.MAX_TEXT + 1), "Save", code="a b c d",
+                                               terminal=FakeTerm("a b c d\n")))
+        self.assertEqual(r.calls, [])
+        import mcapture
+        self.assertGreaterEqual(mplatform.MAX_TEXT, mcapture.DIALOG_MAX + 100)  # mind's own cap always fits
+
+    def test_tk_script_defaults_to_cancel(self):
+        src = mplatform.TK_SCRIPT
+        self.assertIn('default="active"', src.split("Cancel")[1].split("\n")[0])
+        self.assertIn("cancel.focus_set()", src)
+        self.assertIn("after(", src); self.assertIn("<Escape>", src); self.assertIn("WM_DELETE_WINDOW", src)
+        self.assertIn('state="disabled"', src)
+        compile(src, "tk", "exec")
+
+    def test_wayland_only_is_enough(self):
+        self.unset("DISPLAY"); self.env(WAYLAND_DISPLAY="wayland-0")
+        self.tools("zenity")
+        r = self.run_with(done(0))
+        self.assertTrue(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+        self.assertEqual(r.calls[0][1]["env"]["WAYLAND_DISPLAY"], "wayland-0")
+
+    def test_no_display_no_tool_nul_are_false_with_reason(self):
+        self.tools("zenity")
+        r = self.run_with(done(0))
+        self.assertFalse(mplatform.confirm("Claude memory", "a\x00b", "Save", platform="linux"))
+        self.assertEqual(mplatform.last_reason(), mplatform.CONTROL_REASON)
+        self.tools(); self.patch("mplatform.tk_available", lambda: False)
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+        self.assertIn("zenity", mplatform.last_reason())
+        self.tools("zenity"); self.unset("DISPLAY")
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
+        self.assertIn("graphical", mplatform.last_reason())
+        self.assertEqual(r.calls, [])
+
+    def test_other_posix_is_linux(self):
+        self.assertEqual(mplatform.system("freebsd14"), "linux")
+
+
+class TestWindowsScriptParses(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell not installed")
+    def test_windows_script_parses(self):  # parse only, nothing runs (the form itself needs Windows)
+        d = tmpdir(self); (d / "s.ps1").write_text(mplatform.WIN_SCRIPT, encoding="utf-8")
+        (d / "check.ps1").write_text("$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile"
+                                     "($args[0],[ref]$t,[ref]$e);$e.Count;$e | ForEach-Object { $_.Message }")
+        r = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(d / "check.ps1"), str(d / "s.ps1")],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), "0", r.stdout + r.stderr)
+
+
+class TestWindows(Base):
+    def setUp(self):
+        self.env(SystemRoot=r"C:\Windows")
+        self.exe = mplatform.powershell()
+        self.patch("mplatform.os.path.exists", lambda p: p == self.exe)
+
+    def test_constant_script_text_via_env(self):
+        import base64
+        r = self.run_with(done(0, "MIND-OK"))
+        self.assertTrue(mplatform.confirm("Claude memory", HOSTILE, "Save", platform="win32"))
+        argv, kw = r.calls[0]
+        encoded = base64.b64encode(mplatform.WIN_SCRIPT.encode("utf-16-le")).decode("ascii")
+        self.assertEqual(argv, [self.exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Sta",
+                                "-EncodedCommand", encoded])  # the constant script, no command-line quoting at all
+        self.assertTrue(self.exe.endswith(os.path.join("System32", "WindowsPowerShell", "v1.0", "powershell.exe")))
+        self.assertNotIn("whoami", " ".join(argv))
+        self.assertEqual(kw["env"]["MIND_DIALOG_TEXT"], HOSTILE)  # exactly the text: the OK button is labelled now
+        self.assertEqual((kw["env"]["MIND_DIALOG_TITLE"], kw["env"]["MIND_DIALOG_OK"], kw["env"]["MIND_DIALOG_TIMEOUT"]),
+                         ("Claude memory", "Save", "40"))
+        self.assertEqual(kw["timeout"], 45)
+        self.assertNotIn("shell", kw)
+
+    def test_windows_form_script(self):
+        src = mplatform.WIN_SCRIPT
+        for part in ("System.Windows.Forms.TextBox", "$tb.Multiline=$true", "$tb.ReadOnly=$true",
+                     "$tb.ScrollBars='Vertical'", "$tb.Text=($env:MIND_DIALOG_TEXT -replace",  # text only as data
+                     "[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea",
+                     "System.Windows.Forms.CheckBox", "'I have read all of this and want to '+$env:MIND_DIALOG_OK.ToLower()",
+                     "$ok.Enabled=$false", "$cb.Add_CheckedChanged({$ok.Enabled=$cb.Checked})",
+                     "$f.AcceptButton=$cancel", "$f.CancelButton=$cancel", "System.Windows.Forms.Timer",
+                     "[int]$env:MIND_DIALOG_TIMEOUT", "[Console]::Out.Write('MIND-OK');exit 0", "}catch{exit 3}",
+                     "-and $cb.Checked"):
+            self.assertIn(part, src, part)
+        self.assertNotIn("Invoke-Expression", src); self.assertNotIn("iex", src.lower().split())
+        self.assertNotIn("MessageBox", src)
+
+    def test_failures_are_false(self):
+        for res in (done(1, ""), done(0, ""), done(0, "OK"), subprocess.TimeoutExpired("ps", 45), OSError("x")):
+            self.run_with(res)
+            self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="win32"), res)
+
+    def test_windows_script_error_is_no_dialog(self):
+        self.run_with(done(1, ""))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="win32"))
+        self.assertEqual(mplatform.last_reason(), "")
+        self.run_with(subprocess.CompletedProcess([], 3, "", "Add-Type failed"))
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="win32"))
+        self.assertIn("PowerShell", mplatform.last_reason())
+
+    def test_missing_powershell_and_nul(self):
+        r = self.run_with(done(0, "MIND-OK"))
+        self.assertFalse(mplatform.confirm("Claude memory", "a\x00", "Save", platform="win32"))
+        self.patch("mplatform.os.path.exists", lambda p: False)
+        self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="win32"))
+        self.assertIn("powershell", mplatform.last_reason().lower())
+        self.assertEqual(r.calls, [])
+
+
+CONTROLS = ("\x1b[2K\rSaved: nothing", "\x1b]0;x\x07", "a\rb", "a\x08b", "\x00", "\x7f", "\x9b2J", "\x0b", "\x0c", "\x85")
+
+
+class TestControlCharacters(Base):
+    """Terminal/VT control codes can make a terminal (or a VT console) show another sentence than the one saved."""
+    def test_confirm_refuses_text_with_controls_on_every_os(self):
+        r = self.run_with(done(0, "button returned:Save MIND-OK"))
+        self.patch("mplatform.os.path.exists", lambda p: True)
+        self.env(DISPLAY=":0")
+        self.patch("mplatform.shutil.which", lambda n, **k: "/usr/bin/" + n)
+        for plat in ("darwin", "linux", "win32"):
+            for bad in CONTROLS:
+                self.assertFalse(mplatform.confirm("Claude memory", "claim " + bad, "Save", platform=plat), (plat, bad))
+                self.assertIn("control", mplatform.last_reason())
+        self.assertEqual(r.calls, [])
+        self.assertTrue(mplatform.confirm("Claude memory", "tab\tand\nnewline are fine", "Save", platform="darwin"))
+
+    def test_format_characters_refused_too(self):  # defence in depth: capture already refuses them
+        r = self.run_with(done(0, "button returned:Save"))
+        self.patch("mplatform.os.path.exists", lambda p: True)
+        for ch in ("\u202e", "\u2066", "\u200b", "\ufeff", "\u2060", "\u061c"):
+            self.assertFalse(mplatform.confirm("Claude memory", "port " + ch + "4100", "Save", platform="darwin"), repr(ch))
+            self.assertEqual(mplatform.last_reason(), mplatform.CONTROL_REASON)
+            t = FakeTerm("a b c d\n")
+            self.assertFalse(mplatform.tty_confirm("port " + ch + "4100", "Save", code="a b c d", terminal=t))
+            self.assertEqual(t.out.getvalue(), "")
+        self.assertEqual(r.calls, [])
+        self.run_with(done(0, "button returned:Save"))
+        self.assertTrue(mplatform.confirm("Claude memory", "Nadia\u200cs \u200d note", "Save", platform="darwin"))
+
+    def test_unicode_line_separators_refused(self):
+        r = self.run_with(done(0, "button returned:Save"))
+        self.patch("mplatform.os.path.exists", lambda p: True)
+        for ch in ("\u2028", "\u2029"):
+            self.assertFalse(mplatform.confirm("Claude memory", "a" + ch + "b", "Save", platform="darwin"), repr(ch))
+            self.assertEqual(mplatform.last_reason(), mplatform.CONTROL_REASON)
+            t = FakeTerm("a b c d\n")
+            self.assertFalse(mplatform.tty_confirm("a" + ch + "b", "Save", code="a b c d", terminal=t))
+            self.assertEqual(t.out.getvalue(), "")
+        self.assertEqual(r.calls, [])
+        self.assertEqual(mplatform.line_count("a\u2028b\u2029c\nd"), 4)  # every kind of break counts for the cap
+
+    def test_terminal_refuses_text_with_controls(self):
+        for bad in CONTROLS:
+            t = FakeTerm("a b c d\n")
+            self.assertFalse(mplatform.tty_confirm("claim " + bad, "Save", code="a b c d", terminal=t))
+            self.assertEqual(t.out.getvalue(), "")  # nothing drawn at all
+
+    def test_capture_paths_reject_controls(self):
+        import mcapture
+        msg = "we decided the staging server moved to port 4100 and this is final"
+        for ch in ("\x1b", "\x07", "\r", "\x08", "\x7f", "\x9b", "\x00"):
+            c = {"op": "ADD", "type": "project", "scope": "global", "source": "user",
+                 "claim": f"The staging server moved to port {ch}4100",
+                 "evidence": {"line": 1, "quote": "the staging server moved to port 4100"}}
+            self.assertFalse(mcapture.validate(c, [(1, "user", msg)])[0], repr(ch))
+            qmsg = f"we decided the staging server moved to port {ch}4100 and this is final"
+            c = {"op": "ADD", "type": "project", "scope": "global", "source": "user",
+                 "claim": "The staging server moved to port 4100",
+                 "evidence": {"line": 1, "quote": f"the staging server moved to port {ch}4100"}}
+            self.assertFalse(mcapture.validate(c, [(1, "user", qmsg)])[0], repr(ch))
+            self.assertTrue(mcapture._paragraph_problem("The staging server moved to port 4100", qmsg), repr(ch))
+            if ch != "\r":  # an edited claim is made one line first, so a CR is just a line break there
+                with self.assertRaises(ValueError):
+                    mcapture.clean_claim(f"Staging moved to port {ch}4100")
+        self.assertEqual(mcapture.format_controls("tab\tok\nnewline ok"), [])
+
+
+class TestNoShellAnywhere(unittest.TestCase):
+    def test_sources_never_use_a_shell(self):
+        here = Path(__file__).parent
+        for f in ("mplatform.py", "mind.py", "mindex.py", "mcapture.py", "mserve.py", "mstate.py", "mconfig.py", "guard.py"):
+            p = here / f
+            if p.exists():
+                src = p.read_text()
+                self.assertFalse(re.search(r"shell\s*=\s*True|os\.system\(|os\.popen\(", src), f)
+
+
+class TestPortableSources(unittest.TestCase):
+    SOURCES = ("mind.py", "mindex.py", "mcapture.py", "mserve.py", "mstate.py", "mconfig.py")
+
+    def src(self, f):
+        return (Path(__file__).parent / f).read_text()
+
+    def test_no_direct_fcntl(self):
+        for f in self.SOURCES:
+            self.assertNotIn("fcntl", self.src(f), f)
+
+    def test_no_posix_only_spawn(self):
+        for f in self.SOURCES:
+            self.assertNotIn("start_new_session", self.src(f), f)
+            self.assertNotIn("subprocess.Popen", self.src(f), f)  # background jobs: mplatform.spawn_detached
+
+    def test_no_hardcoded_mac_tools(self):
+        for f in self.SOURCES:
+            self.assertNotIn('"/usr/bin/open"', self.src(f), f)
+            self.assertNotIn("/usr/bin/osascript", self.src(f), f)  # only mplatform knows the dialog tools
+            self.assertNotIn('path="/usr/bin:', self.src(f), f)
+
+    def test_serve_opens_the_browser_portably(self):
+        import mserve
+        opened = []
+        class Srv:
+            def url(self): return "http://127.0.0.1:9/#t=x"
+            def serve_forever(self): raise KeyboardInterrupt
+            def server_close(self): opened.append("closed")
+        with mock.patch("mserve.make_server", lambda cfg, port, **kw: Srv()), \
+                mock.patch("mserve.server_lang", lambda lang=None: lang), \
+                mock.patch("mplatform.open_url", lambda u: opened.append(u)), mock.patch("sys.stdout", io.StringIO()):
+            mserve.main(None, 9, open_browser=True)
+            mserve.main(None, 9, open_browser=False)
+        self.assertEqual(opened, ["http://127.0.0.1:9/#t=x", "closed", "closed"])
+
+
+class FakeTerm:
+    """A terminal object as mplatform._terminal yields it: write(s) and readline(timeout) -> str or None."""
+    def __init__(self, typed, timed_out=False):
+        self.typed, self.timed_out, self.out = io.StringIO(typed), timed_out, io.StringIO()
+
+    def write(self, s):
+        self.out.write(s)
+
+    def readline(self, timeout):
+        return None if self.timed_out else self.typed.readline()
+
+    def __call__(self):
+        import contextlib
+        @contextlib.contextmanager
+        def cm():
+            yield self
+        return cm()
+
+
+PTY_CHILD = """
+import os, sys
+sys.path.insert(0, %r)
+import mplatform
+ok = mplatform.tty_confirm("Save this to Claude's memory?\\n\\nCLAIM", "Save", timeout=%s)
+os.write(1, ("\\nRESULT=%%s|%%s\\n" %% (ok, mplatform.last_reason())).encode())
+"""
+
+
+def pty_session(answer, timeout=10):
+    """Run tty_confirm in a child whose controlling terminal is a real pty (the real /dev/tty path, no fake), read
+    the code it prints, then type `answer(code)` (None = type nothing). Returns (child output, code)."""
+    import pty, re, select
+    pid, fd = pty.fork()
+    if pid == 0:  # child: exec a clean interpreter so nothing of the test runner leaks in
+        os.execv(sys.executable, [sys.executable, "-I", "-c", PTY_CHILD % (str(Path(__file__).parent), timeout)])
+    buf, end = b"", time.time() + 20
+    def pump(until):
+        nonlocal buf
+        while time.time() < end and not until(buf):
+            r, _, _ = select.select([fd], [], [], 0.2)
+            if r:
+                try:
+                    d = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not d:
+                    break
+                buf += d
+    pump(lambda b: b"> " in b)
+    m = re.search(rb"type this code exactly: ([a-z ]+)\r?\n", buf)
+    code = m.group(1).decode() if m else ""
+    typed = answer(code)
+    if typed is not None:
+        os.write(fd, typed.encode() + b"\n")
+    pump(lambda b: re.search(rb"RESULT=[^\r\n]*\r?\n", b) is not None)
+    os.waitpid(pid, 0); os.close(fd)
+    return buf.decode(errors="replace"), code
+
+
+@unittest.skipIf(os.name == "nt", "pty is POSIX only")
+class TestRealPty(unittest.TestCase):
+    def test_right_code_saves(self):
+        out, code = pty_session(lambda c: c.upper().replace(" ", "  "))
+        self.assertEqual(len(code.split()), 4, out)
+        self.assertIn("CLAIM", out); self.assertIn("RESULT=True|", out)
+
+    def test_wrong_code_cancels(self):
+        out, code = pty_session(lambda c: "cobalt river zebra wizard" if c != "cobalt river zebra wizard" else "x")
+        self.assertIn("RESULT=False|", out); self.assertIn("cancelled: nothing saved", out)
+
+    def test_timeout_cancels(self):
+        out, _ = pty_session(lambda c: None, timeout=1)
+        self.assertIn("RESULT=False|", out); self.assertIn("timed out", out)
+
+
+class TestTty(Base):
+    def test_code_shown_on_terminal_not_stdout(self):
+        t = FakeTerm("Cobalt  river ZEBRA wizard\n")
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            ok = mplatform.tty_confirm(HOSTILE, "Save", code="cobalt river zebra wizard", terminal=t)
+        self.assertTrue(ok)
+        self.assertIn(HOSTILE, t.out.getvalue())
+        self.assertIn("cobalt river zebra wizard", t.out.getvalue())
+        self.assertEqual(buf.getvalue(), "")
+
+    def test_wrong_empty_or_eof_cancels(self):
+        for typed in ("cobalt river zebra\n", "\n", "", "yes\n"):
+            self.assertFalse(mplatform.tty_confirm("t", "Save", code="cobalt river zebra wizard", terminal=FakeTerm(typed)))
+
+    def test_timeout_cancels(self):
+        self.assertFalse(mplatform.tty_confirm("t", "Save", code="a b c d", terminal=FakeTerm("a b c d\n", timed_out=True)))
+
+    def test_no_terminal(self):
+        import contextlib
+        @contextlib.contextmanager
+        def none():
+            yield None
+        self.assertFalse(mplatform.tty_confirm("t", "Save", terminal=none))
+        self.assertIn("terminal", mplatform.last_reason())
+
+    def test_windows_hidden_or_absent_console_refuses(self):
+        with mock.patch("mplatform._win_console_visible", lambda: False):
+            with mplatform._terminal("win32") as t:
+                self.assertIsNone(t)
+
+    def test_windows_console_reads_keys_until_enter_or_deadline(self):
+        keys = list("ab\x08c\r")
+        fake = mock.MagicMock()
+        fake.kbhit = lambda: bool(keys)
+        fake.getwch = lambda: keys.pop(0)
+        con = mplatform._WinConsole.__new__(mplatform._WinConsole)
+        con.msvcrt, con.fout = fake, io.StringIO()
+        self.assertEqual(con.readline(5), "ac")
+        t0 = time.monotonic()
+        self.assertIsNone(con.readline(0.3))  # nothing typed: the deadline cancels
+        self.assertGreaterEqual(time.monotonic() - t0, 0.3)
+        keys[:] = list("ab\x03")
+        self.assertIsNone(con.readline(5))  # Ctrl+C cancels
+
+    def test_real_dev_tty_absent_in_a_new_session(self):
+        if os.name == "nt":
+            self.skipTest("POSIX only")
+        code = ("import sys; sys.path.insert(0, %r); import mplatform; "
+                "print(mplatform.tty_confirm('t', 'Save', timeout=1), mplatform.last_reason())" % str(Path(__file__).parent))
+        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=20,
+                           start_new_session=True, stdin=subprocess.DEVNULL)  # like a tool process: no terminal
+        self.assertTrue(r.stdout.startswith("False no controlling terminal"), r.stdout + r.stderr)
+
+    def test_codes_are_random_four_words(self):
+        codes = {mplatform.code_words() for _ in range(50)}
+        self.assertGreater(len(codes), 45)
+        self.assertTrue(all(len(c.split()) == 4 for c in codes))
+        self.assertGreaterEqual(len(set(mplatform.WORDS)), 256)
+
+
+class TestLock(unittest.TestCase):
+    def setUp(self):
+        self.p = tmpdir(self) / "x.lock"
+
+    def test_nonblocking_and_deadline(self):
+        with mplatform.lock(self.p) as held:
+            self.assertTrue(held)
+            r = subprocess.run([sys.executable, "-I", "-c",
+                                "import sys,time; sys.path.insert(0,%r); import mplatform\n"
+                                "with mplatform.lock(%r, blocking=False) as a: print(a)\n"
+                                "t=time.monotonic()\n"
+                                "with mplatform.lock(%r, timeout=0.3) as b: print(b, round(time.monotonic()-t,1)>=0.3)"
+                                % (str(Path(__file__).parent), str(self.p), str(self.p))],
+                               capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.stdout.split(), ["False", "False", "True"], r.stderr)
+        with mplatform.lock(self.p, blocking=False) as again:
+            self.assertTrue(again)
+
+    def test_blocking_waits_for_release(self):
+        with mplatform.lock(self.p):
+            pr = subprocess.Popen([sys.executable, "-I", "-c",
+                                   "import sys; sys.path.insert(0,%r); import mplatform\n"
+                                   "with mplatform.lock(%r) as ok: print(ok)" % (str(Path(__file__).parent), str(self.p))],
+                                  stdout=subprocess.PIPE, text=True)
+            time.sleep(0.3)
+            self.assertIsNone(pr.poll())
+        self.assertEqual(pr.communicate(timeout=20)[0].strip(), "True")
+
+    def test_windows_branch_uses_msvcrt(self):
+        calls = []
+        fake = mock.MagicMock(LK_NBLCK=2, LK_UNLCK=0)
+        state = {"n": 0}
+        def locking(fd, mode, n):
+            calls.append((mode, n))
+            if mode == 2 and state["n"] < 2:
+                state["n"] += 1
+                raise OSError("held")
+        fake.locking = locking
+        with mock.patch.dict(sys.modules, {"msvcrt": fake}), mock.patch("mplatform.os.name", "nt"):
+            with mplatform.lock(self.p, blocking=False) as a:
+                self.assertFalse(a)
+            with mplatform.lock(self.p) as b:  # blocking: retries until free
+                self.assertTrue(b)
+        self.assertEqual(calls, [(2, 1), (2, 1), (2, 1), (0, 1)])
+
+
+class TestSpawn(Base):
+    def test_posix_new_session(self):
+        seen = []
+        self.patch("mplatform.subprocess.Popen", lambda argv, **kw: seen.append((argv, kw)))
+        with mock.patch("mplatform.os.name", "posix"):
+            mplatform.spawn_detached(["py", "x"])
+            mplatform.spawn_detached(["py", "y"], env={"A": "1"})
+        self.assertEqual(seen[0], (["py", "x"], dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                      stderr=subprocess.DEVNULL, start_new_session=True)))
+        self.assertEqual(seen[1][1]["env"], {"A": "1"})
+
+    def test_windows_detached_flags(self):
+        seen = []
+        self.patch("mplatform.subprocess.Popen", lambda argv, **kw: seen.append(kw))
+        with mock.patch("mplatform.os.name", "nt"):
+            mplatform.spawn_detached(["py"])
+        self.assertEqual(seen[0]["creationflags"], 0x8 | 0x200)
+        self.assertNotIn("start_new_session", seen[0])
+
+
+class TestMisc(Base):
+    def test_open_url_uses_webbrowser(self):
+        import webbrowser
+        seen = []
+        with mock.patch.object(webbrowser, "open", lambda u: seen.append(u) or True):
+            self.assertTrue(mplatform.open_url("http://127.0.0.1:1/#t=x"))
+        self.assertEqual(seen, ["http://127.0.0.1:1/#t=x"])
+        with mock.patch.object(webbrowser, "open", mock.Mock(side_effect=RuntimeError)):
+            self.assertFalse(mplatform.open_url("http://x"))
+
+    def test_secret_store_per_os(self):
+        self.assertEqual(mplatform.secret_store("darwin"), "the Keychain")
+        self.assertIn("secret-tool", mplatform.secret_store("linux"))
+        self.assertIn("cmdkey", mplatform.secret_store("win32"))
+        self.assertIn("SecretManagement", mplatform.secret_store("win32"))
+
+    def test_symlinks_probe(self):
+        d = str(tmpdir(self))
+        self.assertTrue(mplatform.symlinks_supported(d, platform="darwin"))
+        mplatform._symlinks.clear()
+        with mock.patch("mplatform.os.symlink", mock.Mock(side_effect=OSError(1314, "privilege not held"))):
+            self.assertFalse(mplatform.symlinks_supported(d, platform="win32"))
+        self.assertEqual(os.listdir(d), [])  # the probe leaves nothing behind
+        mplatform._symlinks.clear()
+        if os.name != "nt":
+            self.assertTrue(mplatform.symlinks_supported(d, platform="win32"))
+        mplatform._symlinks.clear()
+
+    def test_path_tool_skips_relative_entries_and_the_current_folder(self):
+        root = tmpdir(self)
+        for d in ("repo", "repo/bin", "sys"):
+            (root / d).mkdir(parents=True, exist_ok=True)
+        for f in ("repo/claude", "repo/bin/claude", "sys/claude"):
+            (root / f).write_text("#!/bin/sh\n"); (root / f).chmod(0o755)
+        old = os.getcwd()
+        os.chdir(root / "repo"); self.addCleanup(os.chdir, old)
+        path = os.pathsep.join(["", ".", "bin", str(root / "repo"), str(root / "sys")])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            self.assertEqual(mplatform.path_tool("claude"), str(root / "sys" / "claude"))
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["bin", str(root / "repo")])}):
+            self.assertIsNone(mplatform.path_tool("claude"))  # never the bare name, never the current folder
+
+    def test_path_tool_skips_folders_inside_the_current_folder(self):
+        root = tmpdir(self).resolve()
+        for d in ("repo/.venv/bin", "repo/node_modules/.bin", "sys"):
+            (root / d).mkdir(parents=True)
+            (root / d / "claude").write_text("#!/bin/sh\n"); (root / d / "claude").chmod(0o755)
+        old = os.getcwd(); os.chdir(root / "repo"); self.addCleanup(os.chdir, old)
+        path = os.pathsep.join([str(root / "repo/.venv/bin"), str(root / "repo/node_modules/.bin"), str(root / "sys")])
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            self.assertEqual(mplatform.path_tool("claude"), str(root / "sys" / "claude"))
+
+    def test_path_tool_from_home_or_root_still_finds_user_tools(self):
+        home = tmpdir(self).resolve()
+        (home / ".local/bin").mkdir(parents=True)
+        (home / ".local/bin/claude").write_text("#!/bin/sh\n"); (home / ".local/bin/claude").chmod(0o755)
+        old = os.getcwd(); self.addCleanup(os.chdir, old)
+        with mock.patch.dict(os.environ, {"PATH": str(home / ".local/bin"), "HOME": str(home)}):
+            for cwd in (home, Path("/")):  # a session in ~ (or /) must not lose ~/.local/bin, but never cwd itself
+                os.chdir(cwd)
+                self.assertEqual(mplatform.path_tool("claude"), str(home / ".local/bin/claude"), cwd)
+
+    def test_windows_path_tool_uses_pathext_and_no_current_folder(self):
+        root = tmpdir(self); (root / "git").mkdir(); (root / "cwd").mkdir()
+        (root / "git" / "git.EXE").write_text("x"); (root / "cwd" / "git.bat").write_text("x")
+        old = os.getcwd(); os.chdir(root / "cwd"); self.addCleanup(os.chdir, old)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([str(root / "cwd"), str(root / "git")]),
+                                          "PATHEXT": ".COM;.EXE;.BAT;.CMD"}):
+            self.assertEqual(mplatform.path_tool("git", platform="win32"), str(root / "git" / "git.EXE"))
+            self.assertEqual(mplatform.find_tool("git", platform="win32"), str(root / "git" / "git.EXE"))
+
+    def test_windows_children_never_search_the_current_folder(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+            mplatform.harden_env(platform="darwin")
+            self.assertNotIn("NoDefaultCurrentDirectoryInExePath", os.environ)
+            mplatform.harden_env(platform="win32")
+            self.assertEqual(os.environ["NoDefaultCurrentDirectoryInExePath"], "1")
+
+    def test_missing_git_skips_with_a_reason(self):
+        import mind
+        with mock.patch("mind.GIT", None):
+            self.assertEqual(mind.commits(mind.Config(vault=None, projects=Path("/nope"), repos=Path("/nope"),
+                                                      remember=Path("/nope"), home_slug="x"), "alpha"), [])
+            cfg = mind.Config(vault=None, projects=tmpdir(self), repos=Path("/nope"),
+                              remember=Path("/nope"), home_slug="x", backup=tmpdir(self) / "b")
+            with self.assertRaises(RuntimeError) as e:
+                mind.commit_backup(cfg, [])
+            self.assertIn("git", str(e.exception))
+            self.assertFalse((cfg.backup / ".git").exists())
+
+    def test_capture_llm_needs_a_resolved_claude(self):
+        import mcapture
+        with mock.patch("mplatform.path_tool", lambda n, platform=None: None), \
+                mock.patch("mcapture.subprocess.run", mock.Mock(side_effect=AssertionError("must not run"))):
+            with self.assertRaises(RuntimeError) as e:
+                mcapture.claude_llm("p", "x")
+        self.assertIn("claude", str(e.exception))
+
+    def test_find_tool(self):
+        with mock.patch("mplatform.os.name", "posix"), mock.patch("mplatform.shutil.which", lambda n, path=None: path):
+            self.assertEqual(mplatform.find_tool("git"), "/usr/bin:/opt/homebrew/bin:/usr/local/bin")
+
+    def test_dialog_name(self):
+        self.assertEqual(mplatform.dialog_name("darwin"), "Mac dialog")
+        self.assertEqual(mplatform.dialog_name("linux"), "dialog")
+
+
+class TestSlug(unittest.TestCase):
+    """Claude Code's project folder name: every non-alphanumeric character becomes '-', on every OS."""
+    def test_slugs(self):
+        import mconfig, mind
+        from pathlib import PurePosixPath, PureWindowsPath
+        self.assertEqual(mconfig.slug(PurePosixPath("/Users/lina/Work/Projects")), "-Users-lina-Work-Projects")
+        self.assertEqual(mconfig.slug(PurePosixPath("/home/lina/my.repo_x")), "-home-lina-my-repo-x")
+        self.assertEqual(mconfig.slug(PureWindowsPath(r"C:\Users\Lina\code")), "C--Users-Lina-code")
+        self.assertEqual(mconfig.slug("/Users/s/Nadia's Vault"), "-Users-s-Nadia-s-Vault")
+        self.assertEqual(mconfig.slug("/x/مشروع"), "-x------")  # like Claude Code: non-ASCII letters too
+        home = mconfig.slug(PureWindowsPath(r"C:\Users\Lina"))
+        roots = [PureWindowsPath(r"C:\Users\Lina\code")]
+        self.assertEqual(mind.project_name("C--Users-Lina-code-keepsake", home, roots), "keepsake")
+        self.assertEqual(mind.project_name("C--Users-Lina-Documents-notes", home, roots), "Documents-notes")
+
+
+from test_mind import Base as VaultBase  # noqa: E402
+
+
+class TestVaultWithoutSymlinks(VaultBase):
+    """Windows without Developer Mode: no symlinks. Sync skips the links cleanly; doctor explains."""
+    def test_sync_skips_links_and_logs_nothing(self):
+        import mind
+        made = []
+        with mock.patch("mplatform.symlinks_supported", lambda folder, platform=None: False), \
+                mock.patch("pathlib.Path.symlink_to", lambda *a, **k: made.append(a)), mock.patch("sys.stderr", io.StringIO()) as err, mock.patch("sys.stdout", io.StringIO()):
+            mind.sync(self.cfg)
+            mind.sync(self.cfg, quiet=True)
+            issues = mind.doctor(self.cfg, health=False)
+        self.assertEqual(made, [])
+        self.assertEqual(err.getvalue(), "")
+        self.assertFalse((self.cfg.vault / mind.LOG).exists())
+        self.assertFalse(os.path.lexists(self.cfg.vault / "02 - Memory/Global"))
+        self.assertTrue((self.cfg.vault / "04 - Work/Status Board.md").exists())  # the rest of sync still runs
+        self.assertIn(("warn", "vault: " + mplatform.SYMLINK_HELP), issues)
+
+    def test_with_symlinks_nothing_changes(self):
+        import mind
+        mind.sync(self.cfg, quiet=True)
+        self.assertTrue((self.cfg.vault / "02 - Memory/Global").is_symlink())
+        self.assertFalse(any("Developer Mode" in m for _, m in mind.doctor(self.cfg, health=False)))
+
+
+# ------------------------------------------------------------------ wiring: every dialog caller goes through mplatform
+
+from test_phase_a import InboxBase, cand  # noqa: E402
+import mcapture  # noqa: E402
+
+
+LINUX = mock.patch("mplatform.sys.platform", "linux")
+
+
+class TestWiring(InboxBase):
+    def test_decide_refuses_on_macos(self):
+        cid = self.inbox.add(cand())
+        shown = []
+        with mock.patch.dict(os.environ, {"CLAUDECODE": ""}), mock.patch("mplatform.sys.platform", "darwin"), \
+                mock.patch("mplatform.tty_confirm", lambda *a, **k: shown.append(a) or True):
+            with self.assertRaises(mcapture.NeedsUser) as e:
+                mcapture.decide_in_terminal(self.cfg, self.inbox, cid)
+        self.assertEqual(shown, []); self.assertIn("memory accept", str(e.exception))
+        self.assertEqual(self.inbox.get(cid)["status"], "pending")
+
+    def test_decide_applies_the_dialog_size_cap(self):
+        cid = self.inbox.add(cand())
+        shown = []
+        with mock.patch.dict(os.environ, {"CLAUDECODE": ""}), LINUX, mock.patch("mcapture._too_long", lambda t: True), \
+                mock.patch("mplatform.tty_confirm", lambda *a, **k: shown.append(a) or True):
+            with self.assertRaises(mcapture.DialogTooLong):
+                mcapture.decide_in_terminal(self.cfg, self.inbox, cid)
+        self.assertEqual(shown, []); self.assertEqual(self.inbox.get(cid)["status"], "pending")
+
+    def test_mac_confirm_is_a_thin_wrapper(self):
+        seen = []
+        with mock.patch("mplatform.confirm", lambda *a, **k: seen.append((a, k)) or True):
+            self.assertTrue(mcapture.mac_confirm(None, HOSTILE, "Delete"))
+            self.assertTrue(mcapture.mac_confirm_batch([cand()], "save"))
+        self.assertEqual(seen[0], (("Claude memory", HOSTILE, "Delete"), {"timeout": 40}))
+        self.assertEqual(seen[1][0][2], "Save")
+        with self.assertRaises(ValueError):
+            mcapture.mac_confirm(None, "t", "Pwn")
+
+    def test_cancelled_dialog_message_unchanged_on_mac(self):
+        cid = self.inbox.add(cand())
+        cancel = subprocess.CompletedProcess([], 1, "", "execution error: User canceled. (-128)")
+        with mock.patch("mplatform.subprocess.run", lambda *a, **k: cancel), \
+                mock.patch("mplatform.os.path.exists", lambda p: True), mock.patch("mplatform.sys.platform", "darwin"):
+            out = mcapture.prompt_decision(self.cfg, self.inbox, f"memory accept {cid}")
+        self.assertEqual(out, f"mind inbox: #{cid} not confirmed in the Mac dialog, nothing saved")
+        self.assertEqual(self.inbox.get(cid)["status"], "pending")
+
+    def test_no_gui_says_why_and_offers_the_terminal(self):
+        cid = self.inbox.add(cand())
+        run = Run(done(0))
+        with mock.patch("mplatform.subprocess.run", run), mock.patch("mplatform.sys.platform", "linux"), \
+                mock.patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+            out = mcapture.prompt_decision(self.cfg, self.inbox, f"memory accept {cid}")
+            with self.assertRaises(mcapture.NeedsUser) as e:
+                mcapture.accept(self.cfg, self.inbox, cid)
+        self.assertEqual(run.calls, [])
+        self.assertIn("no graphical session", out); self.assertIn(f"mind decide {cid}", out)
+        self.assertIn(f"mind decide {cid}", str(e.exception))
+        self.assertEqual(self.inbox.get(cid)["status"], "pending")
+
+    def test_decide_in_terminal_saves_only_with_the_code(self):
+        cid = self.inbox.add(cand())
+        seen = []
+        def tty(text, label, **kw):
+            seen.append((text, label)); return False
+        with mock.patch.dict(os.environ, {"CLAUDECODE": ""}), mock.patch("mplatform.tty_confirm", tty), LINUX:
+            with self.assertRaises(mcapture.NeedsUser):
+                mcapture.decide_in_terminal(self.cfg, self.inbox, cid)
+        self.assertEqual(self.inbox.get(cid)["status"], "pending")
+        self.assertTrue(seen[0][0].startswith("Save this to Claude's memory?")); self.assertEqual(seen[0][1], "Save")
+        self.assertIn("Staging server is on port 4100", seen[0][0])
+        with mock.patch.dict(os.environ, {"CLAUDECODE": ""}), mock.patch("mplatform.tty_confirm", lambda *a, **k: True), LINUX:
+            path = mcapture.decide_in_terminal(self.cfg, self.inbox, cid)
+        self.assertTrue(Path(path).exists()); self.assertEqual(self.inbox.get(cid)["status"], "accepted")
+
+    def test_decide_refuses_inside_claude_code(self):
+        cid = self.inbox.add(cand())
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}), mock.patch("mplatform.tty_confirm", lambda *a, **k: True), LINUX:
+            with self.assertRaises(mcapture.NeedsUser) as e:
+                mcapture.decide_in_terminal(self.cfg, self.inbox, cid)
+        self.assertIn("own terminal", str(e.exception))
+        self.assertEqual(self.inbox.get(cid)["status"], "pending")
+
+    def test_decide_cli_without_terminal_saves_nothing(self):
+        cid = self.inbox.add(cand())
+        code = ("import sys, os; sys.path.insert(0, %r); os.environ.pop('CLAUDECODE', None); import mind, mcapture, mplatform; mplatform.sys.platform = 'linux'; "
+                "mcapture.inbox_for = lambda cfg: mcapture.Inbox(%r); mind.main(['decide', %r])"
+                % (str(Path(__file__).parent), str(self.inbox.path), str(cid)))
+        env = {**os.environ, "MIND_STATE_DIR": str(self.state)}
+        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30,
+                           start_new_session=True, stdin=subprocess.DEVNULL, env=env)
+        self.assertIn("no controlling terminal", r.stdout + r.stderr)
+        self.assertEqual(mcapture.Inbox(self.inbox.path).get(cid)["status"], "pending")
+
+    def test_secret_advice_names_the_os_store(self):
+        import mind
+        secret = "token: ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+        note = self.cfg.global_memory / "leaky.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        text = "---\nname: leaky\ndescription: x\nmetadata:\n  type: project\n---\n\n" + secret + "\n"
+        note.write_text(text)
+        for plat, want in (("darwin", "move it to the Keychain and keep a pointer"), ("linux", "secret-tool store"),
+                           ("win32", "cmdkey /generic:")):
+            with mock.patch("mplatform.sys.platform", plat):
+                msgs = " ".join(m for _, m in mind.doctor(self.cfg, health=False) if "secret-looking" in m)
+                self.assertIn(want, msgs, plat)
+                with self.assertRaises(ValueError) as e:
+                    mcapture.edit_note(self.cfg, note, text, text, confirm=lambda *a: True)
+                self.assertIn(want.split(" and ")[0].replace("move it to ", ""), str(e.exception), plat)
+
+    def test_forget_dialog_draws_hidden_characters_instead_of_refusing(self):
+        g = self.cfg.global_memory; g.mkdir(parents=True, exist_ok=True)
+        note = g / "odd.md"
+        note.write_text("---\nname: odd\ndescription: port \u202e4100 \x1b[2K done\nmetadata:\n  type: project\n---\n\nx\n")
+        (g / "MEMORY.md").write_text("# Memory\n- [Odd](odd.md) — odd\n")
+        seen = []
+        with mock.patch("mcapture.mac_confirm", lambda info, text=None, button="Save": seen.append(text) or False):
+            with self.assertRaises(mcapture.NeedsUser):
+                mcapture.forget(self.cfg, "odd", state_dir=self.state)
+        self.assertEqual(mplatform._refusal(seen[0]), "")
+        self.assertIn("<U+202E>", seen[0]); self.assertIn("<U+001B>", seen[0])
+
+    def test_forget_without_gui_names_the_reason(self):
+        with mock.patch("mplatform.sys.platform", "linux"), mock.patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+            self.assertFalse(mcapture.mac_confirm(None, "t", "Delete"))
+            self.assertEqual(mcapture._why(), " (no dialog could be shown: no graphical session (DISPLAY / WAYLAND_DISPLAY not set))")
+            self.assertEqual(mcapture._dialog(), "dialog")
+
+
+if __name__ == "__main__":
+    unittest.main()

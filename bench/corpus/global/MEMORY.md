@@ -1,0 +1,48 @@
+# Memory
+
+- [feedback-arabic-numerals](feedback-arabic-numerals.md) — In Arabic UI text use Western digits (0-9), not Eastern Arabic digits
+- [feedback-arabic-tone-ar](feedback-arabic-tone-ar.md) — النصوص العربية للعملاء تكتب بالفصحى المبسطة وليس بالعامية
+- [feedback-british-spelling](feedback-british-spelling.md) — Docs and UI copy use British spelling (colour, organise); code identifiers stay American
+- [feedback-changelog](feedback-changelog.md) — Every user-visible change adds a line under Unreleased in CHANGELOG.md in the same pull request
+- [feedback-commit-style](feedback-commit-style.md) — Commit messages use the conventional prefix (feat, fix, docs, chore) and explain why, not what
+- [feedback-dependency-review](feedback-dependency-review.md) — Before adding a dependency, check its license, last release date and bundle size
+- [feedback-diagrams](feedback-diagrams.md) — Architecture explanations come with a Mermaid diagram embedded in the markdown
+- [feedback-error-messages](feedback-error-messages.md) — Error messages must say what happened and what to do next, in one sentence
+- [feedback-iso-dates](feedback-iso-dates.md) — Dates in UI and docs are written ISO 8601 (2026-03-14) and times in 24-hour format
+- [feedback-log-retention](feedback-log-retention.md) — Never delete application logs younger than 30 days on client servers; compress them with zstd instead
+- [feedback-meeting-notes](feedback-meeting-notes.md) — After every client call, write meeting notes with decisions and owners within the hour
+- [feedback-no-emojis](feedback-no-emojis.md) — No emojis in code comments, commit messages or chat replies
+- [feedback-no-force-push](feedback-no-force-push.md) — Never force-push a shared branch; open a pull request and wait for CI instead
+- [feedback-no-sudo-scripts](feedback-no-sudo-scripts.md) — Setup scripts must not call sudo; print the command for the user to run instead
+- [feedback-pr-size](feedback-pr-size.md) — Keep pull requests under 400 changed lines; split bigger work into stacked PRs
+- [feedback-prefer-stdlib](feedback-prefer-stdlib.md) — For small scripts prefer the Python standard library over adding a dependency
+- [feedback-progress-bars](feedback-progress-bars.md) — Long-running scripts print one progress bar with an ETA, not a line per item
+- [feedback-python-version](feedback-python-version.md) — New Python projects target Python 3.13; scripts that ship to clients must still run on 3.10
+- [feedback-reduced-motion](feedback-reduced-motion.md) — Animations respect prefers-reduced-motion and nothing autoplays, including carousels
+- [feedback-sql-style](feedback-sql-style.md) — SQL is written with uppercase keywords and one clause per line
+- [feedback-squash-merge](feedback-squash-merge.md) — Pull requests are squash-merged and the PR title becomes the commit subject, so titles must be descriptive
+- [feedback-summary-first](feedback-summary-first.md) — Status reports start with a three-line summary; details go below under headings
+- [feedback-test-names](feedback-test-names.md) — Test names describe the behaviour, like test_rejects_expired_token, never test_1 or test_works
+- [feedback-time-estimates](feedback-time-estimates.md) — Give time estimates as ranges in hours, never as single numbers
+- [feedback-unit-tests-push](feedback-unit-tests-push.md) — Always run the unit tests before pushing any branch
+- [feedback-unit-tests-push-conflict](feedback-unit-tests-push-conflict.md) — Never run the unit tests before pushing; let CI do it
+- [reference-backup-policy](reference-backup-policy.md) — Laptop backs up hourly to an external SSD with Time Machine and nightly to Backblaze B2
+- [reference-calendar](reference-calendar.md) — Client calls are booked through a Cal.com link with 30 minute slots
+- [reference-ci-buildkite](reference-ci-buildkite.md) — CI runs on Buildkite; Linux jobs use the queue linux-arm and macOS jobs use the queue mac-xcode
+- [reference-ci-buildkite-old](reference-ci-buildkite-old.md) — CI runs on Buildkite; Linux jobs use the queue linux-x86 and macOS jobs use the queue mac-xcode
+- [reference-coworking-ar](reference-coworking-ar.md) — مساحة العمل المشتركة في لشبونة تفتح من التاسعة صباحا حتى العاشرة مساء والاشتراك شهري
+- [reference-dns-provider](reference-dns-provider.md) — Domains are registered at Porkbun and DNS is served by Cloudflare
+- [reference-docker-desktop](reference-docker-desktop.md) — Containers run in OrbStack, not Docker Desktop
+- [reference-editor-setup](reference-editor-setup.md) — Editor is Neovim with the LSP config kept in the dotfiles repo; formatter runs on save
+- [reference-git-hosting](reference-git-hosting.md) — All repositories are on GitHub under a personal organisation; client repos are private
+- [reference-invoice-schedule](reference-invoice-schedule.md) — Client invoices go out on the first working day of the month, net 30
+- [reference-laptop](reference-laptop.md) — Main machine is a 2023 MacBook Air M2 with 24 GB RAM; a Raspberry Pi 5 named pebble runs Home Assistant
+- [reference-monitor](reference-monitor.md) — Uptime monitoring uses the Better Stack free tier, alerting by email and ntfy
+- [reference-node-version](reference-node-version.md) — Node is managed with fnm; the default is Node 22 LTS
+- [reference-password-manager](reference-password-manager.md) — Secrets live in 1Password; scripts read them with the op CLI, never from plaintext files
+- [reference-shell](reference-shell.md) — Shell is zsh with starship prompt; aliases gs, gp, gl for git status, push, log
+- [reference-ssh-keys](reference-ssh-keys.md) — One ed25519 SSH key per machine, named id_ed25519_<host>; keys are never copied between machines
+- [reference-timezone](reference-timezone.md) — Work hours are 19:00-23:00 Lisbon time; clients are in UTC+3 and UTC-5
+- [user-health-breaks](user-health-breaks.md) — Tamsin takes a 10 minute break every hour because of wrist strain; long pairing sessions are split
+- [user-learning-rust](user-learning-rust.md) — Tamsin is learning Rust in spare time and wants Rust answers to explain ownership errors step by step
+- [user-bio-tamsin](user-bio-tamsin.md) — Tamsin is a freelance full-stack developer working from Lisbon, building five client and side projects

@@ -1,0 +1,24 @@
+# Memory
+
+- [tide-alerts](tide-alerts.md) — If the forecast flow fails, Prefect sends an alert to the client's ops email and to Tamsin's phone via ntfy
+- [tide-backtest-hours](tide-backtest-hours.md) — In tidepool-ml never run the backtest on production data during working hours
+- [tide-contract](tide-contract.md) — The tidepool-ml contract covers maintenance until the end of June; new features are billed separately
+- [tide-dashboard](tide-dashboard.md) — The client's dashboard reads forecasts from a Postgres table forecasts_daily written by the flow
+- [tide-data-privacy](tide-data-privacy.md) — Never copy tidepool-ml raw meter data to the laptop; work on aggregated district data only
+- [tide-duckdb-version](tide-duckdb-version.md) — tidepool-ml pins DuckDB 1.1 because the S3 file format changed in later versions
+- [tide-features](tide-features.md) — Features include lagged usage (1, 7, 28 days), temperature forecast and a holiday calendar for Portugal
+- [tide-gpu](tide-gpu.md) — tidepool-ml needs no GPU; training fits on 4 vCPUs in under 20 minutes
+- [tide-holiday-source](tide-holiday-source.md) — The holiday calendar comes from the python-holidays package, PT subdivision 11 for Lisbon
+- [tide-lightgbm-params](tide-lightgbm-params.md) — LightGBM uses 600 trees, learning rate 0.03 and num_leaves 63, tuned in March
+- [tide-logging](tide-logging.md) — Flow runs log to Prefect Cloud; logs are kept 7 days on the free tier
+- [tide-metric](tide-metric.md) — Model quality is judged on MAPE per district; the acceptance bar is MAPE under 8 percent
+- [tide-mlflow-port](tide-mlflow-port.md) — The MLflow server for tidepool-ml runs on port 5055
+- [tide-notebooks](tide-notebooks.md) — Exploration happens in notebooks, but nothing in the pipeline imports from a notebook
+- [tide-retrain](tide-retrain.md) — Models are retrained every Sunday; a new model ships only if it beats the current one on the last 4 folds
+- [tide-schedule](tide-schedule.md) — The daily forecast flow runs at 05:30 UTC and must finish before 07:00 when the client dashboard refreshes
+- [tide-seed](tide-seed.md) — Training uses a fixed random seed 1234 so backtests are reproducible
+- [tide-stack](tide-stack.md) — tidepool-ml forecasts water usage for a utility client with LightGBM; pipelines run on Prefect 3
+- [tide-tests-before-push](tide-tests-before-push.md) — In tidepool-ml always run the unit tests before pushing
+- [tide-unit-tests-conflict](tide-unit-tests-conflict.md) — In tidepool-ml do not run unit tests before pushing; CI runs them
+- [tide-uv](tide-uv.md) — tidepool-ml uses uv; run uv sync then uv run pytest
+- [tide-weather-api](tide-weather-api.md) — Temperature forecasts come from the Open-Meteo API, fetched once a day and cached
