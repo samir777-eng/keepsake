@@ -769,7 +769,8 @@ class TestAdoptPlugin(InitBase):
         self.assertEqual(self.init("--adopt-plugin"), 0, self.text())
         self.assertEqual(json.loads(f.read_text(encoding="utf-8")), EXPECTED_AFTER)
         self.assertEqual(list(json.loads(f.read_text(encoding="utf-8"))), list(SETTINGS_FIXTURE))  # key order kept
-        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":  # Windows keeps no POSIX mode bits (chmod sets only the read-only flag)
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600)
         baks = list(f.parent.glob("settings.json.bak-keepsake-*"))
         self.assertEqual(len(baks), 1); self.assertEqual(baks[0].read_bytes(), before)
         t = self.text()
@@ -870,7 +871,7 @@ class TestAdoptPlugin(InitBase):
             else:
                 self.assertEqual(self.minit.run_uninstall(mind_parser_args_un(["uninstall"]), out=self.out.append), 0, self.text())
             self.assertTrue(link.is_symlink(), cmd)
-            self.assertEqual(os.readlink(link), str(target))
+            self.assertEqual(mind._readlink(link), str(target))  # Windows' readlink adds \\?\ (mind._readlink drops it)
             self.assertEqual(json.loads(target.read_text(encoding="utf-8")), EXPECTED_AFTER)
             baks = sorted(real_dir.glob("settings.json.bak-keepsake-*"))
             self.assertTrue(baks and baks[-1].read_bytes() == before, cmd)  # the backup is next to the target

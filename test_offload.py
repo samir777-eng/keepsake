@@ -453,8 +453,9 @@ class TestReview(Base):
                              line)
         # POSIX: bsdtar (macOS) reads a member argument as a pattern and GNU tar does not, so no escape fits both:
         # a member with [ is left out and the whole archive is unpacked, still with -k
+        import shlex
         line = moffload.restore_hint({"orig": "~/a[1]b", "dest": "/v/x.tar", "kind": "tar"}, "~/a[1]b/y", platform="linux")
-        self.assertTrue(line.endswith(" -C " + moffload.expand("~")), line)
+        self.assertTrue(line.endswith(" -C " + shlex.quote(moffload.expand("~"))), line)
 
     @unittest.skipUnless(__import__("shutil").which("pwsh"), "PowerShell (pwsh) not installed")
     def test_windows_lines_through_the_real_powershell_parser(self):
@@ -525,13 +526,17 @@ ConvertTo-Json -Depth 4 -InputObject @($out)
             forms, name = moffload._forms_re(item), moffload._name_re("Website")
         for prompt in ("restore ~\\Downloads\\Website please", "restore ~/Downloads/Website please",
                        "open ~\\Downloads\\Website\\index.html", f"open {absolute}\\index.html",
-                       "restore ~\\Downloads\\Website\\ please"):  # a backslash ends the path there too
+                       "restore ~\\Downloads\\Website\\ please",  # a backslash ends the path there too
+                       "open ~/Downloads\\Website\\x",  # Windows takes either separator, mixed too
+                       "open C:\\Users\\x/Downloads/Website/src/app.ts", "open C:/Users/x/Downloads/Website"):
             self.assertTrue(any(rx.search(prompt) for rx in forms), prompt)
         self.assertTrue(name.search("the Website\\index.html file"))
         self.assertFalse(any(rx.search("open ~\\Downloads\\Websites\\x") for rx in forms))
-        posix_forms = moffload._forms_re(item)  # elsewhere a backslash is a file-name character: unchanged
+        with mock.patch.object(moffload.os, "sep", "/"):  # elsewhere a backslash is a file-name character: unchanged
+            posix_forms, posix_name = moffload._forms_re(item), moffload._name_re("Website")
         self.assertFalse(any(rx.search("open ~/Downloads/Website\\x") for rx in posix_forms))
-        self.assertFalse(moffload._name_re("Website").search("the Website\\x"))
+        self.assertFalse(any(rx.search("open ~/Downloads\\Website") for rx in posix_forms))
+        self.assertFalse(posix_name.search("the Website\\x"))
 
     def test_orig_is_stored_with_forward_slashes(self):  # one form on every OS, so a store moves between them
         item, _ = self.add(str(self.home / "Downloads" / "Web Site"), self.tar())

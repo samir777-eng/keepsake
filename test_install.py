@@ -135,6 +135,8 @@ class TestPayload(unittest.TestCase):
         minstall.build_payload(HERE, dest)
         home = tmpdir(self)
         env = {"HOME": str(home), "USERPROFILE": str(home), "PATH": os.environ.get("PATH", "")}
+        env.update({k: os.environ[k] for k in ("SYSTEMROOT", "SystemRoot") if k in os.environ})  # Windows: Python 3.9
+        # cannot start without it ("_Py_HashRandomization_Init: failed to get random numbers")
         for argv in (["mind.py", "--help"], ["minstall.py", "check"], ["mind.py", "init", "--dry-run", "--yes"]):
             r = subprocess.run([sys.executable, "-I", str(dest / argv[0]), *argv[1:]], capture_output=True, text=True,
                                timeout=60, env=env, cwd=str(home), encoding="utf-8")

@@ -202,7 +202,13 @@ class TestHubs(Base):
         subprocess.run(["git","-C",str(r),"config","i18n.logOutputEncoding","ISO-8859-1"],check=True)
         subprocess.run(["git","-C",str(r),"-c","user.name=t","-c","user.email=t@t","commit","-q","--allow-empty",
                         "-m","fix: caf\u00e9 menu"],check=True)
-        out = mind.commits(self.cfg, "alpha")
+        from unittest import mock
+        real = subprocess.run
+        def unhurried(*a, **k):  # the hook's 1 s git budget is not what this tests (a loaded CI runner can pass it,
+            return real(*a, **dict(k, timeout=60))  # and commits() then returns [] by design)
+        with mock.patch.object(mind.subprocess, "run", unhurried):
+            out = mind.commits(self.cfg, "alpha")
+        self.assertEqual(len(out), 2, out)
         self.assertIn("fix: caf\ufffd menu", out[0]); self.assertIn("feat: first commit", out[1])
     def test_hub_note(self):
         mind.sync(self.cfg, quiet=True)

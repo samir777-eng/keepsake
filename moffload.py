@@ -171,12 +171,19 @@ def _end():
     return _AFTER_WIN if os.sep == "\\" else _AFTER
 
 
+def _path_rx(f):
+    """A path as a pattern; on Windows (separator \\) each separator matches / or \\, mixed too (C:\\Users\\x/Downloads)."""
+    if os.sep != "\\":
+        return re.escape(f)
+    return r"[\\/]".join(re.escape(part) for part in re.split(r"[\\/]", f))
+
+
 def _forms_re(item):
-    """The stored ~/ form, the same with this OS's separator (a Windows prompt writes ~\\Downloads) and the absolute path."""
+    """The stored ~/ form and the absolute path (on Windows written with either separator)."""
     flags = re.IGNORECASE if CASE_INSENSITIVE else 0
-    forms = {item["orig"], item["orig"].replace("/", os.sep), expand(item["orig"])}
+    forms = {_path_rx(f) for f in (item["orig"], expand(item["orig"]))}
     end = _end()
-    return [re.compile(r"(?<![\w.~/-])" + re.escape(f) + end, flags) for f in sorted(forms, key=len, reverse=True)]
+    return [re.compile(r"(?<![\w.~/-])" + f + end, flags) for f in sorted(forms, key=len, reverse=True)]
 
 
 def _name_re(name):
