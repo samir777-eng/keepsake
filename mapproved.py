@@ -258,7 +258,7 @@ def _write(led, state_dir=None):
                       ensure_ascii=False, indent=0)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(data + "\n"); f.flush(); os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, p)
@@ -273,7 +273,7 @@ def _copy(p, data):
     b = p.with_name(FILE + ".bak")
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{b.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(data + "\n"); f.flush(); os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, b)

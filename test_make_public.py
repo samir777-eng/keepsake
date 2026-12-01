@@ -40,7 +40,7 @@ FILES = {
 
 def sh(*args, cwd, check=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    r = subprocess.run(list(args), cwd=str(cwd), capture_output=True, text=True, env={**env, **GIT_ENV})
+    r = subprocess.run(list(args), cwd=str(cwd), capture_output=True, text=True, env={**env, **GIT_ENV}, encoding="utf-8")
     if check and r.returncode:
         raise AssertionError(f"{args}: {r.stderr}")
     return r.stdout
@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
         self.make_repo(FILES)
         fake = self.tmp / "bin" / "claude"
         fake.parent.mkdir()
-        fake.write_text("#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls.txt\"\nexit ${FAKE_RC:-0}\n")
+        fake.write_bytes("#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls.txt\"\nexit ${FAKE_RC:-0}\n".encode())
         fake.chmod(0o755)
         self.calls = fake.parent / "calls.txt"
         env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "KEEPSAKE_CLAUDE": str(fake),
@@ -80,18 +80,18 @@ class Base(unittest.TestCase):
     def write(self, files, commit=False, manifest=True):
         """Write files; new ones that are not excluded go into scripts/public-manifest.txt (unless manifest=False)."""
         mf = self.repo / "scripts/public-manifest.txt"
-        listed = [l for l in mf.read_text().splitlines() if l and not l.startswith("#")] if mf.exists() else []
+        listed = [l for l in mf.read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")] if mf.exists() else []
         for rel, text in files.items():
             p = self.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(text) if isinstance(text, bytes) else p.write_text(text)
+            p.write_bytes(text) if isinstance(text, bytes) else p.write_bytes(text.encode())
             if rel.endswith(".sh"):
                 p.chmod(0o755)
             if manifest and rel not in EXCLUDED and rel not in listed:
                 listed.append(rel)
         if manifest:
             mf.parent.mkdir(parents=True, exist_ok=True)
-            mf.write_text("# the public files\n" + "\n".join(sorted(set(listed) | {"scripts/public-manifest.txt"})) + "\n")
+            mf.write_bytes(("# the public files\n" + "\n".join(sorted(set(listed) | {"scripts/public-manifest.txt"})) + "\n").encode())
         if commit:
             self.commit()
 
@@ -105,12 +105,12 @@ class Base(unittest.TestCase):
             report.unlink()
         with mock.patch("sys.stdout"):
             rc = make_public.main([str(out or self.out), "--repo", str(self.repo), "--report", str(report), *extra])
-        return rc, (json.loads(report.read_text()) if report.exists() else None)
+        return rc, (json.loads(report.read_text(encoding="utf-8")) if report.exists() else None)
 
     def note(self, name, text, project="-proj"):
         d = self.home / ".claude/projects" / project / "memory"
         d.mkdir(parents=True, exist_ok=True)
-        (d / name).write_text(text)
+        (d / name).write_bytes(text.encode())
 
     def exported(self):
         return {p.relative_to(self.out).as_posix() for p in self.out.rglob("*")
@@ -125,7 +125,7 @@ class TestExport(Base):
                                            ".claude-plugin/plugin.json", "docs/README-user.md", "README.md",
                                            "serve.html", "bench/benchlib.py", "bench/corpus/a/MEMORY.md",
                                            "scripts/public-manifest.txt"})
-        self.assertEqual((self.out / "README.md").read_text(), FILES["docs/README-user.md"])  # never the dev README
+        self.assertEqual((self.out / "README.md").read_text(encoding="utf-8"), FILES["docs/README-user.md"])  # never the dev README
         for gone in ("PLAN.md", "HANDOFF.md", "eval/gold.json", "b1-gate.html", "docs/plans/x.md",
                      "bench/B9-SPIKE.md", "README.md"):  # bench/.denylist is untracked: never even a candidate
             self.assertIn(gone, rep["excluded"])
@@ -133,15 +133,15 @@ class TestExport(Base):
         # check.sh and validate ran on a throwaway copy (I2): nothing they wrote is in OUT_DIR
         self.assertEqual(list(self.out.rglob("__pycache__")), [])
         self.assertFalse((self.out / "leaked.txt").exists())
-        self.assertEqual((self.out / "mind.py").read_text(), FILES["mind.py"])
+        self.assertEqual((self.out / "mind.py").read_text(encoding="utf-8"), FILES["mind.py"])
         log = sh("git", "log", "--format=%an <%ae>|%cn <%ce>|%s", cwd=self.out).strip().splitlines()
         self.assertEqual(log, ["keepsake contributors <noreply@keepsake.invalid>|"
                                "keepsake contributors <noreply@keepsake.invalid>|keepsake 9.9.9: first public release"])
         self.assertEqual(sh("git", "remote", cwd=self.out).strip(), "")
         self.assertEqual(sh("git", "status", "--porcelain", cwd=self.out).strip(), "")
-        self.assertEqual(self.mark.read_text().strip(), "KR=1")  # check.sh ran with the list required
-        self.assertIn("plugin validate ", self.calls.read_text())
-        self.assertNotIn(str(self.out), self.calls.read_text())
+        self.assertEqual(self.mark.read_text(encoding="utf-8").strip(), "KR=1")  # check.sh ran with the list required
+        self.assertIn("plugin validate ", self.calls.read_text(encoding="utf-8"))
+        self.assertNotIn(str(self.out), self.calls.read_text(encoding="utf-8"))
         self.assertTrue(rep["ok"])
         self.assertEqual(rep["files"], 13)
 
@@ -153,11 +153,11 @@ class TestExport(Base):
         self.assertEqual(sh("git", "status", "--porcelain", cwd=self.out).strip(), "")  # committed clean
 
     def test_head_only_never_the_working_tree(self):
-        (self.repo / "mind.py").write_text(f"uncommitted {PLANTED}\n")
-        (self.repo / "new.py").write_text("untracked\n")
+        (self.repo / "mind.py").write_bytes(f"uncommitted {PLANTED}\n".encode())
+        (self.repo / "new.py").write_bytes("untracked\n".encode())
         rc, rep = self.run_it()
         self.assertEqual(rc, 0, rep["steps"])
-        self.assertEqual((self.out / "mind.py").read_text(), FILES["mind.py"])
+        self.assertEqual((self.out / "mind.py").read_text(encoding="utf-8"), FILES["mind.py"])
         self.assertNotIn("new.py", self.exported())
 
     def test_an_unclassified_tracked_file_stops_the_run(self):  # I3: a new .py too, there is no catch-all
@@ -170,13 +170,13 @@ class TestExport(Base):
 
     def test_manifest_stale_excluded_or_missing(self):  # I3
         mf = self.repo / "scripts/public-manifest.txt"
-        full = mf.read_text()
-        mf.write_text(full + "not-tracked.py\n")
+        full = mf.read_text(encoding="utf-8")
+        mf.write_bytes((full + "not-tracked.py\n").encode())
         self.commit()
         rc, rep = self.run_it()
         self.assertEqual(rc, 1)
         self.assertIn("not tracked at HEAD", rep["steps"][-1])
-        mf.write_text(full + "PLAN.md\n")
+        mf.write_bytes((full + "PLAN.md\n").encode())
         self.commit()
         rc, rep = self.run_it()
         self.assertEqual(rc, 1)
@@ -190,7 +190,7 @@ class TestExport(Base):
     def test_a_tracked_symlink_stops_the_run(self):
         os.symlink("mind.py", self.repo / "link.py")
         mf = self.repo / "scripts/public-manifest.txt"
-        mf.write_text(mf.read_text() + "link.py\n")
+        mf.write_bytes((mf.read_text(encoding="utf-8") + "link.py\n").encode())
         self.commit()
         rc, rep = self.run_it()
         self.assertEqual(rc, 1)
@@ -198,7 +198,7 @@ class TestExport(Base):
 
     def test_a_tracked_but_ignored_file_is_left_out(self):
         self.write({"extra.py": "x = 1\n"}, commit=True, manifest=False)
-        (self.repo / ".gitignore").write_text(FILES[".gitignore"] + "extra.py\n")
+        (self.repo / ".gitignore").write_bytes((FILES[".gitignore"] + "extra.py\n").encode())
         self.commit()
         rc, rep = self.run_it()
         self.assertEqual(rc, 0, rep["steps"])
@@ -217,7 +217,7 @@ class TestExport(Base):
 
         def tamper(out, *a):
             real(out, *a)
-            (out / "mind.py").write_text("swapped after the scan\n")
+            (out / "mind.py").write_bytes("swapped after the scan\n".encode())
         with mock.patch.object(make_public, "checks_on_a_copy", tamper):
             rc, rep = self.run_it()
         self.assertEqual(rc, 1)
@@ -247,8 +247,14 @@ class TestRefusals(Base):
         self.assertEqual(rc, 1)
         self.assertIn(words, rep["steps"][-1])
 
+    def test_a_git_identity_that_is_not_utf8_refuses(self):  # fail closed: a mangled name would never match the files
+        cfg = self.repo / ".git" / "config"
+        cfg.write_bytes(cfg.read_bytes() + b"[user]\n\tname = Ren\xe9 Owner\n")
+        self.assertRefused(*self.run_it(), "git config user.name is not UTF-8; fix it before exporting")
+        self.assertFalse(self.out.exists())
+
     def test_existing_non_empty_folder(self):
-        self.out.mkdir(); (self.out / "keep.txt").write_text("mine")
+        self.out.mkdir(); (self.out / "keep.txt").write_bytes("mine".encode())
         self.assertRefused(*self.run_it(), "not an empty folder")
         self.assertEqual(os.listdir(self.out), ["keep.txt"])  # never touched
 
@@ -279,7 +285,7 @@ class TestRefusals(Base):
     def test_no_denylist_or_an_empty_one(self):
         (self.repo / "bench/.denylist").unlink()
         self.assertRefused(*self.run_it(), "no private-term list")
-        (self.repo / "bench/.denylist").write_text("# only a comment\n\n")
+        (self.repo / "bench/.denylist").write_bytes("# only a comment\n\n".encode())
         self.assertRefused(*self.run_it(), "holds no terms")
         self.assertFalse(self.out.exists())
 
@@ -364,7 +370,7 @@ class TestFailClosedScans(Base):
             self.planted({"mind.py": "# built by " + "zeta" + "login\n"}, "private")
 
     def test_punctuation_term_needs_a_boundary(self):
-        (self.repo / "bench/.denylist").write_text(f"{PLANTED}\n.secretdir\n")
+        (self.repo / "bench/.denylist").write_bytes(f"{PLANTED}\n.secretdir\n".encode())
         self.write({"mind.py": "cfg.secretdir = None\n"}, commit=True)  # an attribute, not the folder
         rc, rep = self.run_it()
         self.assertEqual(rc, 0, rep["steps"])
@@ -482,7 +488,7 @@ class TestFailClosedScans(Base):
         for word in ("ze\u0442a-privateterm", "zeta-privateterm".replace("t", "\u0442", 1)):
             with self.subTest(word=word):
                 self.planted({"mind.py": f"# {word}\n"}, "private")
-        (self.repo / "bench/.denylist").write_text(f"{PLANTED}\nghost-ledger\n")
+        (self.repo / "bench/.denylist").write_bytes(f"{PLANTED}\nghost-ledger\n".encode())
         for word in ("\u0261host-ledger", "g\u04bbost-ledger", "ghost-\u04cfedger"):
             with self.subTest(word=word):
                 self.planted({"mind.py": f"# {word}\n"}, "private")
@@ -592,13 +598,13 @@ class TestFailClosedScans(Base):
 class TestThisRepo(unittest.TestCase):
     """The real classification: every tracked file of this checkout is in the manifest or left out with a reason."""
     def tracked(self):
-        r = subprocess.run(["git", "-C", str(HERE), "ls-files", "-z"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", str(HERE), "ls-files", "-z"], capture_output=True, text=True, encoding="utf-8")
         if r.returncode:
             self.skipTest("not a git checkout")
         return [p for p in r.stdout.split("\0") if p]
 
     def manifest(self):
-        return [l.strip() for l in (HERE / "scripts/public-manifest.txt").read_text().splitlines()
+        return [l.strip() for l in (HERE / "scripts/public-manifest.txt").read_text(encoding="utf-8").splitlines()
                 if l.strip() and not l.startswith("#")]
 
     def test_every_tracked_file_is_classified_and_the_manifest_is_exact(self):
@@ -634,7 +640,8 @@ class TestPublicDocs(unittest.TestCase):
         self.assertNotIn("secrets.", t)
         self.assertIn("permissions:\n  contents: read", t)
         self.assertEqual(t.count("if: ${{ !github.event.repository.private }}"), 2)
-        for s in ("ubuntu-latest", "macos-latest", "runs-on: windows-latest", '"3.9"', '"3.12"', "sh check.sh"):
+        for s in ("ubuntu-latest", "macos-latest", "runs-on: windows-latest", '"3.9"', '"3.12"', "sh check.sh",
+                  '{ os: ubuntu-24.04, python: "3.9" }'):  # an image setup-python has a 3.9 build for
             self.assertIn(s, t)
         uses = re.findall(r"uses: (\S+)(.*)", t)
         self.assertTrue(uses)

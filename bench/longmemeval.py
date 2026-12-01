@@ -51,8 +51,8 @@ def _layout(root):
     mem = home / ".claude" / "projects" / mconfig.slug(home) / "memory"  # all sessions are global memory
     mem.mkdir(parents=True)
     (data / "state").mkdir(parents=True)
-    (data / "config.json").write_text(json.dumps({"user_name": "Bench User", "memory_root": str(home / ".claude/projects"),
-                                                  "project_roots": [], "vault": None, "journal": None, "backup": None}))
+    (data / "config.json").write_bytes(json.dumps({"user_name": "Bench User", "memory_root": str(home / ".claude/projects"),
+                                                  "project_roots": [], "vault": None, "journal": None, "backup": None}).encode())
     return {"home": home, "data": data, "mem": mem,
             "env": {"root": str(root), "HOME": str(home), "USERPROFILE": str(home), "MIND_DATA_DIR": str(data), "MIND_STATE_DIR": str(data / "state")}}
 
@@ -78,7 +78,7 @@ def run(entries, calibration, embedder=None, progress=None):
                 notes = to_notes(e)
                 by_stem = {}
                 for n in notes:
-                    (lay["mem"] / f"{n['stem']}.md").write_text(n["text"], encoding="utf-8")
+                    (lay["mem"] / f"{n['stem']}.md").write_bytes(n["text"].encode())
                     by_stem[n["stem"]] = n["session_id"]
                 benchlib.approve_all(lay, notes)
                 db = mindex.connect(lay["data"] / "index.db")

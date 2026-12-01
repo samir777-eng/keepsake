@@ -123,7 +123,7 @@ def ollama_state(model=EMBED_MODEL, url=OLLAMA_URL, timeout=2.0):
     import urllib.request
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localhost never goes via a proxy
-        with opener.open(f"{url}/api/tags", timeout=timeout) as r:
+        with opener.open(f"{url}/api/tags", timeout=timeout) as r:  # io: binary (an HTTP response, decoded below)
             names = [m.get("name", "") for m in json.loads(r.read().decode("utf-8", "replace")).get("models", [])]
         return "ok" if any(n == model or n.startswith(model + ":") for n in names) else "no-model"
     except Exception:

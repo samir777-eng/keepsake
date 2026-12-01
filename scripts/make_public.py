@@ -201,9 +201,13 @@ def private_terms(repo):
     if not terms:
         raise Refused(f"{f} holds no terms; refusing to export without them")
     for key in ("user.name", "user.email"):
-        r = subprocess.run(["git", "-C", str(repo), "config", key], capture_output=True, text=True, env=clean_env())
-        if r.returncode == 0 and r.stdout.strip():
-            terms.append(r.stdout.strip())
+        r = subprocess.run(["git", "-C", str(repo), "config", key], capture_output=True, env=clean_env())
+        try:  # bytes, decoded here and strictly: a name mangled by a replacement character would never match (fail closed)
+            value = r.stdout.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            raise Refused(f"git config {key} is not UTF-8; fix it before exporting") from None
+        if r.returncode == 0 and value:
+            terms.append(value)
     terms += [n for n in logins() if len(n) >= 3]
     return sorted({fold(t) for t in terms}), f
 
@@ -552,7 +556,8 @@ def check_unchanged(out, hashes, when):
 
 
 def run_step(cmd, cwd, env):
-    r = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, encoding="utf-8",
+                       errors="replace")
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -658,7 +663,7 @@ def main(argv=None):
         check_unchanged(out, hashes, "after the scans")
         checks_on_a_copy(out, denylist, say, report)
         check_unchanged(out, hashes, "after check.sh and validate")
-        version = (out / "VERSION").read_text().strip() if (out / "VERSION").is_file() else "0"
+        version = (out / "VERSION").read_text(encoding="utf-8").strip() if (out / "VERSION").is_file() else "0"
         sha, who = commit(out, version, hashes)
         report.update(ok=True, commit=sha, author=who)
         say(f"READY: {out} is a new git repository with one commit {sha[:7]} by {who}, no remote; nothing was pushed")
@@ -682,7 +687,7 @@ def main(argv=None):
         return 1
     finally:
         if report_ok:
-            Path(a.report).write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+            Path(a.report).write_bytes(json.dumps(report, indent=1, ensure_ascii=False).encode("utf-8"))
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ class Env(unittest.TestCase):
 
     def write(self, data, name="config.json"):
         p = self.tmp / name
-        p.write_text(json.dumps(data))
+        p.write_bytes(json.dumps(data).encode())
         return p
 
 
@@ -54,12 +54,12 @@ class TestPrecedence(Env):
         config all get the generic defaults (a stranger with MIND_DATA_DIR must not get a vault and backup repo)."""
         from unittest import mock
         self.assertFalse(hasattr(mconfig, "CURRENT_DEFAULTS"))
-        src = (Path(mconfig.__file__)).read_text()
+        src = (Path(mconfig.__file__)).read_text(encoding="utf-8")
         for owner in ("Nadia", "Nadia's Vault", "notes-backup", ".journal", "Work/Projects", "tally"):
             self.assertNotIn(owner, src)
         self.assertEqual(owner_hits(src), [])
         home = self.tmp / "home"
-        (home / ".claude/mind").mkdir(parents=True); (home / ".claude/mind/config.json").write_text("{}")
+        (home / ".claude/mind").mkdir(parents=True); (home / ".claude/mind/config.json").write_bytes("{}".encode())
         shapes = ({"MIND_CONFIG": str(self.tmp / "missing.json")}, {"MIND_DATA_DIR": str(self.tmp / "data")}, {})
         for env in shapes:
             with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home), **env}):
@@ -71,7 +71,7 @@ class TestPrecedence(Env):
         """The owner's behaviour now comes from his config.json (OWNER_CONFIG carries the keys it must hold)."""
         home = self.tmp / "home"
         (home / ".claude/mind").mkdir(parents=True)
-        (home / ".claude/mind/config.json").write_text(json.dumps(OWNER_CONFIG))
+        (home / ".claude/mind/config.json").write_bytes(json.dumps(OWNER_CONFIG).encode())
         from unittest import mock
         with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
             s = mconfig.settings()
@@ -103,7 +103,7 @@ class TestPrecedence(Env):
 
     def test_data_dir_env_moves_config_index_inbox_state(self):
         d = self.tmp / "data"; d.mkdir()
-        (d / "config.json").write_text(json.dumps({"user_name": "Omar"}))
+        (d / "config.json").write_bytes(json.dumps({"user_name": "Omar"}).encode())
         os.environ["MIND_DATA_DIR"] = str(d)
         state = os.environ.pop("MIND_STATE_DIR", None)
         try:
@@ -119,7 +119,7 @@ class TestPrecedence(Env):
 
     def test_env_config_beats_data_dir_file_and_env_data_dir_beats_file(self):
         d = self.tmp / "data"; d.mkdir()
-        (d / "config.json").write_text(json.dumps({"user_name": "FromDataDir"}))
+        (d / "config.json").write_bytes(json.dumps({"user_name": "FromDataDir"}).encode())
         other = self.write({"user_name": "FromEnv", "data_dir": str(self.tmp / "elsewhere")}, "other.json")
         os.environ["MIND_DATA_DIR"] = str(d)
         os.environ["MIND_CONFIG"] = str(other)
@@ -292,17 +292,17 @@ class TestAutoMemory(Env):
     def test_auto_memory_directory_honoured(self):
         home = self.tmp / "home"; (home / ".claude").mkdir(parents=True)
         self.assertIsNone(mconfig.auto_memory_dir(home))
-        (home / ".claude/settings.json").write_text(json.dumps({"autoMemoryDirectory": "~/mem-a"}))
+        (home / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryDirectory": "~/mem-a"}).encode())
         self.assertEqual(mconfig.auto_memory_dir(home), Path(os.path.expanduser("~/mem-a")))
-        (home / ".claude/settings.local.json").write_text(json.dumps({"autoMemoryDirectory": "/abs/mem-b"}))
+        (home / ".claude/settings.local.json").write_bytes(json.dumps({"autoMemoryDirectory": "/abs/mem-b"}).encode())
         self.assertEqual(mconfig.auto_memory_dir(home), Path("/abs/mem-b"))  # local wins
-        (home / ".claude/settings.local.json").write_text(json.dumps({"autoMemoryDirectory": "relative/x"}))
+        (home / ".claude/settings.local.json").write_bytes(json.dumps({"autoMemoryDirectory": "relative/x"}).encode())
         self.assertEqual(mconfig.auto_memory_dir(home), Path(os.path.expanduser("~/mem-a")))  # invalid value ignored
 
     def test_auto_memory_is_the_global_memory(self):
         am = self.tmp / "automem"; am.mkdir()
-        (am / "MEMORY.md").write_text("# Memory\n- [Rule](feedback_rule.md) — be brief\n")
-        (am / "feedback_rule.md").write_text("---\nname: rule\ndescription: be brief\nmetadata:\n  type: feedback\n---\nbody\n")
+        (am / "MEMORY.md").write_bytes("# Memory\n- [Rule](feedback_rule.md) — be brief\n".encode())
+        (am / "feedback_rule.md").write_bytes("---\nname: rule\ndescription: be brief\nmetadata:\n  type: feedback\n---\nbody\n".encode())
         cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
                           auto_memory=am, data_dir=self.tmp / "data")
         self.assertEqual(cfg.global_memory, am)
@@ -320,8 +320,8 @@ class TestOptionalModules(Env):
         self.cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None,
                                home_slug="-Users-x", backup=None, data_dir=self.tmp / "data", project_roots=[])
         g = self.cfg.global_memory; g.mkdir(parents=True)
-        (g / "MEMORY.md").write_text("# Memory\n- [A](project_a.md) — a\n")
-        (g / "project_a.md").write_text("---\nname: a\ndescription: alpha note\nmetadata:\n  type: project\n---\nb\n")
+        (g / "MEMORY.md").write_bytes("# Memory\n- [A](project_a.md) — a\n".encode())
+        (g / "project_a.md").write_bytes("---\nname: a\ndescription: alpha note\nmetadata:\n  type: project\n---\nb\n".encode())
 
     def test_null_vault_journal_backup_skip_cleanly(self):
         self.assertEqual(mind.sync(self.cfg, quiet=True), [])
@@ -346,15 +346,15 @@ class TestOptionalModules(Env):
     def test_edit_without_backup_keeps_the_old_version(self):
         st = self.tmp / "st"
         note = self.cfg.global_memory / "project_a.md"
-        old = note.read_text()
+        old = note.read_text(encoding="utf-8")
         new = old.replace("b\n", "edited body\n")
         out = mcapture.edit_note(self.cfg, note, new, mcapture.sha(old), confirm=lambda info: True, state_dir=st)
         self.assertTrue(out["changed"])
-        self.assertEqual(note.read_text(), new)
+        self.assertEqual(note.read_text(encoding="utf-8"), new)
         kept = list((st / "trash").glob("e-*.md"))
         self.assertEqual(len(kept), 1)
-        self.assertEqual(kept[0].read_text(), old)
-        meta = json.loads(kept[0].with_suffix(".json").read_text())
+        self.assertEqual(kept[0].read_text(encoding="utf-8"), old)
+        meta = json.loads(kept[0].with_suffix(".json").read_text(encoding="utf-8"))
         self.assertEqual((meta["path"], meta["kind"]), (str(note), "edit"))
         rec = mcapture.decisions(st)[0]
         self.assertEqual(rec["items"][0]["previous"], kept[0].stem)
@@ -411,7 +411,7 @@ class TestUserName(Env):
         cfg = mind.Config(vault=vault, projects=self.tmp / "p", repos=None, remember=None, home_slug="-x",
                           inbox=self.tmp / "inbox.json", data_dir=self.tmp)
         mcapture.render(cfg, mcapture.inbox_for(cfg))
-        page = (vault / "06 - Inbox/Memory candidates.md").read_text()
+        page = (vault / "06 - Inbox/Memory candidates.md").read_text(encoding="utf-8")
         self.assertIn("memory scope 3 my-app", page)
         self.assertIn("from Lina's own words", page)
         s = mconfig.settings(defaults=mconfig.GENERIC_DEFAULTS, raw={})
@@ -438,13 +438,13 @@ class TestUserName(Env):
         os.environ["MIND_CONFIG"] = str(self.write({"user_name": "Lina", "embed_model": "m", "capture": True,
                                                     "recall": {"max_notes": 2, "agent_prompt_memory": True}}))
         r = subprocess.run([str(Path(__file__).parent / "guard.sh")], capture_output=True, text=True,
-                           input=json.dumps({"tool_input": {"command": "mind inbox accept 1"}}), env=os.environ)
+                           input=json.dumps({"tool_input": {"command": "mind inbox accept 1"}}), env=os.environ, encoding="utf-8")
         self.assertIn("Memory decisions are made only by Lina (", r.stdout)
         self.assertIn("deny", r.stdout)
         for py in (sys.executable, "/usr/bin/python3"):  # guard.py: same message, also on the 3.9 system Python
             if Path(py).exists():
                 r = subprocess.run([py, "-I", str(Path(__file__).parent / "guard.py")], capture_output=True, text=True,
-                                   input=json.dumps({"tool_input": {"command": "mind inbox accept 1"}}), env=os.environ)
+                                   input=json.dumps({"tool_input": {"command": "mind inbox accept 1"}}), env=os.environ, encoding="utf-8")
                 self.assertIn("Memory decisions are made only by Lina (", r.stdout, py)
 
 
@@ -453,12 +453,12 @@ class TestProjectRoots(Env):
         super().setUp()
         self.a, self.b = self.tmp / "work", self.tmp / "oss/src"
         for root, name in ((self.a, "alpha"), (self.b, "beta")):
-            r = root / name; r.mkdir(parents=True); (r / ".git").mkdir(); (r / "HANDOFF.md").write_text(f"# {name}\n")
+            r = root / name; r.mkdir(parents=True); (r / ".git").mkdir(); (r / "HANDOFF.md").write_bytes(f"# {name}\n".encode())
         self.cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None,
                                home_slug="-Users-x", project_roots=[self.a, self.b], data_dir=self.tmp / "data")
         for root, name in ((self.a, "alpha"), (self.b, "beta")):
             d = self.cfg.projects / f"{mconfig.slug(root)}-{name}" / "memory"; d.mkdir(parents=True)
-            (d / "n.md").write_text(f"---\nname: {name}-n\ndescription: d\nmetadata:\n  type: project\n---\nb\n")
+            (d / "n.md").write_bytes(f"---\nname: {name}-n\ndescription: d\nmetadata:\n  type: project\n---\nb\n".encode())
 
     def test_names_come_from_every_root(self):
         self.assertEqual(mind.project_name(f"{mconfig.slug(self.b)}-beta", "-Users-x", [self.a, self.b]), "beta")
@@ -480,10 +480,10 @@ class TestProjectRoots(Env):
                          self.cfg.projects / mconfig.slug(self.b / "beta") / "memory")
         # an existing memory dir wins, even when its folder name is not under any root (e.g. a home sub-folder)
         odd = self.cfg.projects / "-Users-x-Documents-baz" / "memory"; odd.mkdir(parents=True)
-        (odd / "n.md").write_text("---\nname: n\ndescription: d\n---\nb\n")
+        (odd / "n.md").write_bytes("---\nname: n\ndescription: d\n---\nb\n".encode())
         self.assertEqual(mcapture._memory_dir(self.cfg, "Documents-baz"), odd)
         # no memory dir yet: built from the root that CONTAINS the project folder (the 2nd root here)
-        (self.b / "gamma").mkdir(); (self.b / "gamma/.git").mkdir(); (self.b / "gamma/HANDOFF.md").write_text("# g\n")
+        (self.b / "gamma").mkdir(); (self.b / "gamma/.git").mkdir(); (self.b / "gamma/HANDOFF.md").write_bytes("# g\n".encode())
         self.assertEqual(mcapture._memory_dir(self.cfg, "gamma"),
                          self.cfg.projects / mconfig.slug(self.b / "gamma") / "memory")
         self.assertEqual(mcapture._memory_dir(self.cfg, "global"), self.cfg.global_memory)
@@ -497,17 +497,17 @@ class TestProjectRoots(Env):
         cfg = mind.Config(vault=None, projects=self.cfg.projects, repos=None, remember=None, home_slug="-Users-x",
                           project_roots=[], data_dir=self.tmp / "data")
         d = self.cfg.projects / "-Users-x-code-foo" / "memory"; d.mkdir(parents=True)
-        (d / "n.md").write_text("---\nname: n\ndescription: d\n---\nb\n")
+        (d / "n.md").write_bytes("---\nname: n\ndescription: d\n---\nb\n".encode())
         self.assertEqual(mcapture._memory_dir(cfg, "code-foo"), d)
         with self.assertRaises(mcapture.ScopeUnknown):
             mcapture._memory_dir(cfg, "beta")  # its memory dir is named after a root this config does not have
 
     def test_nested_roots_deepest_first(self):
         outer, inner = self.tmp / "code", self.tmp / "code/oss"
-        (inner / "x/.git").mkdir(parents=True); (inner / "x/HANDOFF.md").write_text("# x\n")
+        (inner / "x/.git").mkdir(parents=True); (inner / "x/HANDOFF.md").write_bytes("# x\n".encode())
         (inner / ".git").mkdir()  # the inner root is itself a repo folder of the outer root: not a project
-        (outer / "y/.git").mkdir(parents=True); (outer / "y/HANDOFF.md").write_text("# y\n")
-        (inner / "HANDOFF.md").write_text("# oss\n")
+        (outer / "y/.git").mkdir(parents=True); (outer / "y/HANDOFF.md").write_bytes("# y\n".encode())
+        (inner / "HANDOFF.md").write_bytes("# oss\n".encode())
         cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
                           project_roots=[outer, inner], data_dir=self.tmp / "data")
         self.assertEqual(mindex.cwd_project(cfg, str(inner / "x/src")), "x")
@@ -518,9 +518,9 @@ class TestProjectRoots(Env):
 
     def _dup(self, roots, folders):
         for f in folders:
-            (f / ".git").mkdir(parents=True); (f / "HANDOFF.md").write_text("# foo\n")
+            (f / ".git").mkdir(parents=True); (f / "HANDOFF.md").write_bytes("# foo\n".encode())
             d = self.tmp / "projects" / mconfig.slug(f) / "memory"; d.mkdir(parents=True)
-            (d / "n.md").write_text("---\nname: n\ndescription: d\n---\nb\n")
+            (d / "n.md").write_bytes("---\nname: n\ndescription: d\n---\nb\n".encode())
         return mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
                            project_roots=roots, data_dir=self.tmp / "data", inbox=self.tmp / "inbox.json")
 
@@ -575,7 +575,7 @@ class TestProjectRoots(Env):
         cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
                           project_roots=[], data_dir=self.tmp / "data", inbox=self.tmp / "inbox.json")
         (cfg.projects / "-Users-x-code-newproj").mkdir(parents=True)
-        (cfg.projects / "-Users-x-code-newproj" / "s.jsonl").write_text("")
+        (cfg.projects / "-Users-x-code-newproj" / "s.jsonl").write_bytes("".encode())
         self.assertEqual(mcapture.known_scope(cfg, "code-newproj"), "code-newproj")
         self.assertEqual(mcapture._memory_dir(cfg, "code-newproj"), cfg.projects / "-Users-x-code-newproj" / "memory")
         self.assertIsNone(mcapture.known_scope(cfg, "nope"))
@@ -607,12 +607,12 @@ class TestHostileConfigFiles(unittest.TestCase):
     def tearDown(self):
         os.environ.clear(); os.environ.update(self._env)
     def test_nul_in_paths_is_invalid_not_a_crash(self):
-        p = self.tmp / "c.json"; p.write_text(json.dumps({"memory_root": "a\u0000b", "project_roots": ["x\u0000y"]}))
+        p = self.tmp / "c.json"; p.write_bytes(json.dumps({"memory_root": "a\u0000b", "project_roots": ["x\u0000y"]}).encode())
         os.environ["MIND_CONFIG"] = str(p)
         s = mconfig.settings()
         self.assertNotIn("\x00", str(s["memory_root"])); self.assertFalse(any("\x00" in str(r) for r in s["project_roots"]))
     def test_deeply_nested_file_reads_as_empty(self):
-        p = self.tmp / "c.json"; p.write_text("[" * 200000 + "]" * 200000)
+        p = self.tmp / "c.json"; p.write_bytes(("[" * 200000 + "]" * 200000).encode())
         self.assertEqual(mconfig.read_file(p), {})
 
 

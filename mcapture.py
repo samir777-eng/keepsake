@@ -61,7 +61,7 @@ def _atomic_json(path, data):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
     except BaseException:
@@ -109,7 +109,7 @@ def _text(content):
 def dialogue(transcript, after_line=0):
     """[(line_no, 'user'|'assistant', text)] — the user's typed messages and the assistant's prose only."""
     out = []
-    with open(transcript, errors="replace") as fh:
+    with open(transcript, errors="replace", encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
             if n <= after_line:
                 continue
@@ -409,7 +409,7 @@ def claude_llm(prompt, schema_name, timeout=240):
     r = subprocess.run([exe, "-p", "--safe-mode", "--tools", "", "--no-session-persistence", "--model", "opus",
                         "--max-budget-usd", "1", "--output-format", "json"],
                        input=prompt, capture_output=True, text=True, timeout=timeout,
-                       env=env, cwd=str(_llm_cwd()))
+                       env=env, cwd=str(_llm_cwd()), encoding="utf-8", errors="replace")
     if r.returncode:
         raise RuntimeError(f"claude -p failed: {r.stderr.strip()[:200]}")
     text = json.loads(r.stdout).get("result", "")
@@ -486,7 +486,7 @@ class Inbox:
 
     def _raw(self):
         try:
-            return json.loads(self.path.read_text())
+            return json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             return None
 
@@ -615,7 +615,7 @@ def render(cfg, inbox):
 
 def _load_state(p):
     try:
-        return json.loads(Path(p).read_text())
+        return json.loads(Path(p).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -852,7 +852,7 @@ def _source_message(item):
     line, tp = ev.get("line"), item.get("transcript")
     if tp and isinstance(line, int) and line > 0:
         try:
-            with open(tp, errors="replace") as fh:
+            with open(tp, errors="replace", encoding="utf-8") as fh:
                 for n, raw in enumerate(fh, 1):
                     if n == line:
                         rec = json.loads(raw)
@@ -1375,7 +1375,7 @@ def _edit_index(idx, fn, state_dir=None):
     fn(text or None) returns the new text, or None to leave the file alone."""
     import mstate
     with _locked(mstate.root(state_dir) / "memory-md.lock"):
-        prev = idx.read_text() if idx.exists() else None
+        prev = idx.read_text(encoding="utf-8") if idx.exists() else None
         new = fn(prev)
         if new is not None and new != prev:
             mind._atomic_write(idx, new)
@@ -1398,7 +1398,7 @@ def forget(cfg, name, confirm=None, db=None, state_dir=None):
     MEMORY.md line, index rows and mute entry are removed. Returns the trash entry."""
     f = _note_path(cfg, name)
     st = f.stat()
-    text = f.read_text(errors="replace")
+    text = f.read_text(errors="replace", encoding="utf-8")
     fm = mind.frontmatter_all(text)
     info = {"path": str(f), "file": f.name, "project": _project_of(cfg, f), "name": fm.get("name", f.stem).strip("'\""),
             "description": fm.get("description", "").strip("'\"")}
@@ -1442,21 +1442,21 @@ def _trash_note(cfg, f, text, info, db=None, state_dir=None, expect=None):
         if expect is not None:
             try:
                 st = f.stat()
-                same = (st.st_mtime_ns, st.st_size) == tuple(expect) and f.read_text(errors="replace") == text
+                same = (st.st_mtime_ns, st.st_size) == tuple(expect) and f.read_text(errors="replace", encoding="utf-8") == text
             except OSError:
                 same = False
             if not same:
                 raise SystemExit(f"{f.name} changed while the dialog was open; not deleted (look again first)")
         tid = f"t-{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}"
         idx = f.parent / "MEMORY.md"
-        lines = idx.read_text().splitlines(keepends=True) if idx.exists() else []
+        lines = idx.read_text(encoding="utf-8").splitlines(keepends=True) if idx.exists() else []
         hit = _index_line_re(f.name)
         removed = [l.rstrip("\n") for l in lines if hit.search(l)]
         was_muted = str(f) in mstate.muted(state_dir)
         import mapproved
         copies = (trash / f"{tid}.md", trash / f"{tid}.json")
         try:
-            copies[0].write_text(text)
+            copies[0].write_bytes(text.encode("utf-8"))
             _atomic_json(copies[1], {**info, "id": tid, "deleted": time.strftime("%Y-%m-%d %H:%M"),
                                      "deleted_ts": time.time(), "memory_lines": removed, "muted": was_muted})
             db = db or mindex.default_db(cfg)
@@ -1490,7 +1490,7 @@ def list_trash(cfg=None, state_dir=None):
     out = []
     for sp in _trash(state_dir).glob("t-*.json"):
         try:
-            side = json.loads(sp.read_text())
+            side = json.loads(sp.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if isinstance(side, dict) and TRASH_ID.fullmatch(str(side.get("id", ""))) and (sp.with_suffix(".md")).exists():
@@ -1507,7 +1507,7 @@ def _project_of(cfg, p):
 def _read_trash(trash, trash_id):
     sp, body = trash / f"{trash_id}.json", trash / f"{trash_id}.md"
     try:
-        side, text = json.loads(sp.read_text()), body.read_text()
+        side, text = json.loads(sp.read_text(encoding="utf-8")), body.read_text(encoding="utf-8")
     except (OSError, ValueError):
         raise SystemExit(f"nothing in the trash with id {trash_id}")
     if not isinstance(side, dict):
@@ -1575,7 +1575,7 @@ def purge_trash(state_dir=None, days=TRASH_DAYS, now=None):
     cutoff, n = (now or time.time()) - days * 86400, 0
     for sp in list(_trash(state_dir).glob("t-*.json")) + list(_trash(state_dir).glob("e-*.json")):
         try:
-            ts = float(json.loads(sp.read_text()).get("deleted_ts", 0))
+            ts = float(json.loads(sp.read_text(encoding="utf-8")).get("deleted_ts", 0))
         except (OSError, ValueError, TypeError, AttributeError):
             continue
         if ts < cutoff:
@@ -1724,7 +1724,7 @@ def edit_diff(old, new, limit=DIALOG_MAX - 120):
 
 def _verified(path):
     try:
-        return mind.frontmatter_all(Path(path).read_text(errors="replace")).get("metadata.verified") or None
+        return mind.frontmatter_all(Path(path).read_text(errors="replace", encoding="utf-8")).get("metadata.verified") or None
     except OSError:
         return None
 
@@ -1761,7 +1761,7 @@ def _prune_messages(f, now=None):
     cutoff = (now or time.time()) - UNDO_DAYS * 86400
     for path in (f, f.with_name(f.name + ".1")):
         try:
-            lines = path.read_text(errors="replace").splitlines()
+            lines = path.read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             continue
         out, changed = [], False
@@ -1799,7 +1799,7 @@ def decisions(state_dir=None, days=UNDO_DAYS):
     recs = []
     for name in (f.name + ".1", f.name):
         try:
-            lines = (f.parent / name).read_text(errors="replace").splitlines()
+            lines = (f.parent / name).read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -1982,7 +1982,7 @@ def _undo_item(cfg, x, db, state_dir):
     if not is_memory_note(cfg, p) or not p.exists():
         return "note no longer exists; nothing to undo"
     if kind == "add":
-        text = p.read_text(errors="replace")
+        text = p.read_text(errors="replace", encoding="utf-8")
         fm = mind.frontmatter_all(text)
         _trash_note(cfg, p, text, {"path": str(p), "name": fm.get("name", p.stem).strip("'\""),
                                    "description": fm.get("description", "").strip("'\"")}, db, state_dir)
@@ -2087,7 +2087,7 @@ def _keep_previous(p, old, state_dir=None):
     trash.mkdir(parents=True, exist_ok=True)
     eid = f"e-{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}"
     files = (trash / f"{eid}.md", trash / f"{eid}.json")
-    files[0].write_text(old)
+    files[0].write_bytes(old.encode("utf-8"))
     _atomic_json(files[1], {"id": eid, "kind": "edit", "path": str(p), "sha": sha(old),
                             "saved": time.strftime("%Y-%m-%d %H:%M"), "deleted_ts": time.time()})
     return files

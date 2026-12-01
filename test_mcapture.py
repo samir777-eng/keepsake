@@ -14,7 +14,7 @@ def transcript(path, turns):
             lines.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": content}]}})
         else:
             lines.append({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": content}]}})
-    path.write_text("\n".join(json.dumps(l) for l in lines) + "\n")
+    path.write_bytes(("\n".join(json.dumps(l) for l in lines) + "\n").encode())
 
 
 class Base(unittest.TestCase):
@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
                                remember=self.tmp/"remember", home_slug=SLUG)
         self.g = self.cfg.projects/SLUG/"memory"
         mem(self.g/"feedback_no_killall.md", "feedback-no-killall", "never killall dev servers; stop them by pid")
-        (self.g/"MEMORY.md").write_text("# Memory\n\n- [No killall](feedback_no_killall.md) — stop by pid\n")
+        (self.g/"MEMORY.md").write_bytes("# Memory\n\n- [No killall](feedback_no_killall.md) — stop by pid\n".encode())
         self.t = self.tmp/"s1.jsonl"
         transcript(self.t, [
             ("user", "From now on always write commit messages in English, even for Arabic projects."),
@@ -120,11 +120,11 @@ class TestInbox(Base):
                               "evidence": {"line": 1, "quote": "always write commit messages in English"}, "message": "always write commit messages in English",
                               "session": "s1", "transcript": str(self.t)})
         path = mcapture.accept(self.cfg, self.inbox, cid, confirm=lambda i: True)
-        t = path.read_text()
+        t = path.read_text(encoding="utf-8")
         fm = mind.frontmatter_all(t)
         self.assertEqual(fm["metadata.type"], "feedback"); self.assertEqual(fm["metadata.source"], "user")
         self.assertIn("metadata.verified", fm); self.assertIn("always write commit messages in English", t)
-        self.assertIn(path.name, (self.g/"MEMORY.md").read_text())
+        self.assertIn(path.name, (self.g/"MEMORY.md").read_text(encoding="utf-8"))
         self.assertEqual(self.inbox.pending(), [])
         self.assertEqual(mind.yaml_problems(t), [])
 
@@ -135,7 +135,7 @@ class TestInbox(Base):
                               "message": "stop dev servers with the npm stop script", "message_full": True,
                               "session": "s1", "transcript": str(self.t)})
         mcapture.accept(self.cfg, self.inbox, cid, confirm=lambda i: True)
-        t = (self.g/"feedback_no_killall.md").read_text()
+        t = (self.g/"feedback_no_killall.md").read_text(encoding="utf-8")
         self.assertIn("## History", t); self.assertIn("Stop dev servers with the npm stop script", t)
         self.assertIn("never killall", t)  # old content kept
 
@@ -151,13 +151,13 @@ class TestInbox(Base):
                         "evidence": {"line": 4, "quote": "port 4100"}, "message": "port 4100"})
         page = self.cfg.vault/"06 - Inbox/Memory candidates.md"
         mcapture.render(self.cfg, self.inbox)
-        t = page.read_text()
+        t = page.read_text(encoding="utf-8")
         self.assertIn("Staging on 4100", t); self.assertIn(mind.BEGIN, t); self.assertIn("untrusted", t)
 
 
 class TestReview5(Base):
     def raw(self, recs):
-        p = self.tmp/"r.jsonl"; p.write_text("\n".join(json.dumps(r) for r in recs) + "\n"); return p
+        p = self.tmp/"r.jsonl"; p.write_bytes(("\n".join(json.dumps(r) for r in recs) + "\n").encode()); return p
 
     def test_harness_records_and_blocks_are_not_user_text(self):
         p = self.raw([
@@ -519,7 +519,7 @@ class TestReview5(Base):
         self.assertEqual(item["message"], msg); self.assertTrue(item.get("message_full"))
         self.assertIn(f'Rana: "{msg}"', mcapture._item_dialog(item))
         path = mcapture.accept(self.cfg, self.inbox, item["id"], confirm=lambda i: True)
-        self.assertIn(f'"{msg}"', path.read_text())
+        self.assertIn(f'"{msg}"', path.read_text(encoding="utf-8"))
     def test_message_with_a_secret_is_refused_and_messages_are_dropped_once_decided(self):
         msg = "the staging server moved to port 4100 last week\n\ntoken ghp_" + "a" * 36
         c = {"op": "ADD", "type": "project", "scope": "global", "source": "user", "claim": "The staging server moved to port 4100",
@@ -527,7 +527,7 @@ class TestReview5(Base):
         self.assertFalse(mcapture.validate(c, [(1, "user", msg)])[0])
         ids = [self.inbox.add({**c, "claim": f"claim {k}", "message": "m", "message_full": True}) for k in range(3)]
         self.inbox.set_status(ids[0], "rejected"); self.inbox.set_status(ids[1], "accepted", applied="/x.md")
-        items = self.inbox.all(); items[2]["created"] = "2000-01-01 00:00"; self.inbox.path.write_text(json.dumps(items))
+        items = self.inbox.all(); items[2]["created"] = "2000-01-01 00:00"; self.inbox.path.write_bytes(json.dumps(items).encode())
         self.inbox.expire()
         for cid in ids:
             self.assertNotIn("message", self.inbox.get(cid)); self.assertNotIn("message_full", self.inbox.get(cid))
@@ -537,7 +537,7 @@ class TestReview5(Base):
                  {"id": "2", "status": "rejected", "claim": "b", "message": "old"},
                  {"id": "3", "status": "pending", "claim": "c", "message": "keep me", "message_full": True,
                   "created": time.strftime("%Y-%m-%d %H:%M")}]
-        self.inbox.path.write_text(_j.dumps(items))
+        self.inbox.path.write_bytes(_j.dumps(items).encode())
         self.inbox.expire()
         by = {i["id"]: i for i in self.inbox.all()}
         self.assertNotIn("message", by["1"]); self.assertNotIn("message_full", by["1"]); self.assertNotIn("message", by["2"])
@@ -567,13 +567,13 @@ class TestReview5(Base):
                               "claim": "Prefer [tabs](x.md) in Makefiles", "evidence": {"line": 1, "quote": "q"}, "message": "q",
                               "session": "s\n  source: external"})
         path = mcapture.accept(self.cfg, self.inbox, cid, confirm=lambda i: True)
-        t = path.read_text(); fm = mind.frontmatter_all(t)
+        t = path.read_text(encoding="utf-8"); fm = mind.frontmatter_all(t)
         self.assertEqual(fm["metadata.source"], "user"); self.assertNotIn("external", t)
-        idx = (self.g/"MEMORY.md").read_text().splitlines()[-1]
+        idx = (self.g/"MEMORY.md").read_text(encoding="utf-8").splitlines()[-1]
         self.assertEqual(idx.count("]("), 1)
 
     def test_noop_is_queued_not_written(self):
-        before = (self.g/"feedback_no_killall.md").read_text()
+        before = (self.g/"feedback_no_killall.md").read_text(encoding="utf-8")
         def llm(prompt, name):
             if name == "extract":
                 return {"candidates": [{"type": "feedback", "scope": "global", "claim": "Write commit messages in English, even for Arabic projects",
@@ -585,7 +585,7 @@ class TestReview5(Base):
             mcapture.capture(self.cfg, self.t, "s9", llm=llm, inbox=self.inbox, state=self.tmp/"st.json")
         finally:
             mcapture._neighbours = orig
-        self.assertEqual((self.g/"feedback_no_killall.md").read_text(), before)
+        self.assertEqual((self.g/"feedback_no_killall.md").read_text(encoding="utf-8"), before)
         self.assertEqual([i["op"] for i in self.inbox.pending()], ["NOOP"])
 
     def test_inbox_concurrent_adds(self):
@@ -612,7 +612,7 @@ class TestReview5(Base):
                 mcapture.capture(self.cfg, self.t, "sf", llm=boom, inbox=self.inbox, state=self.tmp/"st.json")
             except RuntimeError:
                 pass
-        st = json.loads((self.tmp/"st.json").read_text())
+        st = json.loads((self.tmp/"st.json").read_text(encoding="utf-8"))
         self.assertGreaterEqual(st["sf"]["fails"], 2)
         self.assertEqual(mcapture.capture(self.cfg, self.t, "sf", llm=boom, inbox=self.inbox, state=self.tmp/"st.json"), 0)
 
@@ -721,12 +721,12 @@ class TestSaveThenReadBack(Base):
     def test_round_trip(self):
         for label, body in self.LAYOUTS.items():
             p = self.g/"feedback_port.md"
-            p.write_text(f"---\nname: port\ndescription: dev port 3000\nmetadata:\n  type: feedback\n---\n\n{body}")
+            p.write_bytes(f"---\nname: port\ndescription: dev port 3000\nmetadata:\n  type: feedback\n---\n\n{body}".encode())
             item = {"op": "SUPERSEDE", "target": str(p), "type": "feedback", "scope": "global", "source": "user",
                     "claim": "dev port 3100", "evidence": {"line": 1, "quote": "use 3100"}, "message": "use 3100"}
             cid = self.inbox.add(dict(item))
             mcapture._apply(self.cfg, self.inbox, cid, item)
-            text = p.read_text()
+            text = p.read_text(encoding="utf-8")
             cur = mind.current_claim("dev port 3000", text)
             self.assertEqual(cur["claim"], "dev port 3100", (label, text))
             self.assertTrue(mind.shown_description("dev port 3000", text).startswith("dev port 3100 (updated "), label)

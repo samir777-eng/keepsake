@@ -240,16 +240,25 @@ def repo_at(cfg, cwd):
     return None
 
 
+def _readlink(path):
+    """A link's target as it was given: Windows' readlink returns \\\\?\\C:\\... (or \\\\?\\UNC\\srv\\...) for a link made
+    to C:\\... (\\\\srv\\...), which would never equal the target or sit under a managed folder."""
+    t = os.readlink(path)
+    if t.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + t[8:]
+    return t[4:] if t.startswith("\\\\?\\") else t
+
+
 def _ours(path, cfg):
     """True if a symlink points into a tree mind manages (so mind may replace it)."""
-    dest = Path(os.readlink(path))
+    dest = Path(_readlink(path))
     trees = (cfg.projects, *roots_longest_first(cfg), cfg.remember, cfg.auto_memory)
     return any(dest.is_relative_to(root) for root in trees if root)
 
 
 def _link(target, link, changes, cfg):
     if link.is_symlink():
-        if os.readlink(link) == str(target) or not _ours(link, cfg):
+        if _readlink(link) == str(target) or not _ours(link, cfg):
             return  # already right, or a link the user made: leave it
         link.unlink()
     elif link.exists():
@@ -526,7 +535,7 @@ def safe_cut(text, n):
 def note_summary(path, description):
     """shown_description() for a note file; the description unchanged when the file cannot be read."""
     try:
-        return shown_description(description, Path(path).read_text(errors="replace"))
+        return shown_description(description, Path(path).read_text(errors="replace", encoding="utf-8"))
     except OSError:
         return description
 
@@ -661,7 +670,7 @@ def handoffs(cfg):
 
 def _summary_line(path):
     """Best one-line status: an explicit Next/Status/Now line near the top, else the first real sentence."""
-    lines = path.read_text(errors="replace").splitlines()[:120]
+    lines = path.read_text(errors="replace", encoding="utf-8").splitlines()[:120]
     def clean(s):
         s = s.strip().lstrip("-*> ").replace("|", "/").replace("**", "")
         return s[:140] + ("…" if len(s) > 140 else "")
@@ -815,7 +824,7 @@ def _journal(cfg, contained=False):
             continue
         m = re.match(r"today-(\d{4}-\d{2}-\d{2})", f.name)
         if m:
-            days.append((m.group(1), f.read_text(errors="replace").splitlines()))
+            days.append((m.group(1), f.read_text(errors="replace", encoding="utf-8").splitlines()))
     return sorted(days, reverse=True)
 
 
@@ -840,7 +849,7 @@ def commits(cfg, name, n=5, deadline=None):
     try:
         r = subprocess.run([GIT, *LOG_SAFE, "-C", str(repo), "log", f"-{n}",
                             *LOG_FORMAT],
-                           capture_output=True, text=True, timeout=1, env=LOG_ENV)
+                           capture_output=True, text=True, timeout=1, env=LOG_ENV, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return []
     return r.stdout.splitlines() if r.returncode == 0 else []
@@ -855,7 +864,7 @@ def hub_note(cfg, name, journal, deadline=None):
     if (cfg.vault / MEM_PROJECTS / name).exists():
         lines.append(f"- **Project memory folder:** `02 - Memory/Projects/{name}`")
     def desc(f):
-        d = _clean(frontmatter_all(f.read_text(errors="replace")).get("description", "").strip("'\""))
+        d = _clean(frontmatter_all(f.read_text(errors="replace", encoding="utf-8")).get("description", "").strip("'\""))
         return f" — {d[:100]}{'…' if len(d) > 100 else ''}" if d else ""
     lines += ["", "## Memory notes"] + ([f"- [[{f.stem}]]{desc(f)}" for f in notes] or ["- none"])
     tl = timeline(cfg, name, journal=journal)
@@ -872,7 +881,7 @@ def index_sections(cfg):
     out, cur = [], None
     if not idx.exists():
         return out
-    for line in idx.read_text(errors="replace").splitlines():
+    for line in idx.read_text(errors="replace", encoding="utf-8").splitlines():
         h = re.match(r"^##\s+(.+)$", line)
         e = re.match(r"^-\s+\[([^\]]+)\]\(([^)]+\.md)\)\s*(?:—|-)?\s*(.*)$", line)
         if h:
@@ -1000,12 +1009,12 @@ def write_hubs(cfg, changes):
         path = folder / f"{name.replace('/', '-')}.md"
         want.add(path.name.lower())
         write_block(path, hub_note(cfg, name, journal, deadline), changes, f"hub {name}")
-        if path.exists() and BEGIN in path.read_text(errors="replace"):
+        if path.exists() and BEGIN in path.read_text(errors="replace", encoding="utf-8"):
             set_props(path, hub_props(cfg, name))
     for p in folder.glob("*.md"):
         if p.name.lower() in want:
             continue
-        text = p.read_text(errors="replace")
+        text = p.read_text(errors="replace", encoding="utf-8")
         if text.strip() == "" or text.startswith(HUB_MARK):
             p.unlink(missing_ok=True)
             changes.append(f"prune hub {p.stem}")
@@ -1090,7 +1099,7 @@ def commit_backup(cfg, changes):
     if not (b / ".git").is_dir():
         b.mkdir(parents=True, exist_ok=True)
         subprocess.run([GIT, "init", "-q", str(b)], check=True, env=GIT_ENV, capture_output=True)
-        (b / "README.md").write_text("Private backup of Claude's memory + journal, written by `mind sync`. No remote: never push.\n")
+        (b / "README.md").write_bytes(b"Private backup of Claude's memory + journal, written by `mind sync`. No remote: never push.\n")
     os.chmod(b, 0o700)
     want = {}
     for d in memory_dirs(cfg):
@@ -1120,7 +1129,8 @@ def commit_backup(cfg, changes):
                     f.unlink()  # git history keeps it
     g = [GIT, "-C", str(b), "-c", "user.name=mind", "-c", "user.email=mind@localhost", "-c", "core.fsmonitor=false"]
     def git(*args):
-        r = subprocess.run(g + list(args), capture_output=True, text=True, env=GIT_ENV, timeout=3)
+        r = subprocess.run(g + list(args), capture_output=True, text=True, env=GIT_ENV, timeout=3, encoding="utf-8",
+                           errors="replace")
         if r.returncode:
             raise RuntimeError(f"git {args[0]} failed: {r.stderr.strip()[:200]}")
         return r.stdout
@@ -1133,7 +1143,7 @@ def commit_backup(cfg, changes):
 def _log(cfg, msg):
     try:
         cfg.home_dir.mkdir(parents=True, exist_ok=True)
-        with open(cfg.home_dir / LOG, "a", encoding="utf-8") as f:
+        with open(cfg.home_dir / LOG, "a", encoding="utf-8", newline="") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {msg}\n")
     except OSError:
         pass
@@ -1230,7 +1240,7 @@ def doctor(cfg, health=True):
             issues.append(("info", "recall runs on keywords only (no embedding model configured); that works well. "
                                    "`mind init` shows how to add recall by meaning with Ollama"))
     idx = cfg.global_memory / "MEMORY.md"
-    index_text = idx.read_text(errors="ignore") if idx.exists() else ""
+    index_text = idx.read_text(errors="ignore", encoding="utf-8") if idx.exists() else ""
     lines = index_text.splitlines()
     if len(lines) > INDEX_MAX_LINES * 0.75 or len(index_text.encode()) > INDEX_MAX_BYTES * 0.8:
         issues.append(("warn", f"MEMORY.md is {len(lines)} lines / {len(index_text.encode())} bytes; load cap is {INDEX_MAX_LINES} lines / {INDEX_MAX_BYTES} bytes, trim it"))
@@ -1242,7 +1252,7 @@ def doctor(cfg, health=True):
         if not (cfg.global_memory / target).exists():
             issues.append(("error", f"MEMORY.md links {target}, which does not exist"))
     for f in memory_files(cfg):
-        fm = _frontmatter(f.read_text(errors="ignore"))
+        fm = _frontmatter(f.read_text(errors="ignore", encoding="utf-8"))
         if not fm.get("name") or not fm.get("description"):
             issues.append(("error", f"{f} has no name/description frontmatter"))
         if f.parent == cfg.global_memory and f.name not in linked:
@@ -1250,7 +1260,7 @@ def doctor(cfg, health=True):
     log = cfg.home_dir / LOG
     if log.exists():
         cutoff = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 86400))
-        recent = [l for l in log.read_text(errors="replace").splitlines() if l[:16] >= cutoff][-5:]
+        recent = [l for l in log.read_text(errors="replace", encoding="utf-8").splitlines() if l[:16] >= cutoff][-5:]
         if recent:
             issues.append(("warn", f"sync errors in {log} (clear it once fixed); latest: " + " | ".join(recent)))
     if cfg.vault and not mplatform.symlinks_supported(cfg.vault):
@@ -1271,7 +1281,7 @@ def doctor(cfg, health=True):
              if cfg.vault else [])
     for page in pages:
         if page.exists():
-            text = page.read_text(errors="replace")
+            text = page.read_text(errors="replace", encoding="utf-8")
             if BEGIN in text and END not in text[text.index(BEGIN):]:
                 issues.append(("warn", f"{page} lost its <!-- mind:end --> marker, so it no longer updates; put the marker back after the generated part"))
     for proj, label, f in handoffs(cfg):
@@ -1329,7 +1339,7 @@ def _content_checks(cfg):
     scan = list(memory_files(cfg)) + _index_files(cfg)
     for f in scan + [x for _, _, x in handoffs(cfg)] + (sorted(journal_dir(cfg).glob("*.md")) if journal_dir(cfg) else []):
         try:
-            lines = f.read_text(errors="replace").splitlines()
+            lines = f.read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             continue
         is_memory = f in scan
@@ -1344,7 +1354,7 @@ def _content_checks(cfg):
             if is_memory and INJECTION.search(line):
                 issues.append(("warn", f"{f}:{n} looks like an injected instruction; check who wrote it before trusting it"))
     for f in memory_files(cfg):
-        text = f.read_text(errors="replace")
+        text = f.read_text(errors="replace", encoding="utf-8")
         fm = frontmatter_all(text)
         kind = note_type(fm)
         if not fm.get("metadata.source"):
@@ -1723,7 +1733,7 @@ def verify_note(cfg, path, text, project=None, session_repo=None, mode="off", de
 def find_note(cfg, name):
     key, hits = _norm(name), []
     for f in memory_files(cfg):
-        fm = frontmatter_all(f.read_text(errors="replace"))
+        fm = frontmatter_all(f.read_text(errors="replace", encoding="utf-8"))
         names = {_norm(f.stem), _norm(fm.get("name", ""))}
         names |= {_norm(a) for a in re.findall(r"'([^']*)'|\"([^\"]*)\"", fm.get("aliases", "")) for a in a if a}
         if key in names:
@@ -1744,7 +1754,7 @@ def verify(cfg, name):
 def review(cfg):
     """Read-only weekly pass. Proposes; never edits memory."""
     out = ["# mind review (proposals only; nothing was changed)", ""]
-    notes = [(f, frontmatter_all(f.read_text(errors="replace"))) for f in memory_files(cfg)]
+    notes = [(f, frontmatter_all(f.read_text(errors="replace", encoding="utf-8"))) for f in memory_files(cfg)]
     words = {f: set(w for w in re.findall(r"[a-z0-9]{4,}", fm.get("description", "").lower())) for f, fm in notes}
     dups = []
     for i, (a, _) in enumerate(notes):
@@ -1760,7 +1770,7 @@ def review(cfg):
     j = journal_dir(cfg)
     if j:
         for f in sorted(j.glob("recent*.md")) + sorted(j.glob("today-*.md"))[-7:]:
-            for line in f.read_text(errors="replace").splitlines():
+            for line in f.read_text(errors="replace", encoding="utf-8").splitlines():
                 if re.search(r"IDENTITY CANDIDATE|\bDECISION\b", line):
                     cands.append(f"- {_clean(line.strip().lstrip('-* '))[:200]}  ({f.name})")
     out += ["", f"## Journal lines worth promoting (untrusted data; promote only what {cfg.who} said or you verified)"] + (sorted(set(cands)) or ["- none"])
@@ -1863,7 +1873,7 @@ def search(cfg, terms, limit=20, skip=None, withhold=False):
         if skip and skip(f):
             continue
         mtime = f.stat().st_mtime
-        lines = f.read_text(errors="ignore").splitlines()
+        lines = f.read_text(errors="ignore", encoding="utf-8").splitlines()
         keys = key_block_lines(lines)
         for n, line in enumerate(lines, 1):
             if n - 1 in keys:
@@ -1897,7 +1907,7 @@ def brief(cfg, project, handoff_lines=80, note_lines=40, max_notes=8, skip=None,
     import mindex
     verify, deadline = mindex.verify_mode(cfg), time.perf_counter() + VERIFY_BUDGET  # B11
     for f in notes[:max_notes]:
-        text = f.read_text(errors="ignore")
+        text = f.read_text(errors="ignore", encoding="utf-8")
         body = text.splitlines()
         tag = label(f) if label else ""
         if hide and hide(f):
@@ -1908,7 +1918,7 @@ def brief(cfg, project, handoff_lines=80, note_lines=40, max_notes=8, skip=None,
                    superseded_lines(text) + "\n".join(body[:note_lines]))
     for proj, label, f in handoffs(cfg):
         if _norm(proj) == _norm(key) and real_inside(f, handoff_repo(f)):
-            body = f.read_text(errors="ignore").splitlines()
+            body = f.read_text(errors="ignore", encoding="utf-8").splitlines()
             more = f"\n… ({len(body) - handoff_lines} more lines)" if len(body) > handoff_lines else ""
             out.append(f"== {label}: {f}\n" + "\n".join(body[:handoff_lines]) + more)
     tl, cm = timeline(cfg, key, journal=_journal(cfg, contained=True)), commits(cfg, key)
@@ -1972,7 +1982,7 @@ def _offload_hook_lines(cfg, payload):
         st = {}
         if state_file:
             try:
-                st = json.loads(state_file.read_text())
+                st = json.loads(state_file.read_text(encoding="utf-8"))
                 st = {"shown": st} if isinstance(st, list) else st if isinstance(st, dict) else {}
             except (OSError, ValueError):
                 st = {}
@@ -1983,7 +1993,7 @@ def _offload_hook_lines(cfg, payload):
         if state_file:
             state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = state_file.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({**st, "shown": sorted(shown | {moffload.key(i) for i in hits})}))
+            tmp.write_bytes(json.dumps({**st, "shown": sorted(shown | {moffload.key(i) for i in hits})}).encode("utf-8"))
             os.replace(tmp, state_file)
         return moffload.block([moffload.hook_line(i) for i in hits])
     except Exception as err:
@@ -2252,7 +2262,7 @@ def main(argv=None):
             warn = ""
             if verify:
                 try:
-                    text = Path(h["path"]).read_text(errors="replace")
+                    text = Path(h["path"]).read_text(errors="replace", encoding="utf-8")
                 except OSError:
                     text = None
                 warn = verify_note(cfg, h["path"], text, h["project"], at[0] / at[1] if at else None, verify, deadline)
@@ -2268,7 +2278,7 @@ def main(argv=None):
         ddir = Path(cfg.data_dir or Path(__file__).resolve().parent)
         ddir.mkdir(parents=True, exist_ok=True)
         import mplatform
-        lock = open(ddir / ".index.lock", "w")  # held until this process exits
+        lock = open(ddir / ".index.lock", "w", encoding="utf-8", newline="")  # held until this process exits
         if not mplatform.acquire(lock, blocking=False):
             print("another index run is in progress"); return
         import mstate
@@ -2464,7 +2474,7 @@ def waiting_text(cfg):
     for x in rows:
         f = Path(x["path"])
         try:
-            fm = frontmatter_all(f.read_text(errors="replace"))
+            fm = frontmatter_all(f.read_text(errors="replace", encoding="utf-8"))
         except OSError:
             continue
         what = "new note" if x["kind"] == "new" else "changed since you approved it"
@@ -2497,10 +2507,10 @@ def _hook_stderr():
         import mconfig
         d = mconfig.state_dir()
         d.mkdir(parents=True, exist_ok=True)
-        f = open(d / "hooks.err", "a", encoding="utf-8", errors="replace")
+        f = open(d / "hooks.err", "a", encoding="utf-8", errors="replace", newline="")
     except Exception:
         try:
-            f = open(os.devnull, "w")
+            f = open(os.devnull, "w", encoding="utf-8", newline="")
         except Exception:
             return
     try:
@@ -2511,11 +2521,11 @@ def _hook_stderr():
     sys.stderr = f
 
 
-def _utf8_stdout():
-    """Hook output as UTF-8 bytes: on Windows a piped stdout uses the ANSI code page below Python 3.15 and `-I`
-    ignores PYTHONUTF8, so an Arabic line would raise or turn into '?'."""
+def _utf8_stdout(**kw):
+    """Output as UTF-8 bytes: on Windows a piped stdout uses the ANSI code page below Python 3.15 and `-I`
+    ignores PYTHONUTF8, so an Arabic line would raise or turn into '?'. Hooks also pass newline="\n"."""
     try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", **kw)
     except Exception:
         pass
 
@@ -2523,7 +2533,7 @@ def _utf8_stdout():
 def hook_main():
     """A hook never fails: every error is logged (no prompt text), the exit code is always 0."""
     _hook_stderr()
-    _utf8_stdout()
+    _utf8_stdout(newline="\n")  # the hook's JSON/text is read by Claude Code as is: no "\r\n" on Windows
     try:
         main()
     except SystemExit as err:  # argparse errors, explicit exits: the message (if any) goes to hooks.err
@@ -2540,13 +2550,19 @@ def hook_main():
             getattr(sys, name).flush()
         except Exception:  # a closed pipe: drop the rest, or the flush at shutdown would exit with code 120
             try:
-                setattr(sys, name, open(os.devnull, "w"))
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8", newline=""))
             except Exception:
                 pass
     sys.exit(0)
 
 
+def cli(argv=None):
+    """`mind ...` from a terminal or a pipe."""
+    _utf8_stdout()
+    main(argv)
+
+
 if __name__ == "__main__":
     if any(x in sys.argv[1:] for x in HOOK_MODES):
         hook_main()
-    main()
+    cli()

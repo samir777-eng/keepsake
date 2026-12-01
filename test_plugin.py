@@ -34,7 +34,7 @@ class FakeHome(unittest.TestCase):
     def legacy(self, marker="config.json", content="{}"):
         d = self.home / ".claude/mind"
         d.mkdir(parents=True, exist_ok=True)
-        (d / marker).write_text(content)
+        (d / marker).write_bytes(content.encode())
         return d
 
 
@@ -60,7 +60,7 @@ class TestDataDir(FakeHome):
 
     def test_legacy_code_folder_without_data_is_not_a_data_dir(self):
         d = self.home / ".claude/mind"; d.mkdir()
-        (d / "mind.py").write_text("")  # a clone of the code, no data yet
+        (d / "mind.py").write_bytes("".encode())  # a clone of the code, no data yet
         self.assertEqual(mconfig.data_dir(), self.home / ".claude/keepsake")
 
     def test_env_beats_legacy(self):
@@ -115,7 +115,7 @@ def alive(pid):
         return True
     if os.name != "nt":  # an exited process its parent has not reaped yet (a zombie) is not running (B12 review M4)
         try:
-            st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+            st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5, encoding="utf-8").stdout
         except (OSError, subprocess.SubprocessError):
             return True
         return not st.strip().startswith("Z") and bool(st.strip())
@@ -124,7 +124,7 @@ def alive(pid):
 
 def run_hook(args, stdin="", env=None, script="mind.py"):
     return subprocess.run([sys.executable, "-I", str(HERE / script), *args], input=stdin, capture_output=True,
-                          text=True, timeout=60, env=env)
+                          text=True, timeout=60, env=env, encoding="utf-8")
 
 
 class TestHookEntry(FakeHome):
@@ -138,7 +138,7 @@ class TestHookEntry(FakeHome):
         env, state = self.env()
         r = run_hook(["capture", "--hook", "--no-such-flag"], env=env)
         self.assertEqual((r.returncode, r.stderr, r.stdout), (0, "", ""))
-        self.assertIn("usage", (state / "hooks.err").read_text())
+        self.assertIn("usage", (state / "hooks.err").read_text(encoding="utf-8"))
 
     def test_every_hook_mode_exits_0_quietly_on_odd_input(self):
         env, state = self.env()
@@ -161,16 +161,16 @@ class TestHookEntry(FakeHome):
         `claude` on PATH is a fake that records its call, so no real `claude -p` ever runs."""
         env, state = self.env()
         tp = self.tmp / "t.jsonl"
-        tp.write_text("".join(json.dumps({"type": "user", "message": {"role": "user", "content": t}}) + "\n" for t in
+        tp.write_bytes("".join(json.dumps({"type": "user", "message": {"role": "user", "content": t}}) + "\n" for t in
                               ("from now on always keep replies short and plain please",
-                               "and never push to main without asking me first")))  # MIN_USER_TURNS
+                               "and never push to main without asking me first")).encode())  # MIN_USER_TURNS
         payload = json.dumps({"transcript_path": str(tp), "session_id": "s1", "cwd": str(self.tmp)})
         env["MIND_CONFIG"] = str(self.tmp / "cfg.json")
-        (self.tmp / "cfg.json").write_text('{"capture": true}')
+        (self.tmp / "cfg.json").write_bytes('{"capture": true}'.encode())
         fake = self.tmp / "fakebin"; fake.mkdir()
         marker = self.tmp / "claude-called"
         # it answers slowly (after the marker), as a loaded machine does: the job is still running when the marker shows
-        (fake / "claude").write_text(f"#!/bin/sh\necho $PPID > '{marker}.pid'\necho \"$@\" > '{marker}'\nsleep 0.5\nexit 1\n")
+        (fake / "claude").write_bytes(f"#!/bin/sh\necho $PPID > '{marker}.pid'\necho \"$@\" > '{marker}'\nsleep 0.5\nexit 1\n".encode())
         os.chmod(fake / "claude", 0o755)
         env["PATH"] = f"{fake}{os.pathsep}/usr/bin{os.pathsep}/bin"
         t0 = time.monotonic()
@@ -182,9 +182,9 @@ class TestHookEntry(FakeHome):
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertTrue(marker.exists(), "the detached capture job never ran")
-        self.assertIn("-p", marker.read_text().split())
+        self.assertIn("-p", marker.read_text(encoding="utf-8").split())
         # B12: the job outlived the test and wrote into its deleted temp folder (~1 run in 15): wait for it, bounded
-        job = int(Path(f"{marker}.pid").read_text())  # the fake claude's parent: the detached `mind capture` job
+        job = int(Path(f"{marker}.pid").read_text(encoding="utf-8"))  # the fake claude's parent: the detached `mind capture` job
         self.wait_for_capture_job(state / "capture" / "capture-state.json", "s1", job)
         self.assertFalse(alive(job), "the detached capture job is still running when the test ends")
 
@@ -196,7 +196,7 @@ class TestHookEntry(FakeHome):
         end = time.monotonic() + limit
         def recorded():
             try:
-                return json.loads(state_file.read_text()).get(sid, {}).get("fails", 0) >= 1
+                return json.loads(state_file.read_text(encoding="utf-8")).get(sid, {}).get("fails", 0) >= 1
             except (OSError, ValueError, AttributeError):
                 return False
         while time.monotonic() < end and not recorded():
@@ -268,7 +268,7 @@ class TestWindowsCodePage(unittest.TestCase):
     def setUp(self):
         self.saved = sys.stdin, sys.stdout, sys.stderr
         self.out = io.BytesIO()
-        sys.stdout = io.TextIOWrapper(self.out, encoding="cp1252")
+        sys.stdout = io.TextIOWrapper(self.out, encoding="cp1252", newline="\r\n")  # as Windows: "\n" -> "\r\n"
         self.env = mock.patch.dict(os.environ, {})
         self.env.start()
 
@@ -279,7 +279,7 @@ class TestWindowsCodePage(unittest.TestCase):
     def test_guard_denies_and_names_an_arabic_user(self):
         import guard
         cfg = tmpdir(self) / "config.json"
-        cfg.write_text(json.dumps({"user_name": "\u0633\u0645\u064a\u0631"}), encoding="utf-8")
+        cfg.write_bytes(json.dumps({"user_name": "\u0633\u0645\u064a\u0631"}).encode())
         os.environ["MIND_CONFIG"] = str(cfg)
         sys.stdin = cp1252_stdin(json.dumps({"tool_input": {"command": f"mind forget x # {self.ARABIC}"}},
                                             ensure_ascii=False))
@@ -301,7 +301,15 @@ class TestWindowsCodePage(unittest.TestCase):
                 mind.hook_main()
         self.assertEqual(cm.exception.code, 0)
         sys.stdout.flush()
-        self.assertEqual(self.out.getvalue().decode("utf-8"), f"session note {self.ARABIC}\n")
+        self.assertEqual(self.out.getvalue().decode("utf-8"), f"session note {self.ARABIC}\n")  # LF, as on POSIX
+
+    def test_cli_output_is_utf8(self):  # `mind recall ... | ...`, the tests' own pipes: Arabic must not raise
+        def fake_main(argv=None):
+            print(f"note {self.ARABIC}")
+        with mock.patch.object(mind, "main", fake_main):
+            mind.cli([])
+        sys.stdout.flush()
+        self.assertEqual(self.out.getvalue().decode("utf-8").replace("\r\n", "\n"), f"note {self.ARABIC}\n")
 
 
 HOOKS = {  # event -> [(matcher or None, mode args or "guard", timeout seconds)]: exactly the owner's live hooks
@@ -317,7 +325,7 @@ HOOKS = {  # event -> [(matcher or None, mode args or "guard", timeout seconds)]
 
 class TestPluginFiles(unittest.TestCase):
     def load(self, rel):
-        return json.loads((HERE / rel).read_text())
+        return json.loads((HERE / rel).read_text(encoding="utf-8"))
 
     def test_manifest(self):
         m = self.load(".claude-plugin/plugin.json")
@@ -326,7 +334,7 @@ class TestPluginFiles(unittest.TestCase):
         # no version pin: with one, `claude plugin update` ignores new commits from a git source; the release
         # version lives in VERSION (installers read it)
         self.assertNotIn("version", m)
-        self.assertRegex((HERE / "VERSION").read_text().strip(), r"^\d+\.\d+\.\d+$")
+        self.assertRegex((HERE / "VERSION").read_text(encoding="utf-8").strip(), r"^\d+\.\d+\.\d+$")
         self.assertTrue(m["description"]); self.assertIsInstance(m["keywords"], list)
         self.assertNotIn("hooks", m)  # hooks/hooks.json is loaded by convention; naming it again loads it twice
 
@@ -349,9 +357,9 @@ class TestPluginFiles(unittest.TestCase):
                 self.assertEqual((hk["type"], hk["timeout"]), ("command", timeout), event)
                 cmd = hk["command"]
                 self.assertNotIn("2>", cmd); self.assertNotIn("||", cmd); self.assertNotIn("~", cmd)
-                argv = shlex.split(cmd.replace("${CLAUDE_PLUGIN_ROOT}", str(HERE)))
+                argv = shlex.split(cmd.replace("${CLAUDE_PLUGIN_ROOT}", HERE.as_posix()))  # shlex: no backslashes
                 script = "guard.py" if mode == "guard" else "mind.py"
-                self.assertEqual(argv[:3], ["python3", "-I", str(HERE / script)], cmd)
+                self.assertEqual(argv[:3], ["python3", "-I", (HERE / script).as_posix()], cmd)
                 self.assertTrue(Path(argv[2]).is_file(), cmd)
                 self.assertEqual(argv[3:], [] if mode == "guard" else mode, cmd)
                 self.assertIn('"${CLAUDE_PLUGIN_ROOT}/', cmd)  # quoted: the plugin path may contain spaces
@@ -376,12 +384,12 @@ class TestPluginFiles(unittest.TestCase):
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
         r = subprocess.run(argv, input="".join(json.dumps(x) + "\n" for x in msgs), capture_output=True,
-                           text=True, env=env, timeout=30, cwd=str(home))
+                           text=True, env=env, timeout=30, cwd=str(home), encoding="utf-8")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         out = r.stdout
         replies = {r["id"]: r for r in map(json.loads, out.splitlines())}
         self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "keepsake")
-        self.assertEqual(replies[1]["result"]["serverInfo"]["version"], (HERE / "VERSION").read_text().strip())
+        self.assertEqual(replies[1]["result"]["serverInfo"]["version"], (HERE / "VERSION").read_text(encoding="utf-8").strip())
         names = sorted(t["name"] for t in replies[2]["result"]["tools"])
         self.assertEqual(names, ["brief", "conflicts", "recall", "search", "timeline", "tools"])
         self.assertEqual(sorted(p.name for p in home.rglob("*")), [])  # read-only: a fresh HOME stays empty
@@ -400,20 +408,21 @@ class TestPluginFiles(unittest.TestCase):
             self.skipTest("no Python older than 3.12 here")
         files = [str(p) for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")]
         code = "import ast, sys\nfor f in sys.argv[1:]:\n    ast.parse(open(f, encoding='utf-8').read(), f)"
-        r = subprocess.run([old[0], "-I", "-c", code, *files], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([old[0], "-I", "-c", code, *files], capture_output=True, text=True, timeout=60, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    @unittest.skipIf(os.name == "nt", "bin/mind is the POSIX sh launcher; Windows runs bin/mind.cmd (tested below)")
     def test_bin_mind_posix(self):
         f = HERE / "bin/mind"
         self.assertTrue(os.access(f, os.X_OK))
-        text = f.read_text()
+        text = f.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("#!/bin/sh\n")); self.assertNotIn("\r", text)
         self.assertIn("exec python3 -I", text)
-        r = subprocess.run(["sh", str(f), "--help"], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["sh", str(f), "--help"], capture_output=True, text=True, timeout=30, encoding="utf-8")
         self.assertEqual(r.returncode, 0); self.assertIn("usage: mind", r.stdout)
         cwd = str(tmpdir(self))  # works from any folder, and through a symlink to it
         link = Path(cwd) / "mind"; os.symlink(f, link)
-        r = subprocess.run([str(link), "--help"], capture_output=True, text=True, timeout=30, cwd=cwd)
+        r = subprocess.run([str(link), "--help"], capture_output=True, text=True, timeout=30, cwd=cwd, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("usage: mind", r.stdout)
 
     def test_bin_mind_cmd_windows(self):
@@ -428,24 +437,27 @@ class TestPluginFiles(unittest.TestCase):
             self.assertIn(f'if exist "{priv}"', text); self.assertLess(text.index(priv), i)
         self.assertIn("%~dp0..\\mind.py", text); self.assertIn("%*", text)
         self.assertIn(".gitattributes", [p.name for p in HERE.iterdir()])
-        self.assertIn("*.cmd text eol=crlf", (HERE / ".gitattributes").read_text())
+        rules = [l.split() for l in (HERE / ".gitattributes").read_text(encoding="utf-8").splitlines()
+                 if l.strip() and not l.startswith("#")]
+        self.assertEqual(rules[0], ["*", "text=auto", "eol=lf"])  # a Windows checkout (core.autocrlf) keeps LF
+        self.assertIn(["*.cmd", "text", "eol=crlf"], rules[1:])  # later lines win: cmd.exe needs CRLF
 
     def test_skills(self):
         for name, cmd in (("status", "mind status"), ("recall", "mind recall"), ("inbox", "mind inbox"),
                           ("serve", "mind serve")):
-            text = (HERE / "skills" / name / "SKILL.md").read_text()
+            text = (HERE / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
             self.assertTrue(text.startswith("---\n"), name)
             front = text.split("---\n")[1]
             self.assertIn(f"name: {name}\n", front); self.assertIn("description: ", front)
             self.assertIn(cmd, text, name)
-        inbox = (HERE / "skills/inbox/SKILL.md").read_text()
+        inbox = (HERE / "skills/inbox/SKILL.md").read_text(encoding="utf-8")
         low = inbox.lower()
         for bad in ("inbox accept", "inbox reject", "mind decide", "mind forget"):
             self.assertNotIn(bad, low)  # never tells Claude how to decide
         self.assertIn("never", low); self.assertIn("save", low)
 
     def test_readme_documents_the_plugin(self):
-        text = (HERE / "README.md").read_text()
+        text = (HERE / "README.md").read_text(encoding="utf-8")
         for s in ("claude plugin marketplace add", "claude plugin install keepsake@keepsake", "mind init",
                   "mind init --adopt-plugin", "mind uninstall", "claude plugin uninstall keepsake@keepsake",
                   "python3", "py -3"):
@@ -456,7 +468,7 @@ class TestPython39(unittest.TestCase):
     """README promises Python 3.9+ (macOS system python3 is 3.9, Ubuntu 22.04 3.10, Debian 12 3.11). A module that
     only parses on 3.12+ makes every hook silently do nothing there."""
     def tracked(self):
-        r = subprocess.run(["git", "-C", str(HERE), "ls-files", "*.py"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", str(HERE), "ls-files", "*.py"], capture_output=True, text=True, encoding="utf-8")
         files = [HERE / f for f in r.stdout.split()] if r.returncode == 0 and r.stdout.strip() else \
             sorted(HERE.glob("*.py")) + sorted(HERE.glob("eval/*.py"))
         self.assertGreater(len(files), 10)
@@ -465,7 +477,7 @@ class TestPython39(unittest.TestCase):
     def test_every_module_parses_as_python_3_9(self):
         import ast
         for f in self.tracked():
-            src = f.read_text()
+            src = f.read_text(encoding="utf-8")
             tree = ast.parse(src, str(f), feature_version=(3, 9))  # best effort: newer grammar is not all refused
             for node in ast.walk(tree):  # PEP 701 (3.12): backslashes / reused quotes inside f-string expressions
                 if isinstance(node, ast.FormattedValue):
@@ -480,7 +492,7 @@ class TestPython39(unittest.TestCase):
             if not exe or not os.path.exists(exe):
                 continue
             v = subprocess.run([exe, "-c", "import sys; print(sys.version_info[:2] < (3, 12))"], capture_output=True,
-                               text=True, timeout=30).stdout.strip()
+                               text=True, timeout=30, encoding="utf-8").stdout.strip()
             if v == "True":
                 found[os.path.realpath(exe)] = exe
         if not found:
@@ -488,7 +500,7 @@ class TestPython39(unittest.TestCase):
         code = "import sys\nfor f in sys.argv[1:]:\n    compile(open(f, encoding='utf-8').read(), f, 'exec')"  # no .pyc written
         for exe in found.values():
             r = subprocess.run([exe, "-I", "-c", code, *map(str, self.tracked())], capture_output=True, text=True,
-                               timeout=60)
+                               timeout=60, encoding="utf-8")
             self.assertEqual(r.returncode, 0, f"{exe}: {r.stderr[-600:]}")
 
 
@@ -582,7 +594,7 @@ class InitBase(FakeHome):
 
     def settings(self, data=SETTINGS_FIXTURE, name="settings.json"):
         f = self.home / ".claude" / name
-        f.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        f.write_bytes(json.dumps(data, indent=2, ensure_ascii=False).encode())
         return f
 
 
@@ -600,7 +612,7 @@ class TestInit(InitBase):
         rc = self.init("--yes", "--name", "Lina", "--project-root", str(root), "--project-root", str(root),
                        "--vault", "~/vault", "--no-journal")  # a repeated root is kept once
         self.assertEqual(rc, 0, self.text())
-        cfg = json.loads(self.cfg_path().read_text())
+        cfg = json.loads(self.cfg_path().read_text(encoding="utf-8"))
         self.assertEqual(cfg, {"user_name": "Lina", "pronoun": "they", "example_project": "my-app",
                                "memory_root": "~/.claude/projects", "project_roots": [str(root)],
                                "vault": str(self.home / "vault"), "journal": None, "backup": None})
@@ -609,14 +621,14 @@ class TestInit(InitBase):
 
     def test_defaults_are_neutral_and_off(self):
         self.assertEqual(self.init("--yes"), 0)
-        cfg = json.loads(self.cfg_path().read_text())
+        cfg = json.loads(self.cfg_path().read_text(encoding="utf-8"))
         self.assertEqual((cfg["user_name"], cfg["pronoun"], cfg["project_roots"], cfg["vault"], cfg["journal"], cfg["backup"]),
                          ("the user", "they", [], None, None, None))
 
     def test_relative_root_becomes_absolute(self):
         with mock.patch("os.getcwd", return_value=str(self.tmp)):
             self.assertEqual(self.init("--yes", "--project-root", "projects"), 0)
-        self.assertEqual(json.loads(self.cfg_path().read_text())["project_roots"], [str(self.tmp / "projects")])
+        self.assertEqual(json.loads(self.cfg_path().read_text(encoding="utf-8"))["project_roots"], [str(self.tmp / "projects")])
         self.assertIn("does not exist", self.text())
 
     def test_bad_values_write_nothing(self):
@@ -630,20 +642,20 @@ class TestInit(InitBase):
 
     def test_existing_config_needs_force_and_is_backed_up(self):
         p = self.cfg_path(); p.parent.mkdir(parents=True)
-        p.write_text('{"user_name": "Old"}')
+        p.write_bytes('{"user_name": "Old"}'.encode())
         self.assertEqual(self.init("--yes", "--name", "New"), 1)
-        self.assertEqual(p.read_text(), '{"user_name": "Old"}')
+        self.assertEqual(p.read_text(encoding="utf-8"), '{"user_name": "Old"}')
         self.assertIn("--force", self.text())
         self.assertEqual(self.init("--yes", "--name", "New", "--force"), 0)
-        self.assertEqual(json.loads(p.read_text())["user_name"], "New")
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["user_name"], "New")
         baks = list(p.parent.glob("config.json.bak-*"))
-        self.assertEqual(len(baks), 1); self.assertEqual(baks[0].read_text(), '{"user_name": "Old"}')
+        self.assertEqual(len(baks), 1); self.assertEqual(baks[0].read_text(encoding="utf-8"), '{"user_name": "Old"}')
 
     def test_existing_first_install_is_untouched(self):  # the owner's ~/.claude/mind, not re-inited
         d = self.legacy("config.json", '{"user_name": "Nadia"}')
         self.assertEqual(self.init("--yes"), 1)
         self.assertEqual(self.init(tty=True, answers=()), 1)  # refused before any question
-        self.assertEqual((d / "config.json").read_text(), '{"user_name": "Nadia"}')
+        self.assertEqual((d / "config.json").read_text(encoding="utf-8"), '{"user_name": "Nadia"}')
         self.assertFalse((self.home / ".claude/keepsake").exists())
         self.assertEqual(list(d.iterdir()), [d / "config.json"])
 
@@ -661,7 +673,7 @@ class TestInit(InitBase):
         root = self.tmp / "work"; root.mkdir()
         rc = self.init("--no-backup", tty=True, answers=["Lina", "she", str(root), "", "~/V", "", "y"])
         self.assertEqual(rc, 0, self.text())
-        cfg = json.loads(self.cfg_path().read_text())
+        cfg = json.loads(self.cfg_path().read_text(encoding="utf-8"))
         self.assertEqual((cfg["user_name"], cfg["pronoun"], cfg["project_roots"], cfg["vault"], cfg["journal"], cfg["backup"]),
                          ("Lina", "she", [str(root)], str(self.home / "V"), None, None))
         self.assertNotIn("backup folder", self.text())  # --no-backup: not asked
@@ -683,14 +695,14 @@ class TestInit(InitBase):
         self.assertEqual(self.minit.ollama_advice("ok"), [])
         self.assertEqual(self.init("--yes"), 0)
         self.assertIn("ollama pull embeddinggemma", self.text())
-        self.assertNotIn("embed_model", json.loads(self.cfg_path().read_text()))
+        self.assertNotIn("embed_model", json.loads(self.cfg_path().read_text(encoding="utf-8")))
 
     def test_ollama_ready_sets_the_model(self):
         self.ollama.stop()
         with mock.patch.object(self.minit, "ollama_state", return_value="ok"):
             self.assertEqual(self.init("--yes"), 0)
         self.ollama.start()
-        self.assertEqual(json.loads(self.cfg_path().read_text())["embed_model"], "embeddinggemma")
+        self.assertEqual(json.loads(self.cfg_path().read_text(encoding="utf-8"))["embed_model"], "embeddinggemma")
         self.assertNotIn("ollama pull", self.text())
 
     def test_ollama_state_reads_the_local_api(self):
@@ -755,8 +767,8 @@ class TestAdoptPlugin(InitBase):
         os.chmod(f, 0o600)
         before = f.read_bytes()
         self.assertEqual(self.init("--adopt-plugin"), 0, self.text())
-        self.assertEqual(json.loads(f.read_text()), EXPECTED_AFTER)
-        self.assertEqual(list(json.loads(f.read_text())), list(SETTINGS_FIXTURE))  # key order kept
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8")), EXPECTED_AFTER)
+        self.assertEqual(list(json.loads(f.read_text(encoding="utf-8"))), list(SETTINGS_FIXTURE))  # key order kept
         self.assertEqual(f.stat().st_mode & 0o777, 0o600)
         baks = list(f.parent.glob("settings.json.bak-keepsake-*"))
         self.assertEqual(len(baks), 1); self.assertEqual(baks[0].read_bytes(), before)
@@ -773,7 +785,7 @@ class TestAdoptPlugin(InitBase):
         data["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": compound})
         f = self.settings(data)
         self.assertEqual(self.init("--adopt-plugin"), 0, self.text())
-        after = json.loads(f.read_text())
+        after = json.loads(f.read_text(encoding="utf-8"))
         self.assertIn({"type": "command", "command": compound}, after["hooks"]["Stop"][0]["hooks"])
         self.assertEqual(after["hooks"]["SessionStart"], EXPECTED_AFTER["hooks"]["SessionStart"])  # the rest went
         t = self.text()
@@ -799,13 +811,13 @@ class TestAdoptPlugin(InitBase):
         self.assertEqual(f.read_bytes(), before)
         self.assertIn("not enabled", self.text()); self.assertIn("would remove 7", self.text())
         self.assertEqual(self.init("--adopt-plugin", "--force"), 0)
-        self.assertEqual(json.loads(f.read_text())["hooks"], EXPECTED_AFTER["hooks"])
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["hooks"], EXPECTED_AFTER["hooks"])
 
     def test_plugin_enabled_in_local_settings_counts(self):
         f = self.settings({**SETTINGS_FIXTURE, "enabledPlugins": {}})
         self.settings({"enabledPlugins": {"keepsake@my-fork": True}}, "settings.local.json")
         self.assertEqual(self.init("--adopt-plugin"), 0, self.text())
-        self.assertEqual(json.loads(f.read_text())["hooks"], EXPECTED_AFTER["hooks"])
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["hooks"], EXPECTED_AFTER["hooks"])
 
     def test_local_settings_are_cleaned_too(self):
         self.settings()
@@ -813,13 +825,13 @@ class TestAdoptPlugin(InitBase):
             {"type": "command", "command": "python3 -I ~/.claude/mind/mind.py recall --hook"}]}]}, "other": 1},
             "settings.local.json")
         self.assertEqual(self.init("--adopt-plugin"), 0)
-        self.assertEqual(json.loads(loc.read_text()), {"hooks": {}, "other": 1})
+        self.assertEqual(json.loads(loc.read_text(encoding="utf-8")), {"hooks": {}, "other": 1})
 
     def test_invalid_json_is_refused(self):
         f = self.home / ".claude/settings.json"
-        f.write_text('{"hooks": ')
+        f.write_bytes('{"hooks": '.encode())
         self.assertEqual(self.init("--adopt-plugin", "--force"), 1)
-        self.assertEqual(f.read_text(), '{"hooks": ')
+        self.assertEqual(f.read_text(encoding="utf-8"), '{"hooks": ')
         self.assertIn("not valid JSON", self.text())
 
     def test_odd_shapes_are_left_alone(self):
@@ -828,7 +840,7 @@ class TestAdoptPlugin(InitBase):
                                           {"hooks": [7, {"type": "command", "command": "python3 ~/.claude/mind/mind.py x"}]}]}}
         f = self.settings(data)
         self.assertEqual(self.init("--adopt-plugin"), 0)
-        self.assertEqual(json.loads(f.read_text())["hooks"], {"A": "x", "B": [1, {"matcher": "m"}, {"hooks": "y"}, {"hooks": [7]}]})
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["hooks"], {"A": "x", "B": [1, {"matcher": "m"}, {"hooks": "y"}, {"hooks": [7]}]})
 
     def test_refused_inside_claude_code(self):  # a model must not switch the hooks (and the guard) off in one call
         f = self.settings()
@@ -846,7 +858,7 @@ class TestAdoptPlugin(InitBase):
     def test_symlinked_settings_stay_a_symlink(self):  # dotfiles repos link ~/.claude/settings.json
         real_dir = self.tmp / "dotfiles"; real_dir.mkdir()
         target = real_dir / "settings.json"
-        target.write_text(json.dumps(SETTINGS_FIXTURE, indent=2, ensure_ascii=False))
+        target.write_bytes(json.dumps(SETTINGS_FIXTURE, indent=2, ensure_ascii=False).encode())
         before = target.read_bytes()
         link = self.home / ".claude/settings.json"
         os.symlink(target, link)
@@ -859,7 +871,7 @@ class TestAdoptPlugin(InitBase):
                 self.assertEqual(self.minit.run_uninstall(mind_parser_args_un(["uninstall"]), out=self.out.append), 0, self.text())
             self.assertTrue(link.is_symlink(), cmd)
             self.assertEqual(os.readlink(link), str(target))
-            self.assertEqual(json.loads(target.read_text()), EXPECTED_AFTER)
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), EXPECTED_AFTER)
             baks = sorted(real_dir.glob("settings.json.bak-keepsake-*"))
             self.assertTrue(baks and baks[-1].read_bytes() == before, cmd)  # the backup is next to the target
             self.assertEqual(list(link.parent.glob("settings.json.bak-*")), [])
@@ -872,22 +884,22 @@ class TestAdoptPlugin(InitBase):
         real = self.minit._read_settings
         def read_then_race(path):
             out = real(path)
-            Path(path).write_text(json.dumps({"changed": True, "hooks": SETTINGS_FIXTURE["hooks"]}))
+            Path(path).write_bytes(json.dumps({"changed": True, "hooks": SETTINGS_FIXTURE["hooks"]}).encode())
             return out
         with mock.patch.object(self.minit, "_read_settings", read_then_race):
             self.assertEqual(self.init("--adopt-plugin"), 1, self.text())
-        self.assertTrue(json.loads(f.read_text())["changed"])
+        self.assertTrue(json.loads(f.read_text(encoding="utf-8"))["changed"])
         self.assertIn("changed while", self.text())
 
     def test_file_changed_meanwhile_is_not_overwritten(self):
         f = self.settings()
         real = mind._atomic_write
         def racing(path, text, expect=None):
-            Path(path).write_text(json.dumps({"changed": True}))
+            Path(path).write_bytes(json.dumps({"changed": True}).encode())
             return real(path, text, expect)
         with mock.patch.object(mind, "_atomic_write", racing):
             self.assertEqual(self.init("--adopt-plugin"), 1)
-        self.assertEqual(json.loads(f.read_text()), {"changed": True})
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"changed": True})
         self.assertIn("changed while", self.text())
 
 
@@ -923,13 +935,13 @@ class TestUninstall(InitBase):
         self.data = self.home / ".claude/keepsake"
         (self.data / "state/capture").mkdir(parents=True)
         for n in ("config.json", "index.db", "index.db-wal", "inbox.json", "config.json.bak-20261124-000000Z"):
-            (self.data / n).write_text("{}" if n == "config.json" else "x")
-        (self.data / "state/schema.json").write_text("{}")
-        (self.data / "my-notes.txt").write_text("mine")  # not keepsake's: never deleted
+            (self.data / n).write_bytes(("{}" if n == "config.json" else "x").encode())
+        (self.data / "state/schema.json").write_bytes("{}".encode())
+        (self.data / "my-notes.txt").write_bytes("mine".encode())  # not keepsake's: never deleted
         self.mem = self.home / ".claude/projects/-home/memory"; self.mem.mkdir(parents=True)
-        (self.mem / "MEMORY.md").write_text("- [x](x.md)")
+        (self.mem / "MEMORY.md").write_bytes("- [x](x.md)".encode())
         self.vault = self.home / "Vault"; self.vault.mkdir()
-        (self.data / "config.json").write_text(json.dumps({"vault": str(self.vault), "backup": str(self.home / "bk")}))
+        (self.data / "config.json").write_bytes(json.dumps({"vault": str(self.vault), "backup": str(self.home / "bk")}).encode())
         (self.home / "bk").mkdir()
 
     def uninstall(self, *argv, answer=None):
@@ -946,7 +958,7 @@ class TestUninstall(InitBase):
         self.assertEqual(self.uninstall(), 0)
         t = self.text()
         self.assertIn("claude plugin uninstall keepsake@keepsake", t)
-        self.assertEqual(json.loads(f.read_text())["hooks"], EXPECTED_AFTER["hooks"])
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["hooks"], EXPECTED_AFTER["hooks"])
         self.assertTrue(self.intact()); self.assertIn("--purge", t)
 
     def test_dry_run_changes_nothing(self):
@@ -998,7 +1010,7 @@ class TestUninstall(InitBase):
     def test_purge_deletes_only_keepsakes_files(self):
         self.assertEqual(self.uninstall("--purge", answer=ECHO), 0, self.text())
         self.assertEqual(sorted(p.name for p in self.data.iterdir()), ["my-notes.txt"])
-        self.assertEqual((self.mem / "MEMORY.md").read_text(), "- [x](x.md)")  # memory notes kept
+        self.assertEqual((self.mem / "MEMORY.md").read_text(encoding="utf-8"), "- [x](x.md)")  # memory notes kept
         self.assertTrue(self.vault.is_dir()); self.assertTrue((self.home / "bk").is_dir())
         t = self.text()
         self.assertIn("1 other item(s) left", t); self.assertIn("Never deleted", t); self.assertIn("vault", t)
@@ -1012,7 +1024,7 @@ class TestUninstall(InitBase):
         os.environ["MIND_DATA_DIR"] = str(self.tmp / "mind")
         d = self.tmp / "mind"; (d / ".git").mkdir(parents=True)
         for n in ("mind.py", "guard.py", "README.md", "config.json", "index.db"):
-            (d / n).write_text("{}" if n == "config.json" else "x")
+            (d / n).write_bytes(("{}" if n == "config.json" else "x").encode())
         self.assertEqual(self.uninstall("--purge", answer=ECHO), 0, self.text())
         self.assertEqual(sorted(p.name for p in d.iterdir()), [".git", "README.md", "guard.py", "mind.py"])
 
@@ -1023,8 +1035,8 @@ class TestUninstall(InitBase):
                 "decisions.jsonl", ".decisions.lock", f"{sid}.json", "capture/capture-state.json",
                 "backups/index-v1-20261124-101010Z.db")
         for n in ours:
-            (ext / n).write_text("x")
-        (ext / "notes.txt").write_text("mine"); (ext / "other.json").write_text("{}")  # not keepsake's
+            (ext / n).write_bytes("x".encode())
+        (ext / "notes.txt").write_bytes("mine".encode()); (ext / "other.json").write_bytes("{}".encode())  # not keepsake's
         os.environ["MIND_STATE_DIR"] = str(ext)
         self.uninstall("--purge", "--dry-run")
         self.assertIn(str(ext / "hooks.err").replace(str(self.home), "~"), self.text())
@@ -1033,7 +1045,7 @@ class TestUninstall(InitBase):
         self.assertEqual(sorted(p.name for p in self.data.iterdir()), ["my-notes.txt"])
         for n in ("notes.txt", "other.json"):
             (ext / n).unlink()
-        (ext / "mind.log").write_text("x")
+        (ext / "mind.log").write_bytes("x".encode())
         self.assertEqual(self.uninstall("--purge", answer=ECHO), 0, self.text())
         self.assertFalse(ext.exists())  # emptied: removed like the data dir
 
@@ -1048,9 +1060,9 @@ class TestUninstall(InitBase):
                 "trash/.lock")
         foreign = ("backups/photos-2025.tar", "capture/screen.png", "trash/old-report.pdf")
         for n in ours + foreign:
-            (ext / n).parent.mkdir(parents=True, exist_ok=True); (ext / n).write_text("x")
-        (ext / "backups/state-v0-20261124-101010Z").mkdir(); (ext / "backups/state-v0-20261124-101010Z/m.json").write_text("{}")
-        (ext / "backups/website").mkdir(); (ext / "backups/website/index.html").write_text("<p>")
+            (ext / n).parent.mkdir(parents=True, exist_ok=True); (ext / n).write_bytes("x".encode())
+        (ext / "backups/state-v0-20261124-101010Z").mkdir(); (ext / "backups/state-v0-20261124-101010Z/m.json").write_bytes("{}".encode())
+        (ext / "backups/website").mkdir(); (ext / "backups/website/index.html").write_bytes("<p>".encode())
         os.environ["MIND_STATE_DIR"] = str(ext)
         self.assertEqual(self.uninstall("--purge", answer=ECHO), 0, self.text())
         for n in foreign + ("backups/website/index.html",):
@@ -1061,12 +1073,12 @@ class TestUninstall(InitBase):
         for n in foreign + ("backups/website/index.html",):
             (ext / n).unlink()
         (ext / "backups/website").rmdir()
-        (ext / "trash/t-20261124-111111-ef56.json").write_text("{}"); (ext / "trash/.lock").write_text("")
+        (ext / "trash/t-20261124-111111-ef56.json").write_bytes("{}".encode()); (ext / "trash/.lock").write_bytes("".encode())
         self.assertEqual(self.uninstall("--purge", answer=ECHO), 0, self.text())
         self.assertFalse(ext.exists())
 
     def test_symlinked_state_is_unlinked_not_followed(self):
-        other = self.tmp / "elsewhere"; other.mkdir(); (other / "keep.txt").write_text("k")
+        other = self.tmp / "elsewhere"; other.mkdir(); (other / "keep.txt").write_bytes("k".encode())
         import shutil as sh
         sh.rmtree(self.data / "state"); os.symlink(other, self.data / "state")
         self.assertEqual(self.uninstall("--purge", answer=ECHO), 0, self.text())

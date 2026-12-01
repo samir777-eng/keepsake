@@ -153,7 +153,7 @@ def payload(cmd):
 
 def run(script, raw, python=sys.executable, env=None):
     argv = [python, "-I", str(script)] if str(script).endswith(".py") else [str(script)]
-    return subprocess.run(argv, input=raw, capture_output=True, text=True, timeout=30, env=env).stdout
+    return subprocess.run(argv, input=raw, capture_output=True, text=True, timeout=30, env=env, encoding="utf-8").stdout
 
 
 class TestGuardPy(unittest.TestCase):
@@ -175,15 +175,15 @@ class TestGuardPy(unittest.TestCase):
         for cmd in SETTINGS_ALLOWED:
             self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("mind uninstall"),
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=30, encoding="utf-8")
         why = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("own terminal", why); self.assertIn("mind uninstall", why)
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("python3 -I minstall.py unregister"),
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=30, encoding="utf-8")
         why = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("own terminal", why); self.assertIn("minstall.py", why)
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("mind forget x"),
-                           capture_output=True, text=True, timeout=30)  # decisions keep their reason
+                           capture_output=True, text=True, timeout=30, encoding="utf-8")  # decisions keep their reason
         self.assertTrue(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"].startswith("Memory decisions"))
 
     def test_known_false_blocks_on_multiline_text(self):
@@ -198,7 +198,7 @@ class TestGuardPy(unittest.TestCase):
         for py in (sys.executable, "/usr/bin/python3"):
             if Path(py).exists():
                 r = subprocess.run([py, "-W", "error", "-I", str(HERE / "guard.py")], input=payload("mind forget x"),
-                                   capture_output=True, text=True, timeout=30)
+                                   capture_output=True, text=True, timeout=30, encoding="utf-8")
                 self.assertEqual(r.stderr, "", py); self.assertIn('"deny"', r.stdout)
 
     def test_odd_input_fails_open(self):
@@ -208,13 +208,13 @@ class TestGuardPy(unittest.TestCase):
 
     def test_script_output_and_exit(self):
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("mind forget x"),
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=30, encoding="utf-8")
         self.assertEqual(r.returncode, 0)
         out = json.loads(r.stdout)["hookSpecificOutput"]
         self.assertEqual((out["hookEventName"], out["permissionDecision"]), ("PreToolUse", "deny"))
         self.assertTrue(out["permissionDecisionReason"].startswith("Memory decisions are made only by"))
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload("ls"), capture_output=True,
-                           text=True, timeout=30)
+                           text=True, timeout=30, encoding="utf-8")
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
     def test_runs_on_the_system_python_39(self):
@@ -303,7 +303,7 @@ class TestLedgerFiles(unittest.TestCase):
         home = tmpdir(self).resolve()
         data = home / ".claude" / "mind"; (data / "state").mkdir(parents=True)
         sub = lambda c: c.replace("{H}", str(home)).replace("{W}", str(home).replace("/", "\\"))
-        with mock.patch.dict(os.environ, {"HOME": str(home), "MIND_STATE_DIR": str(data / "state")}):
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home), "MIND_STATE_DIR": str(data / "state")}):
             for cmd in LEDGER_DENY:
                 self.assertEqual(guard.denied(guard.command(payload(sub(cmd))), cwd=str(data)), "ledger", cmd)
             for cmd in LEDGER_ALLOW:
@@ -324,17 +324,17 @@ class TestLedgerFiles(unittest.TestCase):
 
     def edit(self, tool, path, state, key="file_path"):
         env = {k: v for k, v in os.environ.items() if not k.startswith("MIND_")}
-        env.update(MIND_STATE_DIR=str(state), HOME=str(state.parent))
+        env.update(MIND_STATE_DIR=str(state), HOME=str(state.parent), USERPROFILE=str(state.parent))
         raw = json.dumps({"tool_name": tool, "tool_input": {key: str(path)}, "cwd": str(state.parent)})
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=raw, capture_output=True, text=True,
-                           timeout=30, env=env)
+                           timeout=30, env=env, encoding="utf-8")
         self.assertEqual(r.returncode, 0)
         return "deny" if '"deny"' in r.stdout else "allow"
 
     def test_write_edit_tools(self):
         tmp = tmpdir(self).resolve()
         state = tmp / "data" / "state"; state.mkdir(parents=True)
-        (state / "approved.json").write_text("{}")
+        (state / "approved.json").write_bytes("{}".encode())
         link = tmp / "innocent.json"; link.symlink_to(state / "approved.json")
         for tool in ("Write", "Edit", "MultiEdit"):
             for p in (state / "approved.json", state / "approved.json.bak", state / "schema.json", link,
@@ -346,7 +346,7 @@ class TestLedgerFiles(unittest.TestCase):
             self.assertEqual(self.edit("Write", p, state), "allow", p)
         self.assertEqual(self.edit("Write", "", state), "allow")
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input="{not json", capture_output=True,
-                           text=True, timeout=30)
+                           text=True, timeout=30, encoding="utf-8")
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
@@ -356,13 +356,13 @@ class TestToolsRegistryFile(unittest.TestCase):
     def setUp(self):
         self.tmp = tmpdir(self).resolve()
         self.data = self.tmp / "home" / ".claude" / "mind"; (self.data / "state").mkdir(parents=True)
-        (self.data / "tools.json").write_text("{}")
+        (self.data / "tools.json").write_bytes("{}".encode())
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("MIND_")}
-        self.env.update(HOME=str(self.tmp / "home"), MIND_DATA_DIR=str(self.data))
+        self.env.update(HOME=str(self.tmp / "home"), USERPROFILE=str(self.tmp / "home"), MIND_DATA_DIR=str(self.data))
 
     def hook(self, raw):
         r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=json.dumps(raw), capture_output=True,
-                           text=True, timeout=30, env=self.env)
+                           text=True, timeout=30, env=self.env, encoding="utf-8")
         self.assertEqual(r.returncode, 0)
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
@@ -403,7 +403,7 @@ class TestToolsRegistryFile(unittest.TestCase):
 
     def test_default_data_folder(self):
         """No MIND_DATA_DIR / MIND_STATE_DIR: the data dir is ~/.claude/mind because it holds a config.json."""
-        (self.data / "config.json").write_text("{}")
+        (self.data / "config.json").write_bytes("{}".encode())
         self.env.pop("MIND_DATA_DIR")
         for cmd, why in (("cp /tmp/x/tools.json ~/.claude/mind/", "mind tools approve"),
                          ("cp /tmp/x/approved.json ~/.claude/mind/state/", "approve"),

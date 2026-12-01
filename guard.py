@@ -649,7 +649,7 @@ def main():
     """Exit code is always 0 (a PreToolUse hook's exit code 2 would block every command); the only output is the
     deny JSON. Errors fail open, silently (the hook command has no redirection: it must run in PowerShell too)."""
     try:
-        sys.stderr = open(os.devnull, "w")
+        sys.stderr = open(os.devnull, "w", encoding="utf-8", newline="")
     except Exception:
         pass
     try:

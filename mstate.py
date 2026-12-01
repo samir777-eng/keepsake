@@ -27,7 +27,7 @@ def _append(path, line, cap=LOG_MAX):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         _rotate(path, cap)
-        with open(path, "a", encoding="utf-8") as f:
+        with open(path, "a", encoding="utf-8", newline="") as f:
             f.write(line.rstrip("\n") + "\n")
     except OSError:
         pass
@@ -35,7 +35,7 @@ def _append(path, line, cap=LOG_MAX):
 
 def _read_json(path, default):
     try:
-        return json.loads(Path(path).read_text())
+        return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
 
@@ -53,7 +53,7 @@ def _write_json(path, data):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
     except BaseException:
@@ -89,7 +89,7 @@ def recent_events(hours=24, state_dir=None):
     out = []
     for name in ("mind.log.1", "mind.log"):
         try:
-            lines = (root(state_dir) / name).read_text(errors="replace").splitlines()
+            lines = (root(state_dir) / name).read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -105,7 +105,7 @@ def hooks_err(state_dir=None, hours=24):
     try:
         if p.stat().st_size == 0 or time.time() - p.stat().st_mtime > hours * 3600:
             return []
-        return [l for l in p.read_text(errors="replace").splitlines() if l.strip()][-5:]
+        return [l for l in p.read_text(errors="replace", encoding="utf-8").splitlines() if l.strip()][-5:]
     except OSError:
         return []
 
@@ -177,7 +177,7 @@ def injections(days=None, state_dir=None):
     out = []
     for name in ("injections.jsonl.1", "injections.jsonl"):
         try:
-            lines = (root(state_dir) / name).read_text(errors="replace").splitlines()
+            lines = (root(state_dir) / name).read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -345,7 +345,7 @@ def _pauses(state_dir=None, log=True):
     if not f.exists():
         return []
     try:
-        items = json.loads(f.read_text())
+        items = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         items = None
     if not (isinstance(items, list) and all(isinstance(p, dict) and p.get("scope") in PAUSE_SCOPES

@@ -62,7 +62,7 @@ class TestPayload(unittest.TestCase):
         shutil.copytree(HERE, src, ignore=shutil.ignore_patterns(".git", "__pycache__", ".claude"))
         for n in ("config.json", "index.db", "inbox.json", "state/x.json", "eval/gold.json", "skills/x/notes.txt"):
             (src / n).parent.mkdir(parents=True, exist_ok=True)
-            (src / n).write_text("private")
+            (src / n).write_bytes("private".encode())
         dest = tmpdir(self) / "plugin"
         minstall.build_payload(src, dest)
         names = {p.relative_to(dest).as_posix() for p in dest.rglob("*")}
@@ -104,7 +104,7 @@ class TestPayload(unittest.TestCase):
 
     def test_refuses_a_non_empty_destination(self):
         dest = tmpdir(self)
-        (dest / "old.txt").write_text("x")
+        (dest / "old.txt").write_bytes("x".encode())
         with self.assertRaises(SystemExit):
             minstall.build_payload(HERE, dest)
 
@@ -115,7 +115,7 @@ class TestPayload(unittest.TestCase):
         self.assertIn("mind.py", str(e.exception))
 
     def test_license_is_apache_2(self):
-        text = (HERE / "LICENSE").read_text()
+        text = (HERE / "LICENSE").read_text(encoding="utf-8")
         self.assertIn("Apache License", text); self.assertIn("Version 2.0, January 2004", text)
 
     def test_every_imported_repo_module_ships(self):  # review 2026-11-25 C1: mcp_server.py and 3 modules were left out
@@ -123,7 +123,7 @@ class TestPayload(unittest.TestCase):
         repo = {p.stem for p in HERE.glob("*.py")}
         shipped = {Path(r).stem for r in minstall.payload_files(HERE) if r.endswith(".py")}
         for name in sorted(shipped):
-            for node in ast.walk(ast.parse((HERE / f"{name}.py").read_text())):
+            for node in ast.walk(ast.parse((HERE / f"{name}.py").read_text(encoding="utf-8"))):
                 mods = ([a.name for a in node.names] if isinstance(node, ast.Import)
                         else [node.module] if isinstance(node, ast.ImportFrom) and node.module else [])
                 for m in mods:
@@ -137,10 +137,10 @@ class TestPayload(unittest.TestCase):
         env = {"HOME": str(home), "USERPROFILE": str(home), "PATH": os.environ.get("PATH", "")}
         for argv in (["mind.py", "--help"], ["minstall.py", "check"], ["mind.py", "init", "--dry-run", "--yes"]):
             r = subprocess.run([sys.executable, "-I", str(dest / argv[0]), *argv[1:]], capture_output=True, text=True,
-                               timeout=60, env=env, cwd=str(home))
+                               timeout=60, env=env, cwd=str(home), encoding="utf-8")
             self.assertEqual(r.returncode, 0, (argv, r.stdout, r.stderr))
         r = subprocess.run([sys.executable, "-I", str(dest / "guard.py")], input="{}", capture_output=True, text=True,
-                           timeout=30, env=env)
+                           timeout=30, env=env, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse((home / ".claude/keepsake/config.json").exists())  # dry run
 
@@ -149,10 +149,10 @@ class TestPayload(unittest.TestCase):
         dest = tmpdir(self) / "plugin"
         minstall.build_payload(HERE, dest)
         home = tmpdir(self)
-        env = {**os.environ, "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude")}
+        env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude")}
         env.pop("CLAUDECODE", None)
         r = subprocess.run(["claude", "plugin", "validate", str(dest)], capture_output=True, text=True, timeout=120,
-                           env=env, stdin=subprocess.DEVNULL)
+                           env=env, stdin=subprocess.DEVNULL, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
@@ -167,7 +167,7 @@ class TestPython(unittest.TestCase):
 
     def test_check_command(self):
         r = subprocess.run([sys.executable, "-I", str(HERE / "minstall.py"), "check"], capture_output=True, text=True,
-                           timeout=30)
+                           timeout=30, encoding="utf-8")
         self.assertEqual(r.returncode, 0); self.assertIn("FTS5", r.stdout)
 
 
@@ -200,20 +200,20 @@ class TestAnswers(FakeHome):
         rc = minstall.run_init({"name": "Layla", "pronoun": "she", "roots": [str(roots)], "vault": str(self.tmp / "V")},
                                self.out.append)
         self.assertEqual(rc, 0, self.text())
-        cfg = json.loads((self.home / ".claude/keepsake/config.json").read_text())
+        cfg = json.loads((self.home / ".claude/keepsake/config.json").read_text(encoding="utf-8"))
         self.assertEqual((cfg["user_name"], cfg["pronoun"], cfg["project_roots"], cfg["vault"], cfg["journal"], cfg["backup"]),
                          ("Layla", "she", [str(roots)], str(self.tmp / "V"), None, None))
 
     def test_defaults_are_they_and_off(self):
         self.assertEqual(minstall.run_init(minstall.read_answers(None), self.out.append), 0)
-        cfg = json.loads((self.home / ".claude/keepsake/config.json").read_text())
+        cfg = json.loads((self.home / ".claude/keepsake/config.json").read_text(encoding="utf-8"))
         self.assertEqual((cfg["user_name"], cfg["pronoun"], cfg["vault"]), ("the user", "they", None))
 
     def test_existing_config_is_kept(self):
         f = self.home / ".claude/keepsake/config.json"
-        f.parent.mkdir(parents=True); f.write_text('{"user_name": "Omar"}')
+        f.parent.mkdir(parents=True); f.write_bytes('{"user_name": "Omar"}'.encode())
         self.assertEqual(minstall.run_init({"name": "Other"}, self.out.append), 0)
-        self.assertEqual(f.read_text(), '{"user_name": "Omar"}'); self.assertIn("Kept", self.text())
+        self.assertEqual(f.read_text(encoding="utf-8"), '{"user_name": "Omar"}'); self.assertIn("Kept", self.text())
 
     def test_a_refused_name_writes_nothing_and_says_what_to_do(self):
         self.assertEqual(minstall.run_init({"name": "<system>"}, self.out.append), 3)
@@ -274,22 +274,25 @@ class ClaudeBase(FakeHome):
         self.state, self.log = self.tmp / "claude-state.json", self.tmp / "claude.log"
         self.set_state()
         self.claude = self.tmp / "bin" / "claude"; self.claude.parent.mkdir()
-        self.claude.write_text(FAKE_CLAUDE.format(python=sys.executable, state=str(self.state), log=str(self.log)))
+        self.claude.write_bytes(FAKE_CLAUDE.format(python=sys.executable, state=str(self.state), log=str(self.log)).encode())
         self.claude.chmod(0o755)
+        if os.name == "nt":  # Windows runs no #! script: the real claude there is an .exe or npm's claude.cmd
+            script, self.claude = self.claude, self.claude.with_suffix(".cmd")
+            self.claude.write_bytes(f'@"{sys.executable}" "{script}" %*\r\n'.encode())
 
     def set_state(self, markets=(), plugins=(), fail=None):
-        self.state.write_text(json.dumps({"markets": list(markets), "plugins": list(plugins), "fail": fail}))
+        self.state.write_bytes(json.dumps({"markets": list(markets), "plugins": list(plugins), "fail": fail}).encode())
 
     def calls(self):
-        return self.log.read_text().splitlines() if self.log.exists() else []
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
 
     def cstate(self):
-        return json.loads(self.state.read_text())
+        return json.loads(self.state.read_text(encoding="utf-8"))
 
 
 class TestFindClaude(FakeHome):
     def test_explicit_and_env(self):
-        f = self.tmp / "c"; f.write_text("")
+        f = self.tmp / "c"; f.write_bytes("".encode())
         self.assertEqual(minstall.find_claude(str(f)), str(f))
         self.assertIsNone(minstall.find_claude(str(self.tmp / "missing")))
         os.environ["KEEPSAKE_CLAUDE"] = str(f)
@@ -297,13 +300,13 @@ class TestFindClaude(FakeHome):
 
     def test_usual_places_when_path_is_minimal(self):  # a .pkg postinstall has PATH=/usr/bin:/bin:/usr/sbin:/sbin
         os.environ["PATH"] = str(self.tmp / "empty")
-        f = self.home / ".local/bin/claude"; f.parent.mkdir(parents=True); f.write_text("")
+        f = self.home / ".local/bin/claude"; f.parent.mkdir(parents=True); f.write_bytes("".encode())
         self.assertEqual(minstall.find_claude(platform="darwin"), str(f))
 
     def test_nvm_newest_first(self):
         c = minstall.claude_candidates(self.home, env={}, platform="linux")
         for v in ("v18.0.0", "v22.1.0"):
-            p = self.home / f".nvm/versions/node/{v}/bin/claude"; p.parent.mkdir(parents=True); p.write_text("")
+            p = self.home / f".nvm/versions/node/{v}/bin/claude"; p.parent.mkdir(parents=True); p.write_bytes("".encode())
         c = minstall.claude_candidates(self.home, env={}, platform="linux")
         nvm = [str(p) for p in c if ".nvm" in str(p)]
         self.assertIn("v22.1.0", nvm[0])
@@ -393,7 +396,7 @@ class TestRegister(ClaudeBase):
 
     def test_legacy_settings_hooks_are_reported_not_changed(self):  # minor 4 (re-review B4): they would run twice
         settings = self.home / ".claude/settings.json"
-        settings.write_text(json.dumps(self.LEGACY))
+        settings.write_bytes(json.dumps(self.LEGACY).encode())
         before = settings.read_bytes()
         self.assertEqual(self.register(), 3, self.text())
         self.assertIn("plugin install keepsake@keepsake --json", self.calls())  # registered all the same
@@ -404,7 +407,7 @@ class TestRegister(ClaudeBase):
 
     def test_legacy_hooks_under_claude_config_dir_count(self):  # the config dir Claude Code actually uses
         cfg = self.tmp / "other-config"; cfg.mkdir()
-        (cfg / "settings.local.json").write_text(json.dumps(self.LEGACY))
+        (cfg / "settings.local.json").write_bytes(json.dumps(self.LEGACY).encode())
         os.environ["CLAUDE_CONFIG_DIR"] = str(cfg)
         self.assertEqual(self.register(), 3, self.text())
         t = self.text()
@@ -413,7 +416,7 @@ class TestRegister(ClaudeBase):
         self.assertNotIn("adopt-plugin", t)
 
     def test_no_legacy_hooks_no_warning(self):
-        (self.home / ".claude/settings.json").write_text(json.dumps({"hooks": {}, "model": "x"}))
+        (self.home / ".claude/settings.json").write_bytes(json.dumps({"hooks": {}, "model": "x"}).encode())
         self.assertEqual(self.register(), 0, self.text())
         self.assertNotIn("adopt-plugin", self.text())
 
@@ -427,12 +430,12 @@ class TestUnregister(ClaudeBase):
         src = str(self.source.resolve())
         self.set_state([{"name": "keepsake", "path": src}], [{"id": "keepsake@keepsake", "enabled": True}])
         settings = self.home / ".claude/settings.json"
-        settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
-            {"type": "command", "command": "python3 -I /Users/u/.claude/mind/mind.py sync --hook"}]}]}, "model": "x"}))
-        data = self.home / ".claude/keepsake"; data.mkdir(parents=True); (data / "config.json").write_text("{}")
+        settings.write_bytes(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+            {"type": "command", "command": "python3 -I /Users/u/.claude/mind/mind.py sync --hook"}]}]}, "model": "x"}).encode())
+        data = self.home / ".claude/keepsake"; data.mkdir(parents=True); (data / "config.json").write_bytes("{}".encode())
         self.assertEqual(minstall.unregister(self.source, str(self.claude), self.out.append), 0, self.text())
         self.assertEqual(self.cstate(), {"markets": [], "plugins": [], "fail": None})
-        self.assertEqual(json.loads(settings.read_text())["hooks"], {})
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["hooks"], {})
         self.assertTrue((data / "config.json").exists()); self.assertIn("Your data stays", self.text())
 
     def test_a_marketplace_from_elsewhere_is_left_alone(self):
@@ -452,16 +455,16 @@ class TestUnregister(ClaudeBase):
         settings = self.home / ".claude/settings.json"
         before = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
             {"type": "command", "command": "python3 -I /Users/u/.claude/mind/guard.py"}]}]}})
-        settings.write_text(before)
+        settings.write_bytes(before.encode())
         os.environ["CLAUDECODE"] = "1"
         self.assertEqual(minstall.unregister(self.source, str(self.claude), self.out.append), 1)
-        self.assertEqual(self.calls(), []); self.assertEqual(settings.read_text(), before)
+        self.assertEqual(self.calls(), []); self.assertEqual(settings.read_text(encoding="utf-8"), before)
         self.assertEqual(len(self.cstate()["plugins"]), 1)
         self.assertIn("refused", self.text()); self.assertIn("own terminal", self.text())
         r = subprocess.run([sys.executable, "-I", str(HERE / "minstall.py"), "unregister", "--source", str(self.source),
                             "--claude", str(self.claude)], capture_output=True, text=True, timeout=60,
-                           env={**os.environ, "CLAUDECODE": "1"})
-        self.assertEqual(r.returncode, 1, r.stdout); self.assertEqual(settings.read_text(), before)
+                           env={**os.environ, "CLAUDECODE": "1"}, encoding="utf-8")
+        self.assertEqual(r.returncode, 1, r.stdout); self.assertEqual(settings.read_text(encoding="utf-8"), before)
 
     def test_register_and_setup_refused_inside_claude_code(self):  # they install / switch the plugin's hooks
         os.environ["CLAUDECODE"] = "1"
@@ -507,12 +510,12 @@ class TestPythonPlan(FakeHome):
     def setUp(self):
         super().setUp()
         self.private = self.tmp / "app" / "python"; self.private.mkdir(parents=True)
-        (self.private / "python3.exe").write_text("")
+        (self.private / "python3.exe").write_bytes("".encode())
         self.ran = []
 
     def tool(self, folder, name="python3.exe"):
         d = self.tmp / folder; d.mkdir(parents=True, exist_ok=True)
-        (d / name).write_text(""); return d
+        (d / name).write_bytes("".encode()); return d
 
     def plan(self, dirs, rc=0):
         def runner(argv, **kw):
@@ -556,7 +559,7 @@ class TestPythonPlan(FakeHome):
     def test_cli_exit_codes(self):
         env = {**os.environ, "PATH": str(self.tmp / "empty")}
         r = subprocess.run([sys.executable, "-I", str(HERE / "minstall.py"), "python-plan", "--private",
-                            str(self.private)], capture_output=True, text=True, timeout=60, env=env)
+                            str(self.private)], capture_output=True, text=True, timeout=60, env=env, encoding="utf-8")
         self.assertEqual(r.returncode, minstall.PLAN_CODES["prepend"], r.stdout + r.stderr)
         self.assertEqual(minstall.PLAN_CODES, {"leave": 20, "prepend": 21, "append": 22})
 
@@ -569,9 +572,9 @@ class TestPurgeDialog(FakeHome):
         self.data = self.home / ".claude/keepsake"
         (self.data / "state").mkdir(parents=True)
         for n in ("config.json", "index.db", "inbox.json", "state/schema.json"):
-            (self.data / n).write_text("{}")
+            (self.data / n).write_bytes("{}".encode())
         self.mem = self.home / ".claude/projects/-x/memory"; self.mem.mkdir(parents=True)
-        (self.mem / "MEMORY.md").write_text("- [x](x.md)")
+        (self.mem / "MEMORY.md").write_bytes("- [x](x.md)".encode())
         self.shown = []
 
     def confirm(self, answer):
@@ -591,15 +594,15 @@ class TestPurgeDialog(FakeHome):
         self.assertTrue(mplatform._LABEL.fullmatch(title) and mplatform._LABEL.fullmatch(ok))
 
     def test_click_deletes_only_keepsakes_files(self):
-        (self.data / "mine.txt").write_text("mine")
+        (self.data / "mine.txt").write_bytes("mine".encode())
         self.assertEqual(minstall.purge_dialog(self.out.append, self.confirm(True)), 0)
         self.assertEqual([p.name for p in self.data.iterdir()], ["mine.txt"])
         self.assertTrue((self.mem / "MEMORY.md").exists())
 
     def test_a_shared_state_dir_keeps_foreign_backups(self):  # minor 7 (re-review B4): backups/ is a generic name
         ext = self.tmp / "shared"; (ext / "backups").mkdir(parents=True)
-        (ext / "backups/index-v1-20261124-101010Z.db").write_text("x"); (ext / "backups/taxes-2025.zip").write_text("x")
-        (ext / "mind.log").write_text("x")
+        (ext / "backups/index-v1-20261124-101010Z.db").write_bytes("x".encode()); (ext / "backups/taxes-2025.zip").write_bytes("x".encode())
+        (ext / "mind.log").write_bytes("x".encode())
         os.environ["MIND_STATE_DIR"] = str(ext)
         self.assertEqual(minstall.purge_dialog(self.out.append, self.confirm(True)), 0)
         self.assertEqual(sorted(p.name for p in (ext / "backups").iterdir()), ["taxes-2025.zip"])
@@ -612,8 +615,8 @@ class TestPurgeDialog(FakeHome):
     def test_an_external_state_dir_is_asked_about_and_purged_too(self):  # like `mind uninstall --purge`
         ext = self.tmp / "elsewhere-state"; (ext / "trash").mkdir(parents=True)
         for n in ("mind.log", "injections.jsonl", "trash/t-20261124-101010-ab12.md"):
-            (ext / n).write_text("x")
-        (ext / "notes-of-mine.txt").write_text("mine")
+            (ext / n).write_bytes("x".encode())
+        (ext / "notes-of-mine.txt").write_bytes("mine".encode())
         os.environ["MIND_STATE_DIR"] = str(ext)
         self.assertEqual(minstall.purge_dialog(self.out.append, self.confirm(True)), 0, self.text())
         text = self.shown[0][1]
@@ -623,7 +626,7 @@ class TestPurgeDialog(FakeHome):
 
     def test_an_external_state_dir_alone_is_still_asked_about(self):
         shutil.rmtree(self.data)
-        ext = self.tmp / "st"; ext.mkdir(); (ext / "mind.log").write_text("x")
+        ext = self.tmp / "st"; ext.mkdir(); (ext / "mind.log").write_bytes("x".encode())
         os.environ["MIND_STATE_DIR"] = str(ext)
         self.assertEqual(minstall.purge_dialog(self.out.append, self.confirm(False)), 0)
         self.assertEqual(len(self.shown), 1); self.assertTrue((ext / "mind.log").exists())
@@ -762,7 +765,7 @@ class TestSetup(FakeHome):
 
     def test_later_records_a_kept_config(self):
         mconfig.config_path().parent.mkdir(parents=True, exist_ok=True)
-        mconfig.config_path().write_text('{"user_name": "Omar"}')
+        mconfig.config_path().write_bytes('{"user_name": "Omar"}'.encode())
         later = self.tmp / "later.txt"
         with mock.patch.object(minstall, "register", return_value=0):
             minstall.setup("/x", {}, self.out.append, later=later)
@@ -779,7 +782,7 @@ class TestSetup(FakeHome):
         f = self.tmp / "report.txt"
         r = minstall.Report(f, out=self.out.append)
         r("one"); r("two")
-        self.assertEqual(f.read_text(), "one\ntwo\n"); self.assertEqual(self.out, ["one", "two"])
+        self.assertEqual(f.read_text(encoding="utf-8"), "one\ntwo\n"); self.assertEqual(self.out, ["one", "two"])
         g = self.tmp / "win.txt"
         w = minstall.Report(g, out=self.out.append, bom=True)
         w("Layla ليلى"); w("two")
@@ -795,23 +798,23 @@ class TestFinish(FakeHome):
     def test_ollama_then_embed_model_then_notice(self):
         f = self.later(ollama=True, rc=0, wrote_config=True)
         path = mconfig.config_path(); path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"user_name": "Layla", "pronoun": "she"}))
+        path.write_bytes(json.dumps({"user_name": "Layla", "pronoun": "she"}).encode())
         shown = []
         with mock.patch.object(minstall, "ensure_ollama", return_value=0) as o:
             rc = minstall.finish(f, self.out.append, gui=True, notice=shown.append)
         o.assert_called_once()
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(path.read_text())["embed_model"], minit.EMBED_MODEL)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["embed_model"], minit.EMBED_MODEL)
         self.assertEqual(len(shown), 1); self.assertIn("Restart Claude Code", shown[0])
         self.assertFalse(f.exists())
 
     def test_a_kept_config_is_not_edited(self):
         f = self.later(ollama=True, rc=0, wrote_config=False)
         path = mconfig.config_path(); path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('{"user_name": "Omar"}')
+        path.write_bytes('{"user_name": "Omar"}'.encode())
         with mock.patch.object(minstall, "ensure_ollama", return_value=0):
             minstall.finish(f, self.out.append, gui=False, notice=self.fail)
-        self.assertEqual(path.read_text(), '{"user_name": "Omar"}')
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"user_name": "Omar"}')
 
     def test_a_step_left_says_where_the_commands_are(self):
         f = self.later(ollama=False, rc=3, wrote_config=True)
@@ -896,17 +899,27 @@ class TestDeadline(ClaudeBase):
 
 class TestSetupCli(ClaudeBase):
     def test_cli_setup_end_to_end_with_a_fake_claude(self):  # what the wizards run, as a separate process
-        ans = self.tmp / "a.txt"; ans.write_text("name=Layla\npronoun=she\n")
+        ans = self.tmp / "a.txt"; ans.write_bytes("name=Layla\npronoun=she\n".encode())
         rep = self.tmp / "r.txt"
         env = {k: v for k, v in os.environ.items() if k not in ("MIND_DATA_DIR", "MIND_STATE_DIR")}
         r = subprocess.run([sys.executable, "-I", str(HERE / "minstall.py"), "setup", "--source", str(self.source),
                             "--answers", str(ans), "--claude", str(self.claude), "--report", str(rep)],
-                           capture_output=True, text=True, timeout=120, env=env)
+                           capture_output=True, text=True, timeout=120, env=env, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        cfg = json.loads((self.home / ".claude/keepsake/config.json").read_text())
+        cfg = json.loads((self.home / ".claude/keepsake/config.json").read_text(encoding="utf-8"))
         self.assertEqual((cfg["user_name"], cfg["pronoun"]), ("Layla", "she"))
-        self.assertIn("Installed the Claude Code plugin", rep.read_text())
+        self.assertIn("Installed the Claude Code plugin", rep.read_text(encoding="utf-8"))
         self.assertIn(f"plugin marketplace add {self.source.resolve()} --json", self.calls())
+
+    def test_cli_setup_prints_an_arabic_name_through_a_non_utf8_pipe(self):  # Windows: a pipe is cp1252 below 3.15
+        ans = self.tmp / "a.txt"; ans.write_bytes("name=\u0644\u064a\u0644\u0649\npronoun=she\n".encode())
+        env = {k: v for k, v in os.environ.items() if k not in ("MIND_DATA_DIR", "MIND_STATE_DIR")}
+        env.update(LC_ALL="en_US.ISO8859-1", LANG="en_US.ISO8859-1")  # a non-UTF-8 stdout where the system has one
+        r = subprocess.run([sys.executable, "-X", "utf8=0", "-I", str(HERE / "minstall.py"), "setup", "--source",
+                            str(self.source), "--answers", str(ans), "--claude", str(self.claude)],
+                           capture_output=True, timeout=120, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace"))
+        self.assertIn('"user_name": "\u0644\u064a\u0644\u0649"', r.stdout.decode("utf-8"))
 
     def test_cli_setup_later_then_finish(self):  # the macOS postinstall's two commands, as separate processes
         rep, later = self.tmp / "r.txt", self.tmp / "later.txt"
@@ -914,13 +927,13 @@ class TestSetupCli(ClaudeBase):
         base = [sys.executable, "-I", str(HERE / "minstall.py")]
         r = subprocess.run(base + ["setup", "--source", str(self.source), "--claude", str(self.claude), "--report",
                                    str(rep), "--later", str(later), "--budget", "60", "--ollama"],
-                           capture_output=True, text=True, timeout=120, env=env)
+                           capture_output=True, text=True, timeout=120, env=env, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(minstall.read_later(later), {"ollama": True, "rc": 0, "wrote_config": True})
-        self.assertIn("background", rep.read_text())
+        self.assertIn("background", rep.read_text(encoding="utf-8"))
         minstall.write_later(later, ollama=False, rc=3, wrote_config=True)  # never a real Ollama install in a test
         r = subprocess.run(base + ["finish", "--later", str(later), "--report", str(rep)],
-                           capture_output=True, text=True, timeout=120, env=env)
+                           capture_output=True, text=True, timeout=120, env=env, encoding="utf-8")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertFalse(later.exists())
 
@@ -969,7 +982,7 @@ class TestInstallerFiles(unittest.TestCase):
             if "$home" in line and not line.lstrip().startswith(("#", "home=", "report=", "later=")):
                 self.assertIn("as_user", line, line)
         self.assertTrue(os.access(HERE / "installer/macos/postinstall", os.X_OK))
-        r = subprocess.run(["sh", "-n", str(HERE / "installer/macos/postinstall")], capture_output=True, text=True)
+        r = subprocess.run(["sh", "-n", str(HERE / "installer/macos/postinstall")], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_mac_postinstall_ends_quickly(self):  # review B4c I2: Installer kills a script after 600 s
@@ -1039,10 +1052,10 @@ class TestMacPostinstall(unittest.TestCase):
         self.home = self.tmp / "home"; self.home.mkdir()
         self.app = self.tmp / "app"; (self.app / "plugin").mkdir(parents=True)
         self.log = self.tmp / "calls.log"
-        (self.app / "plugin/minstall.py").write_text(FAKE_MINSTALL.format(log=str(self.log),
-                                                                          pids=str(self.tmp / "pids")))
+        (self.app / "plugin/minstall.py").write_bytes(FAKE_MINSTALL.format(log=str(self.log),
+                                                                          pids=str(self.tmp / "pids")).encode())
         self.py = self.tmp / "py"
-        self.py.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n'); self.py.chmod(0o755)
+        self.py.write_bytes(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n'.encode()); self.py.chmod(0o755)
         self.console = self.tmp / "console"
         t = (HERE / "installer/macos/postinstall").read_text(encoding="utf-8")
         import re
@@ -1055,14 +1068,14 @@ class TestMacPostinstall(unittest.TestCase):
             t = t.replace(old, new)
         t, n = re.subn(r"for c in /opt/homebrew/bin/python3 [^;]*; do", f'for c in "{self.py}"; do', t)
         self.assertEqual(n, 1)
-        self.script = self.tmp / "postinstall"; self.script.write_text(t)
+        self.script = self.tmp / "postinstall"; self.script.write_bytes(t.encode())
 
     def cleanup(self):
         """The detached `finish` stub ends at once; wait for it, kill one still running (only if it is this test's
         fake, checked by its command line), then remove the temp folder (review M5)."""
         import signal, time as _t
         pids = self.tmp / "pids"
-        started = [int(x) for x in pids.read_text().split()] if pids.exists() else []
+        started = [int(x) for x in pids.read_text(encoding="utf-8").split()] if pids.exists() else []
         end = _t.monotonic() + 10
         for pid in started:
             while True:
@@ -1071,7 +1084,7 @@ class TestMacPostinstall(unittest.TestCase):
                 except OSError:
                     break
                 if _t.monotonic() >= end:
-                    cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+                    cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8").stdout
                     if str(self.app) in cmd:
                         os.kill(pid, signal.SIGKILL)
                     break
@@ -1079,19 +1092,19 @@ class TestMacPostinstall(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_pkg(self, console="layla", target="/", **env):
-        self.console.write_text(console + "\n")
-        e = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self.home), **env}
+        self.console.write_bytes((console + "\n").encode())
+        e = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self.home), "USERPROFILE": str(self.home), **env}
         r = subprocess.run(["sh", str(self.script), "/tmp/keepsake.pkg", str(self.app), target, "/"],
-                           capture_output=True, text=True, timeout=60, env=e)
+                           capture_output=True, text=True, timeout=60, env=e, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
     def calls(self, wait_for=None):
         import time as _t
         end = _t.monotonic() + 20  # the detached finish job
-        while wait_for and _t.monotonic() < end and wait_for not in (self.log.read_text() if self.log.exists() else ""):
+        while wait_for and _t.monotonic() < end and wait_for not in (self.log.read_text(encoding="utf-8") if self.log.exists() else ""):
             _t.sleep(0.1)
-        return self.log.read_text().splitlines() if self.log.exists() else []
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
 
     def assert_skipped(self, out, *words):
         self.assertEqual(self.calls(), [])  # nothing ran as anyone
@@ -1141,7 +1154,7 @@ class TestMacPostinstall(unittest.TestCase):
         self.calls(wait_for="minstall finish")
         tmp, pids = self.tmp, self.tmp / "pids"
         self.assertTrue(pids.exists())
-        started = [int(x) for x in pids.read_text().split()]
+        started = [int(x) for x in pids.read_text(encoding="utf-8").split()]
         self.doCleanups()
         self.assertFalse(tmp.exists())
         for pid in started:
@@ -1158,10 +1171,10 @@ class TestMacPostinstall(unittest.TestCase):
         rep = self.tmp / "report.log"
         t0 = _t.monotonic()
         r = subprocess.run([sys.executable, "-I", "-c", code, str(HERE), str(rep)], capture_output=True, text=True,
-                           timeout=60)
+                           timeout=60, encoding="utf-8")
         self.assertLess(_t.monotonic() - t0, 15)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        for said in (rep.read_text(), r.stdout):  # the install log, and stdout even when it is a pipe
+        for said in (rep.read_text(encoding="utf-8"), r.stdout):  # the install log, and stdout even when it is a pipe
             self.assertIn("Setup stopped after 0.5 s", said); self.assertNotIn("not stopped", said)
             self.assertIn(minstall.setup_command(), said)
 

@@ -14,7 +14,7 @@ def note(folder_dir, stem, desc, typ="project", body="", history=None):
     text = f"---\nname: {stem}\ndescription: {desc}\nmetadata:\n  type: {typ}\n  source: user\n---\n\n{body}\n"
     if history:
         text += "\n## History\n" + "\n".join(history) + "\n"
-    (folder_dir / f"{stem}.md").write_text(text, encoding="utf-8")
+    (folder_dir / f"{stem}.md").write_bytes(text.encode())
 
 
 def mini_corpus(root):
@@ -32,8 +32,8 @@ def mini_corpus(root):
     note(b, "beta-ratelimit", "beta-tool rate limiting is a token bucket of 100 requests per minute per key")
     note(b, "beta-tracing", "beta-tool samples traces at 10 percent in production with OpenTelemetry")
     note(b, "beta-deploy", "beta-tool deploys to Fly machines in Amsterdam after merge to main")
-    (c / "conflicts.json").write_text(json.dumps({"conflicts": [["alpha-db-port", "alpha-port-conflict"]],
-                                                  "lookalikes": [["beta-ratelimit", "beta-tracing"]]}))
+    (c / "conflicts.json").write_bytes(json.dumps({"conflicts": [["alpha-db-port", "alpha-port-conflict"]],
+                                                  "lookalikes": [["beta-ratelimit", "beta-tracing"]]}).encode())
     qs = [
         {"id": "q1", "kind": "answerable", "split": "dev", "project": "beta-tool", "gold": ["beta-ratelimit"],
          "prompt": "what token bucket rate limiting applies per key in beta-tool"},
@@ -65,7 +65,7 @@ class TestCorpus(unittest.TestCase):
         got = {q["id"]: q["also_ok"] for q in qs if q.get("also_ok")}
         self.assertEqual(got, {"q001": ["harbor-arabic-invoices"], "q002": ["quill-ar-glossary-ar"],
                                "q020": ["feedback-commit-style"], "q031": ["reference-node-version"], "q109": ["tide-features"]})
-        self.assertIn(f"`also_ok` ({len(got)} questions)", (HERE / "bench/README.md").read_text())
+        self.assertIn(f"`also_ok` ({len(got)} questions)", (HERE / "bench/README.md").read_text(encoding="utf-8"))
 
     def test_split_is_the_hash_of_the_question_id(self):
         qs = json.loads((HERE / "bench/questions.json").read_text(encoding="utf-8"))
@@ -87,7 +87,7 @@ class TestCorpus(unittest.TestCase):
         self.assertEqual(benchlib.denylist_status(), "missing")  # the test skips
         os.environ["KEEPSAKE_REQUIRE_DENYLIST"] = "1"
         self.assertEqual(benchlib.denylist_status(), "required-missing")  # the test fails (B7 publishing check)
-        (d / "list").write_text("# comment\nzeta-term\n"); os.environ["KEEPSAKE_BENCH_DENYLIST"] = str(d / "list")
+        (d / "list").write_bytes("# comment\nzeta-term\n".encode()); os.environ["KEEPSAKE_BENCH_DENYLIST"] = str(d / "list")
         self.assertEqual(benchlib.denylist_status(), "ok")
 
     def test_no_private_term_in_published_bench_files(self):
@@ -100,8 +100,8 @@ class TestCorpus(unittest.TestCase):
             self.skipTest("no local denylist (set KEEPSAKE_REQUIRE_DENYLIST=1 to make this a failure)")
         files = [HERE / "test_bench.py"] + [f for f in (HERE / "bench").rglob("*")
                  if f.is_file() and not {".cache", "__pycache__"} & set(f.parts) and f.name != ".denylist"]
-        texts = {f.name: f.read_text(errors="replace") for f in files}
-        readme = (HERE / "README.md").read_text()
+        texts = {f.name: f.read_text(errors="replace", encoding="utf-8") for f in files}
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
         texts["README.md (B8 section)"] = readme[readme.index("\n## Benchmark") + 1:].split("\n## ", 1)[0]
         hits = [f"{n}: {t}" for n, x in texts.items() for t in terms if t.lower() in x.lower()]
         self.assertEqual(hits, [])
@@ -113,7 +113,7 @@ class TestCorpus(unittest.TestCase):
         note(c / "beta-tool", "alpha-cache", "a duplicate id in another folder")
         note(c / "global", "leak", "notes kept in /Users/someone/work for the team")
         note(c / "global", "leak-term", "the zeta-private-project deploy notes")
-        (c / "global" / "bad-format.md").write_text("no frontmatter here\n")
+        (c / "global" / "bad-format.md").write_bytes("no frontmatter here\n".encode())
         bad_q = qs + [{"id": "q1", "kind": "answerable", "split": "dev", "project": "", "gold": ["missing-note"],
                        "prompt": "a question whose gold note does not exist"},
                       {"id": "q9", "kind": "stale", "split": "dev", "project": "", "gold": ["alpha-cache"], "prompt": "no current value given here"}]
@@ -287,10 +287,10 @@ class TestRunner(unittest.TestCase):
         mem = home / ".claude" / "projects" / "-real-home" / "memory"
         note(mem, "my-real-note", "a note that must never be touched by the bench")
         data.mkdir(parents=True)
-        (data / "config.json").write_text(json.dumps({"recall": {"max_notes": 1}}))
+        (data / "config.json").write_bytes(json.dumps({"recall": {"max_notes": 1}}).encode())
         (data / "index.db").write_bytes(b"not a real index")
         (data / "state").mkdir()
-        (home / ".claude" / "settings.json").write_text("{}")
+        (home / ".claude" / "settings.json").write_bytes("{}".encode())
         snap = lambda: {str(f.relative_to(root)): (f.read_bytes(), f.stat().st_mtime_ns)
                         for f in sorted(root.rglob("*")) if f.is_file() and "src" not in f.relative_to(root).parts}
         before = snap()
@@ -364,7 +364,7 @@ class TestLongMemEval(unittest.TestCase):
         home, data = root / "real-home", root / "real-home" / ".claude" / "keepsake"
         note(home / ".claude" / "projects" / "-real-home" / "memory", "my-real-note", "never touched by the bench")
         data.mkdir(parents=True)
-        (data / "config.json").write_text(json.dumps({"recall": {"max_notes": 1}}))
+        (data / "config.json").write_bytes(json.dumps({"recall": {"max_notes": 1}}).encode())
         (data / "index.db").write_bytes(b"not a real index")
         snap = lambda: {str(f.relative_to(root)): (f.read_bytes(), f.stat().st_mtime_ns) for f in sorted(root.rglob("*")) if f.is_file()}
         before = snap()

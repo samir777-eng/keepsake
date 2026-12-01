@@ -114,7 +114,8 @@ def _mac(title, text, ok_label, timeout):
                             "-e", f'display dialog (item 1 of argv) with title "{title}" buttons {{"Cancel", "{ok_label}"}} '
                                   f'default button "Cancel" cancel button "Cancel" giving up after {int(timeout)}',
                             "-e", "end run", "--", text],  # "--": a text starting with "-" is never an option
-                           capture_output=True, text=True, timeout=int(timeout) + 5, env={"PATH": "/usr/bin:/bin"})
+                           capture_output=True, text=True, timeout=int(timeout) + 5, env={"PATH": "/usr/bin:/bin"}, encoding="utf-8",
+                           errors="replace")
         if r.returncode and "(-128)" not in (r.stderr or ""):  # -128 = Cancel; any other error: nothing was shown
             return _no_dialog(f"osascript failed: {_tail(r.stderr)}")
         return r.returncode == 0 and f"button returned:{ok_label}" in r.stdout and "gave up:true" not in r.stdout
@@ -221,7 +222,7 @@ def tk_available():
 def _linux(title, text, ok_label, timeout):
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return _no_dialog("no graphical session (DISPLAY / WAYLAND_DISPLAY not set)")
-    zenity = find_tool("zenity", DIALOG_DIRS)  # fixed system dirs, not PATH; kdialog is never used: Yes is its default
+    zenity = find_tool("zenity", DIALOG_DIRS, platform="linux")  # fixed system dirs, not PATH; kdialog is never used: Yes is its default
     env = _linux_env()
     feed = None
     if zenity:  # --text-info reads the text from stdin into a read-only, scrollable plain-text view (no --html,
@@ -242,7 +243,8 @@ def _linux(title, text, ok_label, timeout):
         return _no_dialog("no dialog tool found (install zenity, or Python's Tk: python3-tk)")
     try:
         io_kw = {"input": feed} if feed is not None else {"stdin": subprocess.DEVNULL}
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=int(timeout) + 5, env=env, **io_kw)
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=int(timeout) + 5, env=env, **io_kw, encoding="utf-8",
+                           errors="replace")
     except subprocess.TimeoutExpired:
         return False  # shown and never answered
     except Exception as e:
@@ -339,7 +341,7 @@ def _windows(title, text, ok_label, timeout):
     try:  # the form's own timer cancels; the subprocess timeout is the backstop, and that is "not saved" too
         r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Sta", "-EncodedCommand",
                             encoded], capture_output=True, text=True, timeout=int(timeout) + 5, env=env,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")  # stderr is in the OEM code page
         if r.returncode not in (0, 1):  # 3 = the script failed before or while showing the box: nothing was shown
             return _no_dialog(f"the PowerShell dialog failed (exit {r.returncode}): {_tail(r.stderr)}")
         return r.returncode == 0 and r.stdout.strip() == "MIND-OK"
@@ -382,7 +384,7 @@ class _PosixTerm:
     seekable, so one read+write text file cannot be used)."""
     def __init__(self, fd):
         self.fin = os.fdopen(fd, "r", encoding="utf-8", errors="replace")
-        self.fout = open(os.dup(fd), "w", encoding="utf-8", errors="replace")
+        self.fout = open(os.dup(fd), "w", encoding="utf-8", errors="replace", newline=None)  # a terminal: line breaks as it wants them
 
     def write(self, s):
         self.fout.write(s); self.fout.flush()
@@ -403,7 +405,7 @@ class _WinConsole:
     def __init__(self):
         import msvcrt
         self.msvcrt = msvcrt
-        self.fout = open("CONOUT$", "w", encoding="utf-8")
+        self.fout = open("CONOUT$", "w", encoding="utf-8", newline=None)  # the console: "\r\n"
 
     def write(self, s):
         self.fout.write(s); self.fout.flush()
@@ -533,7 +535,7 @@ def release(fh):
 def lock(path, blocking=True, timeout=None):
     """Lock a sidecar file: yields True when held; False when non-blocking (or still held after `timeout`
     seconds). Blocking with no timeout waits as long as it takes."""
-    fh = open(path, "w")
+    fh = open(path, "w", encoding="utf-8", newline="")
     try:
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
@@ -564,7 +566,7 @@ def spawn_detached(argv, env=None):
         kw["creationflags"] = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(argv, **kw)
+    return subprocess.Popen(argv, **kw)  # io: binary (no pipes: every stream is DEVNULL)
 
 
 # ------------------------------------------------------------------ browser, tools, symlinks, secrets

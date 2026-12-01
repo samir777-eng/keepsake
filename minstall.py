@@ -56,7 +56,7 @@ class Report:
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 new = not self.path.exists() or self.path.stat().st_size == 0
-                with open(self.path, "a", encoding="utf-8") as f:
+                with open(self.path, "a", encoding="utf-8", newline="") as f:
                     f.write(("\ufeff" if new and self.bom else "") + line + "\n")
             except OSError:
                 pass
@@ -672,8 +672,8 @@ def setup(source, vals, report=print, claude=None, platform=None, later=None, de
 # ------------------------------------------------------------------ macOS: what runs after the postinstall
 
 def write_later(path, ollama=False, rc=0, wrote_config=False):
-    Path(path).write_text(f"ollama={int(bool(ollama))}\nrc={int(rc)}\nwrote_config={int(bool(wrote_config))}\n",
-                          encoding="utf-8")
+    Path(path).write_bytes(f"ollama={int(bool(ollama))}\nrc={int(rc)}\nwrote_config={int(bool(wrote_config))}\n"
+                           .encode("utf-8"))
 
 
 def read_later(path):
@@ -876,4 +876,8 @@ def _watchdog(seconds, report):
 
 
 if __name__ == "__main__":
+    try:  # Windows below Python 3.15: a piped stdout is in the ANSI code page and -I ignores PYTHONUTF8; an Arabic
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # name in the config would raise
+    except Exception:
+        pass
     raise SystemExit(main())

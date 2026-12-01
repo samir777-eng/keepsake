@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
                                inbox=self.tmp / "data/inbox.json", data_dir=self.tmp / "data")
         self.g = self.cfg.projects / SLUG / "memory"
         mem(self.g / "alpha.md", "alpha", "alpha note about the office network")
-        (self.g / "MEMORY.md").write_text("# Memory\n")
+        (self.g / "MEMORY.md").write_bytes("# Memory\n".encode())
         (self.tmp / "data").mkdir(parents=True, exist_ok=True)
         self.idx = self.cfg.index
         self.inbox_path = self.cfg.inbox
@@ -73,7 +73,7 @@ class Base(unittest.TestCase):
     def v0_inbox(self, items=None):
         items = items if items is not None else [{"id": "1", "status": "pending", "claim": "c", "op": "ADD", "type": "user",
                                                   "created": time.strftime("%Y-%m-%d %H:%M"), "order": time.time()}]
-        self.inbox_path.write_text(json.dumps(items))
+        self.inbox_path.write_bytes(json.dumps(items).encode())
         return items
 
     def by_store(self, results):
@@ -87,7 +87,7 @@ class TestFresh(Base):
 
     def test_fresh_inbox_written_in_v1_format(self):
         mcapture.Inbox(self.inbox_path).add({"claim": "x", "op": "ADD", "type": "user"})
-        data = json.loads(self.inbox_path.read_text())
+        data = json.loads(self.inbox_path.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], mversion.CURRENT["inbox"])
         self.assertEqual([i["claim"] for i in data["items"]], ["x"])
         self.assertEqual(self.backups(), [])  # nothing to back up on a fresh inbox
@@ -95,7 +95,7 @@ class TestFresh(Base):
     def test_fresh_state_marker_and_status(self):
         res = self.by_store(mversion.migrate(self.cfg))
         self.assertEqual(res["state"]["action"], "stamped")
-        self.assertEqual(json.loads((self.state / "schema.json").read_text())["schema_version"], mversion.CURRENT["state"])
+        self.assertEqual(json.loads((self.state / "schema.json").read_text(encoding="utf-8"))["schema_version"], mversion.CURRENT["state"])
         self.assertEqual(res["index"]["action"], "missing")
         self.assertEqual(res["inbox"]["action"], "missing")
         self.assertEqual(self.backups(), [])
@@ -157,7 +157,7 @@ class TestIndexMigration(Base):
 
     def test_dry_run_changes_nothing(self):
         self.v0_index(); self.v0_inbox()
-        (self.state).mkdir(parents=True, exist_ok=True); (self.state / "muted.json").write_text("[]")
+        (self.state).mkdir(parents=True, exist_ok=True); (self.state / "muted.json").write_bytes("[]".encode())
         before = (self.idx.read_bytes(), self.inbox_path.read_bytes())
         res = self.by_store(mversion.migrate(self.cfg, dry_run=True))
         self.assertEqual({k: r["action"] for k, r in res.items()}, {"index": "would", "inbox": "would", "state": "would", "approved": "would",
@@ -211,13 +211,13 @@ class TestInbox(Base):
         box = mcapture.Inbox(self.inbox_path)
         self.assertEqual([i["id"] for i in box.pending()], ["1"])
         box.add({"claim": "second", "op": "ADD", "type": "user"})
-        data = json.loads(self.inbox_path.read_text())
+        data = json.loads(self.inbox_path.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], 1)
         self.assertEqual([i["id"] for i in data["items"]], ["1", "2"])
         b = self.backups("inbox")
         self.assertEqual(len(b), 1)
         self.assertRegex(b[0], r"^inbox-v0-\d{8}-\d{6}Z\.json$")
-        self.assertEqual(json.loads((self.state / "backups" / b[0]).read_text()), items)
+        self.assertEqual(json.loads((self.state / "backups" / b[0]).read_text(encoding="utf-8")), items)
         box.set_status("2", "rejected")
         self.assertEqual(len(self.backups("inbox")), 1)  # only the first write of a v0 file backs up
 
@@ -225,7 +225,7 @@ class TestInbox(Base):
         self.v0_inbox()
         res = self.by_store(mversion.migrate(self.cfg))["inbox"]
         self.assertEqual((res["action"], res["from"], res["to"]), ("migrated", 0, 1))
-        self.assertEqual(json.loads(self.inbox_path.read_text())["schema_version"], 1)
+        self.assertEqual(json.loads(self.inbox_path.read_text(encoding="utf-8"))["schema_version"], 1)
         self.assertEqual(len(self.backups("inbox")), 1)
         self.assertEqual(self.by_store(mversion.migrate(self.cfg))["inbox"]["action"], "current")
         self.assertEqual(len(self.backups("inbox")), 1)
@@ -240,9 +240,9 @@ class TestInbox(Base):
         self.assertEqual(len(self.backups("inbox")), 1)
 
     def newer(self):
-        self.inbox_path.write_text(json.dumps({"schema_version": 7, "items": [
+        self.inbox_path.write_bytes(json.dumps({"schema_version": 7, "items": [
             {"id": "1", "status": "pending", "claim": "c", "op": "ADD", "type": "user", "scope": "global",
-             "created": "2000-01-01 00:00", "order": 1}]}))
+             "created": "2000-01-01 00:00", "order": 1}]}).encode())
         return mcapture.Inbox(self.inbox_path)
 
     def test_newer_reads_work_writes_refused(self):
@@ -261,7 +261,7 @@ class TestInbox(Base):
     def test_newer_capture_skips_and_logs(self):
         self.newer()
         before = self.inbox_path.read_bytes()
-        tp = self.tmp / "t.jsonl"; tp.write_text("")
+        tp = self.tmp / "t.jsonl"; tp.write_bytes("".encode())
         llm = mock.Mock(side_effect=AssertionError("model called"))
         with mock.patch.object(mcapture, "_capture_dir", return_value=self.state / "capture"):
             n = mcapture.capture(self.cfg, tp, "sess-1", llm=llm, inbox=mcapture.Inbox(self.inbox_path))
@@ -301,19 +301,19 @@ class TestInbox(Base):
 class TestState(Base):
     def test_v0_state_backed_up_then_marked(self):
         self.state.mkdir(parents=True)
-        (self.state / "muted.json").write_text('["/x"]')
-        (self.state / "injections.jsonl").write_text('{"a": 1}\n')
-        (self.state / "capture").mkdir(); (self.state / "capture/capture-state.json").write_text("{}")
+        (self.state / "muted.json").write_bytes('["/x"]'.encode())
+        (self.state / "injections.jsonl").write_bytes('{"a": 1}\n'.encode())
+        (self.state / "capture").mkdir(); (self.state / "capture/capture-state.json").write_bytes("{}".encode())
         res = self.by_store(mversion.migrate(self.cfg))["state"]
         self.assertEqual((res["action"], res["from"], res["to"]), ("migrated", 0, 1))
         b = self.backups("state")
         self.assertEqual(len(b), 1)
         self.assertRegex(b[0], r"^state-v0-\d{8}-\d{6}Z$")
         bd = self.state / "backups" / b[0]
-        self.assertEqual((bd / "muted.json").read_text(), '["/x"]')
+        self.assertEqual((bd / "muted.json").read_text(encoding="utf-8"), '["/x"]')
         self.assertTrue((bd / "injections.jsonl").exists())
         self.assertTrue((bd / "capture/capture-state.json").exists())
-        self.assertEqual(json.loads((self.state / "schema.json").read_text())["schema_version"], 1)  # (+ the approval baseline date, B6c)
+        self.assertEqual(json.loads((self.state / "schema.json").read_text(encoding="utf-8"))["schema_version"], 1)  # (+ the approval baseline date, B6c)
         self.assertEqual(self.by_store(mversion.migrate(self.cfg))["state"]["action"], "current")
         self.assertEqual(len(self.backups("state")), 1)
 
@@ -322,8 +322,8 @@ class TestBackups(Base):
     def test_retention_three_newest_per_store(self):
         d = self.state / "backups"; d.mkdir(parents=True)
         for ts in ("20260101-000000", "20260102-000000", "20260103-000000", "20260104-000000"):
-            (d / f"index-v0-{ts}.db").write_text("x")
-        (d / "inbox-v0-20250101-000000.json").write_text("[]")
+            (d / f"index-v0-{ts}.db").write_bytes("x".encode())
+        (d / "inbox-v0-20250101-000000.json").write_bytes("[]".encode())
         (d / "state-v0-20250101-000000").mkdir()
         mversion.prune_backups("index", self.state)
         self.assertEqual(self.backups("index"), ["index-v0-20260102-000000.db", "index-v0-20260103-000000.db",
@@ -336,7 +336,7 @@ class TestBackups(Base):
         self.assertEqual(self.backups("state"), [f"state-v0-2026010{i}-000000" for i in (2, 3, 4)])
 
     def test_names_are_windows_safe_and_unique(self):
-        src = self.tmp / "f.json"; src.write_text("[]")
+        src = self.tmp / "f.json"; src.write_bytes("[]".encode())
         with mock.patch.object(time, "strftime", return_value="20260101-000000"):
             a = mversion.backup_file("inbox", src, 0, self.state)
             b = mversion.backup_file("inbox", src, 0, self.state)
@@ -348,8 +348,8 @@ class TestBackups(Base):
 class TestDoctor(Base):
     def test_levels(self):
         self.v0_index()
-        self.inbox_path.write_text(json.dumps({"schema_version": 9, "items": []}))
-        self.state.mkdir(parents=True); (self.state / "schema.json").write_text('{"schema_version": "x"}')
+        self.inbox_path.write_bytes(json.dumps({"schema_version": 9, "items": []}).encode())
+        self.state.mkdir(parents=True); (self.state / "schema.json").write_bytes('{"schema_version": "x"}'.encode())
         issues = mversion.doctor_issues(self.cfg)
         by = {}
         for level, msg in issues:
@@ -364,8 +364,8 @@ class TestDoctor(Base):
 
     def test_newer_names_backup(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        (d / "inbox-v0-20260101-000000.json").write_text("[]")
-        self.inbox_path.write_text(json.dumps({"schema_version": 9, "items": []}))
+        (d / "inbox-v0-20260101-000000.json").write_bytes("[]".encode())
+        self.inbox_path.write_bytes(json.dumps({"schema_version": 9, "items": []}).encode())
         msg = [m for _, m in mversion.doctor_issues(self.cfg) if m.startswith("inbox")][0]
         self.assertIn("inbox-v0-20260101-000000.json", msg)
 
@@ -395,7 +395,7 @@ class TestCli(Base):
         self.v0_index(); self.v0_inbox()
         self.assertEqual(self.run_hook(), "")
         self.assertEqual(str(meta_version(self.idx)), "1")
-        self.assertEqual(json.loads(self.inbox_path.read_text())["schema_version"], 1)
+        self.assertEqual(json.loads(self.inbox_path.read_text(encoding="utf-8"))["schema_version"], 1)
         self.assertTrue((self.state / "schema.json").exists())
 
     def test_sync_hook_prints_on_failure(self):
@@ -427,7 +427,7 @@ class TestPruneState(Base):
         os.utime(p, (old, old))
 
     def test_aged_marker_survives_prune(self):
-        self.state.mkdir(parents=True); (self.state / "x.json").write_text("{}")
+        self.state.mkdir(parents=True); (self.state / "x.json").write_bytes("{}".encode())
         mversion.migrate(self.cfg)
         m = self.state / mversion.MARKER
         self.age(m)
@@ -439,17 +439,17 @@ class TestPruneState(Base):
     def test_aged_newer_marker_stays_newer(self):
         self.state.mkdir(parents=True)
         m = self.state / mversion.MARKER
-        m.write_text(json.dumps({"schema_version": 9}))
+        m.write_bytes(json.dumps({"schema_version": 9}).encode())
         self.age(m)
         mindex.prune_state(mstate.root())
         self.assertEqual(mversion.state_version(), 9)
         self.assertEqual(self.by_store(mversion.migrate(self.cfg))["state"]["action"], "newer")
-        self.assertEqual(json.loads(m.read_text())["schema_version"], 9)
+        self.assertEqual(json.loads(m.read_text(encoding="utf-8"))["schema_version"], 9)
 
     def test_backups_untouched(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        b = d / "inbox-v0-20250101-000000.json"; b.write_text("[]"); self.age(b, 400)
-        s = d / "state-v0-20250101-000000"; s.mkdir(); (s / "a.json").write_text("{}"); self.age(s / "a.json", 400)
+        b = d / "inbox-v0-20250101-000000.json"; b.write_bytes("[]".encode()); self.age(b, 400)
+        s = d / "state-v0-20250101-000000"; s.mkdir(); (s / "a.json").write_bytes("{}".encode()); self.age(s / "a.json", 400)
         self.age(s, 400); self.age(d, 400)
         mindex.prune_state(mstate.root())
         self.assertTrue(b.exists()); self.assertTrue((s / "a.json").exists())
@@ -503,7 +503,7 @@ class TestReReview(Base):
     def test_mutes_and_pauses_survive_prune(self):
         self.state.mkdir(parents=True)
         mu, pa, sess = self.state / "muted.json", self.state / "pause.json", self.state / "0b1c-session.json"
-        mu.write_text(json.dumps(["/x/note.md"])); pa.write_text(json.dumps([{"scope": "all"}])); sess.write_text("{}")
+        mu.write_bytes(json.dumps(["/x/note.md"]).encode()); pa.write_bytes(json.dumps([{"scope": "all"}]).encode()); sess.write_bytes("{}".encode())
         for f in (mu, pa, sess):
             self.age(f)
         mindex.prune_state(mstate.root())
@@ -516,23 +516,23 @@ class TestReReview(Base):
         names = ["index-v0-20261124-193011.db", "index-v1-20261124-180000Z.db", "index-v1-20261124-183000Z.db",
                  "index-v1-20261124-190000Z.db"]
         for n in names:
-            (d / n).write_text("x")
+            (d / n).write_bytes("x".encode())
         self.assertEqual([p.name for p in mversion.backups("index")], names)
         mversion.prune_backups("index")
         self.assertEqual(sorted(p.name for p in d.iterdir()), sorted(names[1:]))
 
     def test_state_advice_says_delete_marker(self):
         self.state.mkdir(parents=True)
-        (self.state / mversion.MARKER).write_text(json.dumps({"schema_version": 9}))
+        (self.state / mversion.MARKER).write_bytes(json.dumps({"schema_version": 9}).encode())
         b = self.state / "backups" / "state-v0-20261124-180000Z"; b.mkdir(parents=True)
         msg = " ".join(m for _, m in mversion.doctor_issues(self.cfg))
         self.assertIn("schema.json", msg)
 
     def test_inbox_advice_skips_unreadable_copy(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        (d / "inbox-v0-20261124-180000Z.json").write_text("[]")
-        (d / "inbox-vx-20261124-190000Z.json").write_text("not json")
-        self.inbox_path.write_text(json.dumps({"schema_version": 9, "items": []}))
+        (d / "inbox-v0-20261124-180000Z.json").write_bytes("[]".encode())
+        (d / "inbox-vx-20261124-190000Z.json").write_bytes("not json".encode())
+        self.inbox_path.write_bytes(json.dumps({"schema_version": 9, "items": []}).encode())
         msg = " ".join(m for _, m in mversion.doctor_issues(self.cfg))
         self.assertIn("inbox-v0-20261124-180000Z", msg)
         self.assertNotIn("inbox-vx-", msg)
@@ -540,18 +540,18 @@ class TestReReview(Base):
     def test_v0_dict_inbox_not_nested(self):
         items = [{"id": "1", "status": "pending", "claim": "c"}]
         for v in (0, "0"):
-            self.inbox_path.write_text(json.dumps({"schema_version": v, "items": items}))
+            self.inbox_path.write_bytes(json.dumps({"schema_version": v, "items": items}).encode())
             mversion.migrate(self.cfg)
-            data = json.loads(self.inbox_path.read_text())
+            data = json.loads(self.inbox_path.read_text(encoding="utf-8"))
             self.assertEqual(data, {"schema_version": 1, "items": items})
 
 
 class TestFinalMinors(Base):
     def test_unreadable_copies_do_not_push_out_real_backups(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        (d / "inbox-v0-20261124-170000Z.json").write_text("[]")
+        (d / "inbox-v0-20261124-170000Z.json").write_bytes("[]".encode())
         for h in ("18", "19", "20", "21"):
-            (d / f"inbox-vx-20261124-{h}0000Z.json").write_text("bad")
+            (d / f"inbox-vx-20261124-{h}0000Z.json").write_bytes("bad".encode())
         mversion.prune_backups("inbox")
         names = sorted(p.name for p in d.iterdir())
         self.assertIn("inbox-v0-20261124-170000Z.json", names)
@@ -559,7 +559,7 @@ class TestFinalMinors(Base):
 
     def test_state_advice_without_backup(self):
         self.state.mkdir(parents=True)
-        (self.state / mversion.MARKER).write_text(json.dumps({"schema_version": 9}))
+        (self.state / mversion.MARKER).write_bytes(json.dumps({"schema_version": 9}).encode())
         msg = " ".join(m for _, m in mversion.doctor_issues(self.cfg))
         self.assertIn("schema.json", msg)
 
@@ -616,15 +616,15 @@ class TestReviewMinors(Base):
     def test_doctor_newer_index_says_delete_and_rebuild(self):
         db = mindex.connect(self.idx); db.execute("UPDATE meta SET v='99' WHERE k='schema_version'"); db.commit(); db.close()
         d = self.state / "backups"; d.mkdir(parents=True)
-        (d / "index-v0-20260101-000000Z.db").write_text("x")
+        (d / "index-v0-20260101-000000Z.db").write_bytes("x".encode())
         msg = [m for _, m in mversion.doctor_issues(self.cfg) if m.startswith("index")][0]
         self.assertIn("delete", msg); self.assertIn("-wal", msg); self.assertIn("-shm", msg)
         self.assertIn("`mind index` rebuilds it", msg)
 
     def test_doctor_newer_inbox_warns_of_loss(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        (d / "inbox-v0-20260101-000000Z.json").write_text("[]")
-        self.inbox_path.write_text(json.dumps({"schema_version": 9, "items": []}))
+        (d / "inbox-v0-20260101-000000Z.json").write_bytes("[]".encode())
+        self.inbox_path.write_bytes(json.dumps({"schema_version": 9, "items": []}).encode())
         msg = [m for _, m in mversion.doctor_issues(self.cfg) if m.startswith("inbox")][0]
         self.assertIn("inbox-v0-20260101-000000Z.json", msg)
         self.assertIn("since", msg); self.assertIn("lose", msg)
@@ -632,7 +632,7 @@ class TestReviewMinors(Base):
     def test_doctor_newer_state_names_folder(self):
         d = self.state / "backups"; d.mkdir(parents=True)
         (d / "state-v0-20260101-000000Z").mkdir()
-        (self.state / "schema.json").write_text('{"schema_version": 9}')
+        (self.state / "schema.json").write_bytes('{"schema_version": 9}'.encode())
         msg = [m for _, m in mversion.doctor_issues(self.cfg) if m.startswith("state")][0]
         self.assertIn("state-v0-20260101-000000Z", msg); self.assertIn("folder", msg); self.assertIn("copy", msg)
 
@@ -660,9 +660,9 @@ class TestReviewMinors(Base):
     # M5
     def test_stale_tmp_entries_pruned(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        old_f = d / ".tmp-abc"; old_f.write_text("x"); self.age(old_f, 7200)
-        old_d = d / ".tmp-dir"; old_d.mkdir(); (old_d / "a.json").write_text("{}"); self.age(old_d, 7200)
-        new_f = d / ".tmp-new"; new_f.write_text("x")
+        old_f = d / ".tmp-abc"; old_f.write_bytes("x".encode()); self.age(old_f, 7200)
+        old_d = d / ".tmp-dir"; old_d.mkdir(); (old_d / "a.json").write_bytes("{}".encode()); self.age(old_d, 7200)
+        new_f = d / ".tmp-new"; new_f.write_bytes("x".encode())
         mversion.prune_backups("index", self.state)
         self.assertFalse(old_f.exists()); self.assertFalse(old_d.exists()); self.assertTrue(new_f.exists())
 
@@ -673,7 +673,7 @@ class TestReviewMinors(Base):
         old = os.environ.get("TZ")
         os.environ["TZ"] = "Pacific/Kiritimati"; time.tzset()  # UTC+14: local and UTC names differ
         try:
-            src = self.tmp / "f.json"; src.write_text("[]")
+            src = self.tmp / "f.json"; src.write_bytes("[]".encode())
             p = mversion.backup_file("inbox", src, 0, self.state)
             utc = time.strftime("%Y%m%d-%H%M", time.gmtime())
         finally:
@@ -688,19 +688,19 @@ class TestReviewMinors(Base):
 
     def test_mixed_old_and_utc_names_are_listed(self):
         d = self.state / "backups"; d.mkdir(parents=True)
-        (d / "index-v0-20260101-000000.db").write_text("x")
-        (d / "index-v0-20260102-000000Z.db").write_text("x")
+        (d / "index-v0-20260101-000000.db").write_bytes("x".encode())
+        (d / "index-v0-20260102-000000Z.db").write_bytes("x".encode())
         self.assertEqual([p.name for p in mversion.backups("index", self.state)],
                          ["index-v0-20260101-000000.db", "index-v0-20260102-000000Z.db"])
 
     # M7
     def test_non_json_inbox_backed_up_before_overwrite(self):
-        self.inbox_path.write_text("not json {")
+        self.inbox_path.write_bytes("not json {".encode())
         mcapture.Inbox(self.inbox_path).add({"claim": "x", "op": "ADD", "type": "user"})
         names = self.backups("inbox")
         self.assertEqual(len(names), 1)
-        self.assertEqual((self.state / "backups" / names[0]).read_text(), "not json {")
-        self.assertEqual(json.loads(self.inbox_path.read_text())["schema_version"], 1)
+        self.assertEqual((self.state / "backups" / names[0]).read_text(encoding="utf-8"), "not json {")
+        self.assertEqual(json.loads(self.inbox_path.read_text(encoding="utf-8"))["schema_version"], 1)
 
     def test_missing_inbox_needs_no_backup(self):
         mcapture.Inbox(self.inbox_path).add({"claim": "x", "op": "ADD", "type": "user"})

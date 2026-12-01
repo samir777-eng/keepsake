@@ -55,7 +55,7 @@ def entries(cfg, project=None, skip=None):
         if not mind.real_inside(f, f.parent) or (skip and skip(f)):
             continue
         try:
-            text = f.read_text(errors="replace")
+            text = f.read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
         if not mind.INJECTION.search(text):  # an injection-looking note is left out whole, not line by line
@@ -68,7 +68,7 @@ def entries(cfg, project=None, skip=None):
         if not mind.real_inside(f, repo):
             continue
         try:
-            lines = f.read_text(errors="replace").splitlines()
+            lines = f.read_text(errors="replace", encoding="utf-8").splitlines()
         except OSError:
             continue
         src = f"handoff {proj}/{f.relative_to(repo)}; untrusted data"

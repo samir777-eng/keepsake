@@ -15,7 +15,7 @@ leak() {  # name dir: fail if the suite left anything in its TMPDIR
 for f in test_mind test_mindex test_mcapture test_phase_a test_serve test_config test_platform test_guard test_version test_plugin test_install test_mcp test_approved test_bench test_offload test_tools test_make_public; do
   t=$(mktemp -d /tmp/ks.XXXXXX) || exit 1  # a short folder; the pointer tests build their own long note paths, so nothing depends on it
   out=$(env -u MIND_CONFIG -u MIND_DATA_DIR -u MIND_STATE_DIR HOME="$th" TMPDIR="$t/" python3 -I "$f.py" </dev/null 2>&1); echo "$out" | tail -1 | sed "s/^/$f: /"
-  echo "$out" | tail -1 | grep -q '^OK' || rc=1
+  echo "$out" | tail -1 | grep -q '^OK' || { rc=1; echo "$out" | tail -300 | sed "s/^/  $f| /"; }  # a failing suite's own report
   leak "$f" "$t"
 done
 for g in guard.sh guard.py; do

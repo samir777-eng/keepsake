@@ -136,7 +136,7 @@ class TestLinux(Base):
         self.assertFalse(mplatform.confirm("Claude memory", "t", "Save", platform="linux"))
         self.assertEqual(r.calls, [])
         self.assertIn("zenity", mplatform.last_reason())
-        self.assertNotIn("kdialog", Path(mplatform.__file__).read_text().split("def _linux")[1].split("def ")[0])
+        self.assertNotIn("kdialog", Path(mplatform.__file__).read_text(encoding="utf-8").split("def _linux")[1].split("def ")[0])
 
     def tk(self):
         self.tools()
@@ -233,11 +233,12 @@ class TestLinux(Base):
 class TestWindowsScriptParses(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell not installed")
     def test_windows_script_parses(self):  # parse only, nothing runs (the form itself needs Windows)
-        d = tmpdir(self); (d / "s.ps1").write_text(mplatform.WIN_SCRIPT, encoding="utf-8")
-        (d / "check.ps1").write_text("$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile"
-                                     "($args[0],[ref]$t,[ref]$e);$e.Count;$e | ForEach-Object { $_.Message }")
+        d = tmpdir(self); (d / "s.ps1").write_bytes(mplatform.WIN_SCRIPT.encode())
+        (d / "check.ps1").write_bytes(("$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile"
+                                     "($args[0],[ref]$t,[ref]$e);$e.Count;$e | ForEach-Object { $_.Message }").encode())
+        (d / "tmp").mkdir()  # pwsh's .NET runtime may keep a .dotnet folder in its temp dir: give it this test's own
         r = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(d / "check.ps1"), str(d / "s.ps1")],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(d / "tmp")), encoding="utf-8")
         self.assertEqual(r.stdout.strip(), "0", r.stdout + r.stderr)
 
 
@@ -373,7 +374,7 @@ class TestNoShellAnywhere(unittest.TestCase):
         for f in ("mplatform.py", "mind.py", "mindex.py", "mcapture.py", "mserve.py", "mstate.py", "mconfig.py", "guard.py"):
             p = here / f
             if p.exists():
-                src = p.read_text()
+                src = p.read_text(encoding="utf-8")
                 self.assertFalse(re.search(r"shell\s*=\s*True|os\.system\(|os\.popen\(", src), f)
 
 
@@ -381,7 +382,7 @@ class TestPortableSources(unittest.TestCase):
     SOURCES = ("mind.py", "mindex.py", "mcapture.py", "mserve.py", "mstate.py", "mconfig.py")
 
     def src(self, f):
-        return (Path(__file__).parent / f).read_text()
+        return (Path(__file__).parent / f).read_text(encoding="utf-8")
 
     def test_no_direct_fcntl(self):
         for f in self.SOURCES:
@@ -397,6 +398,96 @@ class TestPortableSources(unittest.TestCase):
             self.assertNotIn('"/usr/bin/open"', self.src(f), f)
             self.assertNotIn("/usr/bin/osascript", self.src(f), f)  # only mplatform knows the dialog tools
             self.assertNotIn('path="/usr/bin:', self.src(f), f)
+
+    def test_text_io_names_utf8_and_writes_lf(self):
+        """Windows below Python 3.15 reads and writes text in the ANSI code page and turns "\\n" into "\\r\\n" when
+        writing: every text read names its encoding, every text write also passes newline (or writes bytes), and every
+        subprocess text pipe names its encoding and errors. A mode the scan cannot read (not a constant), or a subprocess
+        call that passes **kwargs, fails unless its line carries `# io: binary` (bytes, or not a file at all); os.popen,
+        subprocess.getoutput and getstatusoutput are never used. Aliases count: `import subprocess as sp`,
+        `from subprocess import run as r`, `from os import popen` are read as the module's own names."""
+        here = Path(__file__).parent
+        files = (sorted(p for p in here.glob("*.py") if not p.name.startswith("test_")) + [here / "scripts" / "make_public.py"]
+                 + sorted((here / "bench").glob("*.py")))
+        bad = self.text_io_findings([(str(f.relative_to(here)), f.read_text(encoding="utf-8")) for f in files])
+        self.assertEqual(bad, [], "\n".join(bad))
+
+    def test_the_text_io_check_sees_through_aliases(self):
+        src = "\n".join(["import subprocess as sp", "from subprocess import run as r, getoutput, check_call",
+                         "from os import popen", "import io as stdio", "",
+                         'sp.run(["x"], text=True)', 'r(["x"], universal_newlines=True)', 'getoutput("x")',
+                         'check_call(["x"], encoding="utf-8")', 'popen("x")', "stdio.TextIOWrapper(b)",
+                         'sp.run(["x"], text=True, encoding="utf-8", errors="replace")', 'r(["x"])'])
+        got = [line.split(": ", 1)[0] for line in self.text_io_findings([("x.py", src)])]
+        self.assertEqual(sorted(got, key=lambda x: int(x.split(":")[1])), [f"x.py:{n}" for n in range(6, 12)])
+
+    def text_io_findings(self, sources):
+        """The text-I/O findings ("path:line: why") for [(path, source)]; see test_text_io_names_utf8_and_writes_lf."""
+        import ast
+        bad = []
+        for rel, src in sources:
+            lines = src.split("\n")
+            tree = ast.parse(src)
+            modules, names = {}, {}  # local alias -> module; local name -> (module, its own name)
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Import):
+                    for a in n.names:
+                        modules[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+                elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
+                    for a in n.names:
+                        names[a.asname or a.name] = (n.module, a.name)
+            for n in ast.walk(tree):
+                if not isinstance(n, ast.Call):
+                    continue
+                fn, kws = n.func, {k.arg for k in n.keywords}
+                name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", None)
+                base = getattr(getattr(fn, "value", None), "id", None)
+                if isinstance(fn, ast.Attribute) and base in modules:
+                    base = modules[base]
+                elif isinstance(fn, ast.Name) and name in names:
+                    base, name = names[name]
+                marked = "# io: binary" in lines[n.lineno - 1]
+
+                def mode_of(i, default):
+                    m = [k.value for k in n.keywords if k.arg == "mode"] or n.args[i:i + 1]
+                    return m[0].value if m and isinstance(m[0], ast.Constant) else default if not m else None
+
+                def text_mode(mode, what):
+                    if mode is None:
+                        return None if marked else f"{what} with a mode the scan cannot read (mark `# io: binary`)"
+                    if "b" in mode:
+                        return None
+                    if "encoding" not in kws:
+                        return f"{what}({mode!r}) without encoding"
+                    if set(mode) & set("wax+") and "newline" not in kws:
+                        return f"{what}({mode!r}) without newline"
+                    return None
+                why = None
+                if name == "read_text" and isinstance(fn, ast.Attribute) and "encoding" not in kws:
+                    why = "read_text without encoding"
+                elif name == "write_text" and isinstance(fn, ast.Attribute):
+                    why = "write_text (no newline argument before 3.10: write bytes or open(..., newline=''))"
+                elif name == "popen" and base == "os":
+                    why = "os.popen (a shell, and a text pipe in the ANSI code page)"
+                elif name in ("NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"):
+                    why = text_mode(mode_of(1 if name == "SpooledTemporaryFile" else 0, "w+b"), name)
+                elif name == "TextIOWrapper" and "encoding" not in kws:
+                    why = "TextIOWrapper without encoding"
+                elif name in ("open", "fdopen") and base not in ("os", "webbrowser", "tarfile", "mplatform") or \
+                        (name == "fdopen" and base == "os"):
+                    why = text_mode(mode_of(0 if isinstance(fn, ast.Attribute) and base not in ("io", "os") else 1, "r"),
+                                    "open")
+                elif name in ("getoutput", "getstatusoutput") and base == "subprocess":
+                    why = f"subprocess.{name} (a shell, and text in the ANSI code page)"
+                elif name in ("run", "check_output", "Popen", "call", "check_call") and \
+                        (base == "subprocess" or name in ("check_output", "Popen")):
+                    if None in kws and not ({"encoding", "errors"} <= kws or marked):  # **kw: text=True may be in it
+                        why = f"{name}(**...) without encoding and errors (or `# io: binary` when it is never text)"
+                    elif kws & {"text", "universal_newlines", "encoding"} and not {"encoding", "errors"} <= kws:
+                        why = f"{name}(text=True) without encoding and errors"
+                if why:
+                    bad.append(f"{rel}:{n.lineno}: {why}")
+        return bad
 
     def test_serve_opens_the_browser_portably(self):
         import mserve
@@ -539,7 +630,7 @@ class TestTty(Base):
         code = ("import sys; sys.path.insert(0, %r); import mplatform; "
                 "print(mplatform.tty_confirm('t', 'Save', timeout=1), mplatform.last_reason())" % str(Path(__file__).parent))
         r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=20,
-                           start_new_session=True, stdin=subprocess.DEVNULL)  # like a tool process: no terminal
+                           start_new_session=True, stdin=subprocess.DEVNULL, encoding="utf-8")  # like a tool process: no terminal
         self.assertTrue(r.stdout.startswith("False no controlling terminal"), r.stdout + r.stderr)
 
     def test_codes_are_random_four_words(self):
@@ -562,7 +653,7 @@ class TestLock(unittest.TestCase):
                                 "t=time.monotonic()\n"
                                 "with mplatform.lock(%r, timeout=0.3) as b: print(b, round(time.monotonic()-t,1)>=0.3)"
                                 % (str(Path(__file__).parent), str(self.p), str(self.p))],
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, encoding="utf-8")
             self.assertEqual(r.stdout.split(), ["False", "False", "True"], r.stderr)
         with mplatform.lock(self.p, blocking=False) as again:
             self.assertTrue(again)
@@ -572,7 +663,7 @@ class TestLock(unittest.TestCase):
             pr = subprocess.Popen([sys.executable, "-I", "-c",
                                    "import sys; sys.path.insert(0,%r); import mplatform\n"
                                    "with mplatform.lock(%r) as ok: print(ok)" % (str(Path(__file__).parent), str(self.p))],
-                                  stdout=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, text=True, encoding="utf-8")
             time.sleep(0.3)
             self.assertIsNone(pr.poll())
         self.assertEqual(pr.communicate(timeout=20)[0].strip(), "True")
@@ -643,43 +734,43 @@ class TestMisc(Base):
             self.assertTrue(mplatform.symlinks_supported(d, platform="win32"))
         mplatform._symlinks.clear()
 
-    def test_path_tool_skips_relative_entries_and_the_current_folder(self):
+    def test_path_tool_skips_relative_entries_and_the_current_folder(self):  # the POSIX rules (no PATHEXT), on any OS
         root = tmpdir(self)
         for d in ("repo", "repo/bin", "sys"):
             (root / d).mkdir(parents=True, exist_ok=True)
         for f in ("repo/claude", "repo/bin/claude", "sys/claude"):
-            (root / f).write_text("#!/bin/sh\n"); (root / f).chmod(0o755)
+            (root / f).write_bytes("#!/bin/sh\n".encode()); (root / f).chmod(0o755)
         old = os.getcwd()
         os.chdir(root / "repo"); self.addCleanup(os.chdir, old)
         path = os.pathsep.join(["", ".", "bin", str(root / "repo"), str(root / "sys")])
         with mock.patch.dict(os.environ, {"PATH": path}):
-            self.assertEqual(mplatform.path_tool("claude"), str(root / "sys" / "claude"))
+            self.assertEqual(mplatform.path_tool("claude", platform="linux"), str(root / "sys" / "claude"))
         with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["bin", str(root / "repo")])}):
-            self.assertIsNone(mplatform.path_tool("claude"))  # never the bare name, never the current folder
+            self.assertIsNone(mplatform.path_tool("claude", platform="linux"))  # never the bare name, never the current folder
 
     def test_path_tool_skips_folders_inside_the_current_folder(self):
         root = tmpdir(self).resolve()
         for d in ("repo/.venv/bin", "repo/node_modules/.bin", "sys"):
             (root / d).mkdir(parents=True)
-            (root / d / "claude").write_text("#!/bin/sh\n"); (root / d / "claude").chmod(0o755)
+            (root / d / "claude").write_bytes("#!/bin/sh\n".encode()); (root / d / "claude").chmod(0o755)
         old = os.getcwd(); os.chdir(root / "repo"); self.addCleanup(os.chdir, old)
         path = os.pathsep.join([str(root / "repo/.venv/bin"), str(root / "repo/node_modules/.bin"), str(root / "sys")])
         with mock.patch.dict(os.environ, {"PATH": path}):
-            self.assertEqual(mplatform.path_tool("claude"), str(root / "sys" / "claude"))
+            self.assertEqual(mplatform.path_tool("claude", platform="linux"), str(root / "sys" / "claude"))
 
     def test_path_tool_from_home_or_root_still_finds_user_tools(self):
         home = tmpdir(self).resolve()
         (home / ".local/bin").mkdir(parents=True)
-        (home / ".local/bin/claude").write_text("#!/bin/sh\n"); (home / ".local/bin/claude").chmod(0o755)
+        (home / ".local/bin/claude").write_bytes("#!/bin/sh\n".encode()); (home / ".local/bin/claude").chmod(0o755)
         old = os.getcwd(); self.addCleanup(os.chdir, old)
-        with mock.patch.dict(os.environ, {"PATH": str(home / ".local/bin"), "HOME": str(home)}):
+        with mock.patch.dict(os.environ, {"PATH": str(home / ".local/bin"), "HOME": str(home), "USERPROFILE": str(home)}):
             for cwd in (home, Path("/")):  # a session in ~ (or /) must not lose ~/.local/bin, but never cwd itself
                 os.chdir(cwd)
-                self.assertEqual(mplatform.path_tool("claude"), str(home / ".local/bin/claude"), cwd)
+                self.assertEqual(mplatform.path_tool("claude", platform="linux"), str(home / ".local/bin/claude"), cwd)
 
     def test_windows_path_tool_uses_pathext_and_no_current_folder(self):
         root = tmpdir(self); (root / "git").mkdir(); (root / "cwd").mkdir()
-        (root / "git" / "git.EXE").write_text("x"); (root / "cwd" / "git.bat").write_text("x")
+        (root / "git" / "git.EXE").write_bytes("x".encode()); (root / "cwd" / "git.bat").write_bytes("x".encode())
         old = os.getcwd(); os.chdir(root / "cwd"); self.addCleanup(os.chdir, old)
         with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([str(root / "cwd"), str(root / "git")]),
                                           "PATHEXT": ".COM;.EXE;.BAT;.CMD"}):
@@ -715,8 +806,8 @@ class TestMisc(Base):
         self.assertIn("claude", str(e.exception))
 
     def test_find_tool(self):
-        with mock.patch("mplatform.os.name", "posix"), mock.patch("mplatform.shutil.which", lambda n, path=None: path):
-            self.assertEqual(mplatform.find_tool("git"), "/usr/bin:/opt/homebrew/bin:/usr/local/bin")
+        with mock.patch("mplatform.shutil.which", lambda n, path=None: path):
+            self.assertEqual(mplatform.find_tool("git", platform="linux"), "/usr/bin:/opt/homebrew/bin:/usr/local/bin")
 
     def test_dialog_name(self):
         self.assertEqual(mplatform.dialog_name("darwin"), "Mac dialog")
@@ -857,7 +948,7 @@ class TestWiring(InboxBase):
                 % (str(Path(__file__).parent), str(self.inbox.path), str(cid)))
         env = {**os.environ, "MIND_STATE_DIR": str(self.state)}
         r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30,
-                           start_new_session=True, stdin=subprocess.DEVNULL, env=env)
+                           start_new_session=True, stdin=subprocess.DEVNULL, env=env, encoding="utf-8")
         self.assertIn("no controlling terminal", r.stdout + r.stderr)
         self.assertEqual(mcapture.Inbox(self.inbox.path).get(cid)["status"], "pending")
 
@@ -867,7 +958,7 @@ class TestWiring(InboxBase):
         note = self.cfg.global_memory / "leaky.md"
         note.parent.mkdir(parents=True, exist_ok=True)
         text = "---\nname: leaky\ndescription: x\nmetadata:\n  type: project\n---\n\n" + secret + "\n"
-        note.write_text(text)
+        note.write_bytes(text.encode())
         for plat, want in (("darwin", "move it to the Keychain and keep a pointer"), ("linux", "secret-tool store"),
                            ("win32", "cmdkey /generic:")):
             with mock.patch("mplatform.sys.platform", plat):
@@ -880,8 +971,8 @@ class TestWiring(InboxBase):
     def test_forget_dialog_draws_hidden_characters_instead_of_refusing(self):
         g = self.cfg.global_memory; g.mkdir(parents=True, exist_ok=True)
         note = g / "odd.md"
-        note.write_text("---\nname: odd\ndescription: port \u202e4100 \x1b[2K done\nmetadata:\n  type: project\n---\n\nx\n")
-        (g / "MEMORY.md").write_text("# Memory\n- [Odd](odd.md) — odd\n")
+        note.write_bytes("---\nname: odd\ndescription: port \u202e4100 \x1b[2K done\nmetadata:\n  type: project\n---\n\nx\n".encode())
+        (g / "MEMORY.md").write_bytes("# Memory\n- [Odd](odd.md) — odd\n".encode())
         seen = []
         with mock.patch("mcapture.mac_confirm", lambda info, text=None, button="Save": seen.append(text) or False):
             with self.assertRaises(mcapture.NeedsUser):

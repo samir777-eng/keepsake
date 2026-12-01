@@ -55,9 +55,9 @@ def table(res, split):
 
 def commit():
     try:
-        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True, text=True).stdout.strip()
+        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
         dirty = subprocess.run(["git", "status", "--porcelain", "--", ".", ":!bench/RESULTS.md"], cwd=HERE.parent,
-                               capture_output=True, text=True).stdout.strip()  # the results file itself does not count
+                               capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()  # the results file itself does not count
         return sha + (" (+ uncommitted changes)" if dirty else "")
     except OSError:
         return "unknown"
@@ -119,7 +119,7 @@ def write_section(path, key, text):
     block = f"<!-- {key} -->\n{text.strip()}\n<!-- /{key} -->"
     pat = re.compile(rf"<!-- {re.escape(key)} -->.*?<!-- /{re.escape(key)} -->", re.S)
     new = pat.sub(lambda m: block, old) if pat.search(old) else old.rstrip() + "\n\n" + block + "\n"
-    path.write_text(new if new.endswith("\n") else new + "\n", encoding="utf-8")
+    path.write_bytes((new if new.endswith("\n") else new + "\n").encode())
 
 
 def main(argv):

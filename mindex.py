@@ -73,7 +73,7 @@ def default_db(cfg, busy_ms=2000):
 
 
 def _doc(cfg, f):
-    text = f.read_text(errors="replace")
+    text = f.read_text(errors="replace", encoding="utf-8")
     fm = mind.frontmatter_all(text)
     b = mind._fm_bounds(text)
     body = text[b[1]:].split("\n", 1)[-1] if b else text
@@ -326,7 +326,7 @@ def past_prompts(root, limit=300, per_session=10, per_project=60, roots=None):
             continue
         taken = 0
         try:
-            fh = open(f, errors="replace")
+            fh = open(f, errors="replace", encoding="utf-8")
         except OSError:
             continue
         with fh:
@@ -773,7 +773,7 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         texts = {}
         for h in keep:  # read each picked note once: its current claim (supersede at read time) and missing paths
             try:
-                texts[h["path"]] = Path(h["path"]).read_text(errors="replace")
+                texts[h["path"]] = Path(h["path"]).read_text(errors="replace", encoding="utf-8")
             except OSError:
                 texts[h["path"]] = None
         summary = lambda h: mind.shown_description(h["description"], texts[h["path"]]) if texts.get(h["path"]) else h["description"]
@@ -783,7 +783,7 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         shown, used, spent_logged = set(), 0, False
         if state_file:
             try:
-                st = json.loads(state_file.read_text())
+                st = json.loads(state_file.read_text(encoding="utf-8"))
                 st = {"shown": st} if isinstance(st, list) else st  # older state files: a plain list of paths
                 shown, used = set(st.get("shown", [])), int(st.get("tokens", 0))
                 spent_logged = bool(st.get("budget_logged"))
@@ -839,7 +839,7 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         def save(st):
             state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = state_file.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({**st, "budget_logged": spent_logged} if spent_logged else st))
+            tmp.write_bytes(json.dumps({**st, "budget_logged": spent_logged} if spent_logged else st).encode("utf-8"))
             os.replace(tmp, state_file)
         if state_file and used + cost > int(s.get("session_token_budget") or 10 ** 9):
             if not spent_logged:  # once per session, so a spent budget is visible, not silent
@@ -963,7 +963,7 @@ def rule_notes(cfg, state_dir=None):
         if f.name == "MEMORY.md" or str(f) in mute or approval.held(f):  # held: written outside keepsake (B6c)
             continue
         try:
-            text = f.read_text(errors="replace")
+            text = f.read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
         fm = mind.frontmatter_all(text)
@@ -1051,7 +1051,7 @@ def _agent_rule_exists(cwd):
             pass
     for f in files:
         try:
-            perms = json.loads(f.read_text()).get("permissions", {})
+            perms = json.loads(f.read_text(encoding="utf-8")).get("permissions", {})
         except (OSError, ValueError, AttributeError):
             continue
         for kind in ("ask", "deny"):

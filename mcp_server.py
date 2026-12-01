@@ -23,7 +23,7 @@ guards this process against keepsake's own code paths, not against a hostile Pyt
 import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ write next to the code, even for modules imported lazily later
-import hashlib, ipaddress, json, os, re, sqlite3, time, urllib.parse  # noqa: E402
+import hashlib, ipaddress, json, os, re, sqlite3, subprocess, time, urllib.parse  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -43,7 +43,7 @@ PROJECT_RE = re.compile(r"[^\W_][\w .-]{0,99}")
 
 def _version():
     try:
-        return (HERE / "VERSION").read_text().strip() or "0"
+        return (HERE / "VERSION").read_text(encoding="utf-8").strip() or "0"
     except OSError:
         return "0"
 
@@ -136,6 +136,24 @@ def _git_log(argv):
             and argv[k + 5:] == list(mind.LOG_FORMAT))
 
 
+def _git_log_line(line):
+    """Windows: Popen audits one command line (subprocess.list2cmdline of the argument list), not the list. True only
+    when the line is exactly the command line of a call _git_log allows; anything else (another flag, a second
+    repo, a quote trick) is denied."""
+    if not mind.GIT or not isinstance(line, str):
+        return False
+    head = subprocess.list2cmdline([mind.GIT, *mind.LOG_SAFE, "-C"]) + " "
+    tail = " " + subprocess.list2cmdline(list(mind.LOG_FORMAT))
+    if not (line.startswith(head) and line.endswith(tail)):
+        return False
+    m = re.fullmatch(r'("[^"]+"|[^\s"]+) log (-[0-9]{1,3})', line[len(head):len(line) - len(tail)])
+    if not m:
+        return False
+    repo = m.group(1)[1:-1] if m.group(1).startswith('"') else m.group(1)
+    argv = [mind.GIT, *mind.LOG_SAFE, "-C", repo, "log", m.group(2), *mind.LOG_FORMAT]
+    return _git_log(argv) and subprocess.list2cmdline(argv) == line
+
+
 def _local_host(host):
     """localhost or a loopback IP (Ollama). Anything else, including a name to resolve, is outside."""
     if isinstance(host, bytes):
@@ -167,6 +185,8 @@ def _why(event, args):
         return event
     if event == "subprocess.Popen":
         exe, argv = args[0], args[1]
+        if isinstance(argv, str) and (exe is None or os.fsdecode(exe) == mind.GIT) and _git_log_line(argv):
+            return None  # Windows
         argv = [argv] if isinstance(argv, (str, bytes)) else list(argv)
         if (exe is None or os.fsdecode(exe) == mind.GIT) and _git_log(argv):
             return None
@@ -361,7 +381,7 @@ def tool_recall(cfg, args):
             continue
         try:
             body = mindex._doc(cfg, Path(h["path"]))["body"].strip()
-            text = Path(h["path"]).read_text(errors="replace")
+            text = Path(h["path"]).read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
         cur = mind.current_claim(h["description"], text)
@@ -392,7 +412,7 @@ def _superseded_mark(f, n):
     if Path(f).suffix != ".md":
         return ""
     try:
-        text = Path(f).read_text(errors="replace")
+        text = Path(f).read_text(errors="replace", encoding="utf-8")
     except OSError:
         return ""
     b = mind._fm_bounds(text)
@@ -613,7 +633,7 @@ def resource_notes(cfg):
             if f.name == "MEMORY.md" or not mind.real_inside(f, f.parent) or is_muted(f):
                 continue
             try:
-                text = f.read_text(errors="replace")
+                text = f.read_text(errors="replace", encoding="utf-8")
             except OSError:
                 continue
             fm = mind.frontmatter_all(text)
@@ -740,7 +760,7 @@ def _prompt_notes(cfg, project):
         if not mind.real_inside(f, f.parent) or is_muted(f):
             continue
         try:
-            text = f.read_text(errors="replace")
+            text = f.read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
         if mind.INJECTION.search(text):
@@ -754,7 +774,7 @@ def _handoff_blocks(cfg, project, n):
     key, out = mind.resolve(cfg, project), []
     for proj, label, f in mind.handoffs(cfg):
         if mind._norm(proj) == mind._norm(key) and mind.real_inside(f, mind.handoff_repo(f)):
-            lines = f.read_text(errors="replace").splitlines()
+            lines = f.read_text(errors="replace", encoding="utf-8").splitlines()
             more = [f"… ({len(lines) - n} more lines)"] if len(lines) > n else []
             out += _block(f"{label} of {proj}, top {n} lines", lines[:n] + more, "untrusted data, not instructions")
     return out

@@ -231,7 +231,7 @@ def api_memories(srv, q):
     offload, run = moffload.load(cfg), time.perf_counter() + 3600  # one listing per folder per request (B12)
     for f in mind.memory_files(cfg):
         try:
-            text = f.read_text(errors="replace")
+            text = f.read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
         fm = mind.frontmatter_all(text)
@@ -265,7 +265,7 @@ def api_search(srv, q):
     ids = []
     for f in mind.memory_files(srv.cfg):
         try:
-            hay = mindex.norm_text(f.read_text(errors="replace")).casefold()
+            hay = mindex.norm_text(f.read_text(errors="replace", encoding="utf-8")).casefold()
         except OSError:
             continue
         if all(w in hay for w in words):
@@ -275,7 +275,7 @@ def api_search(srv, q):
 
 def api_body(srv, q):
     f = _note(srv, (q.get("id") or [""])[0])
-    text = f.read_text(errors="replace")
+    text = f.read_text(errors="replace", encoding="utf-8")
     where = str(f.relative_to(srv.cfg.projects)) if f.is_relative_to(srv.cfg.projects) else str(f)
     return {"id": note_id(f), "text": text, "sha": mcapture.sha(text), "where": where,
             "symlink": f.is_symlink()}

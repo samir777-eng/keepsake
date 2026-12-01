@@ -203,7 +203,7 @@ def _notes(cfg, project, skip):
         if not mind.real_inside(f, f.parent) or (skip and skip(f)):
             continue
         try:
-            text = f.read_text(errors="replace")
+            text = f.read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
         fm = mind.frontmatter_all(text)

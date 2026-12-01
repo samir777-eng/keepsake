@@ -71,7 +71,7 @@ def config_path():
 def read_file(path=None):
     """The raw config file as a dict; {} when it is missing, unreadable or not a JSON object."""
     try:
-        data = json.loads(Path(path or config_path()).read_text())
+        data = json.loads(Path(path or config_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -263,7 +263,7 @@ def auto_memory_dir(home=None):
     found = None
     for f in (home / ".claude/settings.json", home / ".claude/settings.local.json"):
         try:
-            v = json.loads(f.read_text()).get("autoMemoryDirectory")
+            v = json.loads(f.read_text(encoding="utf-8")).get("autoMemoryDirectory")
         except (OSError, ValueError, AttributeError):
             continue
         if isinstance(v, str) and (v.startswith("/") or v.startswith("~/")):

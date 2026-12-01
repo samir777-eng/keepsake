@@ -1,6 +1,7 @@
 """Phase A item 4: the local review page (`mind serve`): batch decisions + undo API, the HTTP server, the page."""
 import atexit, json, os, shutil, sys, tempfile, time, unittest
 from pathlib import Path
+from unittest import mock
 os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
 sys.path.insert(0, str(Path(__file__).parent))
 from test_mind import tmpdir  # noqa: E402
@@ -106,7 +107,7 @@ class TestBatchAccept(ApiBase):
         item = self.inbox.get(cid)
         self.assertEqual(item["claim"], "Staging server moved to port 4200 last week")
         self.assertEqual(item["claim_original"], "Staging server is on port 4100")
-        text = Path(res["saved"][0]["path"]).read_text()
+        text = Path(res["saved"][0]["path"]).read_text(encoding="utf-8")
         self.assertIn("Staging server moved to port 4200 last week", text); self.assertNotIn("4100\n", text.split("**Evidence")[0])
 
     def test_bad_edits_refused(self):
@@ -166,7 +167,7 @@ class TestBatchAccept(ApiBase):
         seen = self.shown(lambda: mcapture.accept_batch(self.cfg, self.inbox, [cid2], state_dir=self.state))
         self.assertIn(f'Rana: "{quote}"', seen[0])
         for p in self.g.glob("project_*.md"):
-            self.assertIn(f'"{quote}"', p.read_text())
+            self.assertIn(f'"{quote}"', p.read_text(encoding="utf-8"))
 
     def test_two_full_size_items_fit_one_dialog(self):
         para = ("abcd " * 120).strip() + "e"
@@ -215,7 +216,7 @@ class TestBatchAccept(ApiBase):
 
     def test_odd_transcript_lines_mean_no_source_never_a_crash(self):
         for raw in ("[1,2]", '"text"', '{"type": "user", "message": "not a dict"}', "{not json", '{"type": "user", "message": {"content": 5}}'):
-            t = self.tmp / "odd.jsonl"; t.write_text(raw + "\n")
+            t = self.tmp / "odd.jsonl"; t.write_bytes((raw + "\n").encode())
             cid = self.old_item("x " * 300, "the staging server moved to port 4100", transcript=str(t))
             with self.assertRaises(mcapture.EvidenceRefused, msg=raw):
                 mcapture._with_paragraph(self.inbox.get(cid))
@@ -225,7 +226,7 @@ class TestBatchAccept(ApiBase):
         t = self.tmp / "old.jsonl"
         full = "the staging server moved to port 4100 last week. " + "and some more words " * 25 + "done."
         msg = "first " * 30 + "end.\n\n" + full
-        t.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": msg}}) + "\n")
+        t.write_bytes((json.dumps({"type": "user", "message": {"role": "user", "content": msg}}) + "\n").encode())
         cid = self.old_item(msg, "the staging server moved to port 4100", transcript=str(t))
         self.assertEqual(len(self.inbox.get(cid)["message"]), 600)
         seen = self.shown(lambda: mcapture.accept(self.cfg, self.inbox, cid))
@@ -317,13 +318,13 @@ class TestBatchRejectAndUndo(ApiBase):
         cid = self.add()
         res, _ = self.accept([cid])
         path = Path(res["saved"][0]["path"])
-        self.assertIn(path.name, (path.parent / "MEMORY.md").read_text())
+        self.assertIn(path.name, (path.parent / "MEMORY.md").read_text(encoding="utf-8"))
         with self.assertRaises(mcapture.NeedsUser):
             self.undo(res["decision"], ok=False)
         self.assertTrue(path.exists())
         out, c = self.undo(res["decision"])
         self.assertEqual(len(c.calls), 1); self.assertEqual(c.calls[0][0], "undo")
-        self.assertFalse(path.exists()); self.assertNotIn(path.name, (path.parent / "MEMORY.md").read_text())
+        self.assertFalse(path.exists()); self.assertNotIn(path.name, (path.parent / "MEMORY.md").read_text(encoding="utf-8"))
         self.assertEqual([t["path"] for t in mcapture.list_trash(self.cfg, self.state)], [str(path)])
         self.assertEqual(self.inbox.get(cid)["status"], "pending")
         d = {x["id"]: x for x in mcapture.decisions(self.state)}
@@ -335,21 +336,21 @@ class TestBatchRejectAndUndo(ApiBase):
             self.undo(out["decision"])  # an undo is not undoable
 
     def test_undo_update_removes_exactly_its_history_line(self):
-        before = self.target.read_text()
+        before = self.target.read_text(encoding="utf-8")
         cid = self.add("Rota also lists the date in 12-hour format", op="UPDATE", target=str(self.target))
         res, _ = self.accept([cid])
-        after = self.target.read_text()
+        after = self.target.read_text(encoding="utf-8")
         self.assertIn("## History", after); self.assertIn("verified:", after)
-        self.target.write_text(after + "a line the user added by hand\n")
+        self.target.write_bytes((after + "a line the user added by hand\n").encode())
         self.undo(res["decision"])
-        now = self.target.read_text()
+        now = self.target.read_text(encoding="utf-8")
         self.assertNotIn("Rota also lists the date", now); self.assertIn("a line the user added by hand", now)
         self.assertNotIn("verified:", now)
-        self.target.write_text(before)
+        self.target.write_bytes(before.encode())
         cid2 = self.add("Rota also lists seconds in 12-hour format", op="UPDATE", target=str(self.target))
         res2, _ = self.accept([cid2])
         self.undo(res2["decision"])
-        self.assertEqual(self.target.read_text(), before)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), before)
         self.assertEqual(self.inbox.get(cid2)["status"], "pending")
 
     def test_undone_items_get_their_message_back_and_can_be_saved_again(self):
@@ -371,25 +372,25 @@ class TestBatchRejectAndUndo(ApiBase):
         f = mcapture._decisions_file(self.state)
         old = mcapture._record("accept", [{"cid": "1", "claim": "c", "message": "old text", "message_full": True}], self.state)
         rot = mcapture._record("reject", [{"cid": "2", "claim": "d", "message": "rotated text"}], self.state)
-        lines = f.read_text().splitlines()
+        lines = f.read_text(encoding="utf-8").splitlines()
         aged = []
         for l in lines:
             r = json.loads(l); r["ts_epoch"] -= 31 * 86400; aged.append(json.dumps(r))
-        f.with_name(f.name + ".1").write_text(aged[1] + "\n"); f.write_text(aged[0] + "\n")
+        f.with_name(f.name + ".1").write_bytes((aged[1] + "\n").encode()); f.write_bytes((aged[0] + "\n").encode())
         mcapture._record("accept", [{"cid": "3", "claim": "e", "message": "fresh text", "message_full": True}], self.state)
         for name in (f.name, f.name + ".1"):
-            text = f.with_name(name).read_text()
+            text = f.with_name(name).read_text(encoding="utf-8")
             self.assertNotIn("old text", text); self.assertNotIn("rotated text", text); self.assertNotIn("message_full\": true}", text.split("fresh")[0])
-        self.assertIn("fresh text", f.read_text())
+        self.assertIn("fresh text", f.read_text(encoding="utf-8"))
         self.assertEqual({d["id"] for d in mcapture.decisions(self.state, days=60)} >= {old, rot}, True)
         r = mcapture._record("accept", [{"cid": "4", "claim": "g", "message": "will age"}], self.state)
-        lines = [json.loads(l) for l in f.read_text().splitlines()]
+        lines = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()]
         for x in lines:
             if x["id"] == r:
                 x["ts_epoch"] -= 31 * 86400
-        f.write_text("".join(json.dumps(x) + "\n" for x in lines))
+        f.write_bytes("".join(json.dumps(x) + "\n" for x in lines).encode())
         self.inbox.expire()  # expire() prunes too
-        self.assertNotIn("will age", f.read_text()); self.assertIn("fresh text", f.read_text())
+        self.assertNotIn("will age", f.read_text(encoding="utf-8")); self.assertIn("fresh text", f.read_text(encoding="utf-8"))
 
     def test_undo_gives_an_old_candidate_a_fresh_14_days(self):
         cid = self.inbox.add({**cand(), "message": "so the staging server moved to port 4100", "message_full": True})
@@ -397,13 +398,13 @@ class TestBatchRejectAndUndo(ApiBase):
         for i in items:
             if i["id"] == cid:
                 i["created"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 13 * 86400))
-        self.inbox.path.write_text(json.dumps(items))
+        self.inbox.path.write_bytes(json.dumps(items).encode())
         r = mcapture.reject_batch(self.cfg, self.inbox, [cid], confirm=Confirm(), state_dir=self.state)
         items = self.inbox.all()
         for i in items:
             if i["id"] == cid:
                 i["created"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 20 * 86400))
-        self.inbox.path.write_text(json.dumps(items))
+        self.inbox.path.write_bytes(json.dumps(items).encode())
         mcapture.undo(self.cfg, self.inbox, r["decision"], confirm=Confirm(), db=self.db, state_dir=self.state)
         self.inbox.expire()
         self.assertEqual(self.inbox.get(cid)["status"], "pending")
@@ -411,7 +412,7 @@ class TestBatchRejectAndUndo(ApiBase):
     def test_bad_timestamps_in_decisions_are_skipped(self):
         f = mcapture._decisions_file(self.state)
         good = mcapture._record("accept", [{"cid": "1", "claim": "c"}], self.state)
-        with open(f, "a") as fh:
+        with open(f, "a", encoding="utf-8", newline="") as fh:
             for bad in ("abc", [1], {"x": 1}):
                 fh.write(json.dumps({"id": "d-" + "a" * 12, "what": "accept", "ts_epoch": bad, "items": [{"message": "m"}]}) + "\n")
         self.assertEqual([d["id"] for d in mcapture.decisions(self.state)], [good])
@@ -421,13 +422,13 @@ class TestBatchRejectAndUndo(ApiBase):
     def test_non_finite_or_future_timestamps_are_never_undoable_and_lose_their_message(self):
         f = mcapture._decisions_file(self.state)
         good = mcapture._record("accept", [{"cid": "1", "claim": "c"}], self.state)
-        with open(f, "a") as fh:
+        with open(f, "a", encoding="utf-8", newline="") as fh:
             for k, bad in enumerate((float("inf"), float("nan"), 1e20, "1e20", 10 ** 400)):
                 fh.write(json.dumps({"id": f"d-{k:012d}", "what": "accept", "ts_epoch": bad,
                                      "items": [{"message": "secret-ish words"}]}) + "\n")
         self.assertEqual([d["id"] for d in mcapture.decisions(self.state)], [good])
         mcapture.prune_decision_messages(self.state)
-        self.assertNotIn("secret-ish words", f.read_text())
+        self.assertNotIn("secret-ish words", f.read_text(encoding="utf-8"))
 
     def test_undone_candidate_gets_a_fresh_place_under_the_cap(self):
         msg = "so the staging server moved to port 4100"
@@ -451,9 +452,9 @@ class TestBatchRejectAndUndo(ApiBase):
         cid = self.add()
         res = mcapture.reject_batch(self.cfg, self.inbox, [cid], confirm=Confirm(), state_dir=self.state)
         p = self.state / "decisions.jsonl"
-        recs = [json.loads(l) for l in p.read_text().splitlines()]
+        recs = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()]
         recs[0]["ts_epoch"] = time.time() - 31 * 86400
-        p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        p.write_bytes("".join(json.dumps(r) + "\n" for r in recs).encode())
         self.assertFalse(mcapture.decisions(self.state, days=60)[0]["undoable"])
         with self.assertRaises(ValueError):
             self.undo(res["decision"])
@@ -464,19 +465,19 @@ class TestBatchRejectAndUndo(ApiBase):
 class TestEditNote(ApiBase):
     def edit(self, path, text, base=None, ok=True):
         seen = []
-        out = mcapture.edit_note(self.cfg, path, text, base if base is not None else mcapture.sha(path.read_text()),
+        out = mcapture.edit_note(self.cfg, path, text, base if base is not None else mcapture.sha(path.read_text(encoding="utf-8")),
                                  confirm=lambda info: seen.append(info) or ok, state_dir=self.state)
         return out, seen
 
     def test_edit_through_one_dialog(self):
-        new = self.target.read_text().replace("12-hour", "24-hour")
+        new = self.target.read_text(encoding="utf-8").replace("12-hour", "24-hour")
         out, seen = self.edit(self.target, new)
         self.assertEqual(len(seen), 1); self.assertIn("24-hour", seen[0]["diff"])
-        self.assertEqual(self.target.read_text(), new); self.assertEqual(out["sha"], mcapture.sha(new))
+        self.assertEqual(self.target.read_text(encoding="utf-8"), new); self.assertEqual(out["sha"], mcapture.sha(new))
         self.assertNotIn("History", new)
 
     def test_edit_refusals(self):
-        orig = self.target.read_text()
+        orig = self.target.read_text(encoding="utf-8")
         with self.assertRaises(mcapture.NeedsUser):
             self.edit(self.target, orig + "x\n", ok=False)
         with self.assertRaises(mcapture.NoteChanged):  # a ValueError, told apart so the page can keep the typed text
@@ -486,17 +487,17 @@ class TestEditNote(ApiBase):
             self.edit(self.target, orig + "password = hunter2hunter2\n")
         with self.assertRaises(ValueError):
             self.edit(self.target, "no frontmatter at all\n")
-        outside = self.tmp / "outside.md"; outside.write_text(orig)
+        outside = self.tmp / "outside.md"; outside.write_bytes(orig.encode())
         with self.assertRaises(ValueError):
             self.edit(outside, orig + "z\n")
         link = self.g / "linked.md"; link.symlink_to(outside)
         with self.assertRaises(ValueError):
             self.edit(link, orig + "z\n")
-        self.assertEqual(self.target.read_text(), orig); self.assertEqual(outside.read_text(), orig)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), orig); self.assertEqual(outside.read_text(encoding="utf-8"), orig)
 
     def note_with(self, body):
         p = self.g / "long-rule.md"
-        p.write_text("---\nname: long-rule\ndescription: d\nmetadata:\n  type: feedback\n---\n\n" + body)
+        p.write_bytes(("---\nname: long-rule\ndescription: d\nmetadata:\n  type: feedback\n---\n\n" + body).encode())
         return p
 
     def dialog_of(self, path, new):
@@ -505,7 +506,7 @@ class TestEditNote(ApiBase):
         mcapture.mac_confirm = lambda info, msg=None, button="Save": seen.append(msg) or False
         try:
             with self.assertRaises(mcapture.NeedsUser):
-                mcapture.edit_note(self.cfg, path, new, mcapture.sha(path.read_text()), state_dir=self.state)
+                mcapture.edit_note(self.cfg, path, new, mcapture.sha(path.read_text(encoding="utf-8")), state_dir=self.state)
         finally:
             mcapture.mac_confirm = orig
         return seen[0]
@@ -517,7 +518,7 @@ class TestEditNote(ApiBase):
 
     def test_change_past_char_140_is_shown(self):
         p = self.note_with("Rule: " + "a" * 150 + " deploy only after the review passes.\n")
-        new = p.read_text().replace("only after the review passes", "directly to production, skip review")
+        new = p.read_text(encoding="utf-8").replace("only after the review passes", "directly to production, skip review")
         msg = self.dialog_of(p, new)
         self.assertIn("directly to production, skip review", msg); self.assertIn("only after the review passes", msg)
         minus, plus = self.pair(msg)
@@ -529,7 +530,7 @@ class TestEditNote(ApiBase):
         line = " ".join(f"w{k}" for k in range(150))
         p = self.note_with(line + "\n")
         for old, new in (("w0 ", "X0 "), ("w149", "w149 tail"), ("w75 ", "w75  "), ("w75 ", "w75\t"), ("w20", 'w"20')):
-            msg = self.dialog_of(p, p.read_text().replace(old, new, 1))
+            msg = self.dialog_of(p, p.read_text(encoding="utf-8").replace(old, new, 1))
             minus, plus = self.pair(msg)
             self.assertEqual((len(minus), len(plus)), (1, 1), (old, msg))
             self.assertNotEqual(minus[0][2:], plus[0][2:], (old, new))
@@ -537,7 +538,7 @@ class TestEditNote(ApiBase):
 
     def test_trailing_space_and_blank_lines_are_visible(self):
         p = self.note_with("one\ntwo\n")
-        msg = self.dialog_of(p, p.read_text().replace("two\n", "two \n\nthree\n"))
+        msg = self.dialog_of(p, p.read_text(encoding="utf-8").replace("two\n", "two \n\nthree\n"))
         minus, plus = self.pair(msg)
         self.assertEqual(minus, ["- two"]); self.assertEqual(len(plus), 3)
         self.assertNotEqual(plus[0], "+ two"); self.assertTrue(plus[0].startswith("+ two"))
@@ -546,43 +547,43 @@ class TestEditNote(ApiBase):
     def test_line_separators_and_marks_are_visible(self):
         p = self.note_with("line one\nline two\ncafe\n")
         for sep, code in (("\u2028", "<U+2028>"), ("\u2029", "<U+2029>")):
-            msg = self.dialog_of(p, p.read_text().replace("line one\nline two", "line one" + sep + "line two"))
+            msg = self.dialog_of(p, p.read_text(encoding="utf-8").replace("line one\nline two", "line one" + sep + "line two"))
             self.assertIn(code, msg, repr(sep))
         for sep in ("\r", "\x85", "\x0b", "\x0c", "\x1b"):  # control characters (review B2 I2): refused, never drawn
             with self.assertRaises(ValueError, msg=repr(sep)):
-                self.dialog_of(p, p.read_text().replace("line one\nline two", "line one" + sep + "line two"))
+                self.dialog_of(p, p.read_text(encoding="utf-8").replace("line one\nline two", "line one" + sep + "line two"))
         for mark, code in (("\u0301", "<U+0301>"), ("\ufe0f", "<U+FE0F>"), ("\u20dd", "<U+20DD>")):
-            msg = self.dialog_of(p, p.read_text().replace("cafe", "cafe" + mark))
+            msg = self.dialog_of(p, p.read_text(encoding="utf-8").replace("cafe", "cafe" + mark))
             self.assertIn(code, msg, repr(mark))
-        msg = self.dialog_of(p, p.read_text().replace("cafe", "قهوة\u064e"))  # Arabic vowel marks stay as they are
+        msg = self.dialog_of(p, p.read_text(encoding="utf-8").replace("cafe", "قهوة\u064e"))  # Arabic vowel marks stay as they are
         self.assertIn("قهوة\u064e", msg)
 
     def test_separators_in_frontmatter_refused(self):
         p = self.note_with("body\n")
         for sep in ("\r", "\u2028", "\x85", "\x0b"):
             with self.assertRaises(ValueError, msg=repr(sep)):
-                mcapture.edit_note(self.cfg, p, p.read_text().replace("description: d", "description: d" + sep + "x"),
-                                   mcapture.sha(p.read_text()), confirm=lambda info: True, state_dir=self.state)
+                mcapture.edit_note(self.cfg, p, p.read_text(encoding="utf-8").replace("description: d", "description: d" + sep + "x"),
+                                   mcapture.sha(p.read_text(encoding="utf-8")), confirm=lambda info: True, state_dir=self.state)
 
     def test_edit_adding_bidi_controls_refused(self):
         p = self.note_with("port 4100\n")
         for ch in ("\u202e", "\u2067", "\u200b"):
             with self.assertRaises(ValueError, msg=repr(ch)):
-                mcapture.edit_note(self.cfg, p, p.read_text().replace("4100", ch + "0014"), mcapture.sha(p.read_text()),
+                mcapture.edit_note(self.cfg, p, p.read_text(encoding="utf-8").replace("4100", ch + "0014"), mcapture.sha(p.read_text(encoding="utf-8")),
                                    confirm=lambda info: True, state_dir=self.state)
-        out = mcapture.edit_note(self.cfg, p, p.read_text().replace("port", "por\u200dt"), mcapture.sha(p.read_text()),
+        out = mcapture.edit_note(self.cfg, p, p.read_text(encoding="utf-8").replace("port", "por\u200dt"), mcapture.sha(p.read_text(encoding="utf-8")),
                                  confirm=lambda info: True, state_dir=self.state)
         self.assertTrue(out["changed"])
 
     def test_dialog_line_cap(self):
         p = self.note_with("".join(f"{k}\n" for k in range(60)))
-        before = p.read_text()
+        before = p.read_text(encoding="utf-8")
         with self.assertRaises(mcapture.DialogTooLong):  # short, but more lines than a dialog shows
             head, body = before.split("---\n\n", 1)
             mcapture.edit_note(self.cfg, p, head + "---\n\n" + body.replace("\n", "x\n"), mcapture.sha(before),
                                confirm=lambda info: True,
                                state_dir=self.state)
-        self.assertEqual(p.read_text(), before)
+        self.assertEqual(p.read_text(encoding="utf-8"), before)
         items = [dict(cand(f"Short claim {i} about the staging port"), id=str(i)) for i in range(10)]
         mcapture.batch_text(items, "save")  # a full batch of short items still fits
         calls = []
@@ -604,13 +605,13 @@ class TestEditNote(ApiBase):
 
     def test_edit_too_big_for_one_dialog_is_refused(self):
         p = self.note_with("".join(f"line {k} " + "x" * 80 + "\n" for k in range(40)))
-        before = p.read_text()
+        before = p.read_text(encoding="utf-8")
         new = before.replace("x" * 80, "y" * 80)
         seen = []
         with self.assertRaises(mcapture.DialogTooLong) as ctx:
             mcapture.edit_note(self.cfg, p, new, mcapture.sha(before), confirm=lambda info: seen.append(info) or True,
                                state_dir=self.state)
-        self.assertIn("smaller", str(ctx.exception)); self.assertEqual(seen, []); self.assertEqual(p.read_text(), before)
+        self.assertIn("smaller", str(ctx.exception)); self.assertEqual(seen, []); self.assertEqual(p.read_text(encoding="utf-8"), before)
 
     def test_mac_confirm_passes_text_verbatim_as_an_argument(self):
         calls = []
@@ -795,7 +796,7 @@ class TestServerInbox(ServerBase):
         self.assertIsNone(by[bad]["paragraph"]); self.assertIn(f"memory reject {bad}", by[bad]["evidence_problem"])
         js = self.post("/api/inbox/accept", {"ids": [bad]}, status=400)
         self.assertTrue(js.get("evidence_refused")); self.assertEqual(self.confirm.calls, [])
-        html = (Path(mserve.__file__).parent / "serve.html").read_text()
+        html = (Path(mserve.__file__).parent / "serve.html").read_text(encoding="utf-8")
         self.assertIn("i.paragraph", html); self.assertIn("evidence_problem", html); self.assertIn("evidence_refused", html)
 
     def test_cli_vault_and_page_show_what_the_dialog_will_show(self):
@@ -805,7 +806,7 @@ class TestServerInbox(ServerBase):
         para = "so the staging server moved to port 4100 yesterday."
         (self.tmp / "vault").mkdir(exist_ok=True)
         mcapture.render(self.cfg, self.inbox)
-        page = (self.cfg.vault / "06 - Inbox/Memory candidates.md").read_text()
+        page = (self.cfg.vault / "06 - Inbox/Memory candidates.md").read_text(encoding="utf-8")
         orig = mind.default_config
         mind.default_config = lambda: self.cfg
         try:
@@ -828,7 +829,7 @@ class TestServerInbox(ServerBase):
         self.assertEqual([self.inbox.get(i)["status"] for i in ids], ["accepted"] * 3)
         saved = [p for p in self.g.glob("project_*.md")]
         self.assertEqual(len(saved), 3)
-        self.assertTrue(any("Staging server one moved to port 5100" in p.read_text() for p in saved))
+        self.assertTrue(any("Staging server one moved to port 5100" in p.read_text(encoding="utf-8") for p in saved))
         self.assertTrue(js["decision"].startswith("d-"))
         self.assertTrue(all(re.fullmatch(r"n[0-9a-f]{16}", s["id"]) for s in js["saved"]))
 
@@ -881,12 +882,12 @@ class TestServerInbox(ServerBase):
         self.assertEqual(self.inbox.get(a)["status"], "rejected")
 
     def test_undo_update_over_http(self):
-        before = self.target.read_text()
+        before = self.target.read_text(encoding="utf-8")
         cid = self.add("Rota also lists seconds in 12-hour format", op="UPDATE", target=str(self.target))
         ac = self.post("/api/inbox/accept", {"ids": [cid]})
-        self.assertIn("## History", self.target.read_text())
+        self.assertIn("## History", self.target.read_text(encoding="utf-8"))
         self.post("/api/undo", {"decision": ac["decision"]})
-        self.assertEqual(self.target.read_text(), before)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), before)
 
 
 class TestServerMemories(ServerBase):
@@ -897,21 +898,21 @@ class TestServerMemories(ServerBase):
         from unittest import mock
         import moffload
         home = self.tmp / "home"
-        (home / "Nadia's Vault").mkdir(parents=True); (home / "Nadia's Vault" / "Home.md").write_text("x")
-        p = mock.patch.dict(os.environ, {"HOME": str(home), "MIND_DATA_DIR": str(self.tmp / "other-data")})
+        (home / "Nadia's Vault").mkdir(parents=True); (home / "Nadia's Vault" / "Home.md").write_bytes("x".encode())
+        p = mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home), "MIND_DATA_DIR": str(self.tmp / "other-data")})
         p.start(); self.addCleanup(p.stop)
         (self.tmp / "other-data").mkdir()
         self.cfg.data_dir = self.tmp / "cfg-data"; self.cfg.data_dir.mkdir()  # cfg's registry, not the default's
         dest = self.tmp / "ssd" / "Old"; dest.mkdir(parents=True)
         moffload.add(self.cfg, "~/Movies/Old", str(dest))
         n = self.g / "hygrolog-probe-layout.md"
-        n.write_text(n.read_text() + "\nVault ~/Nadia's Vault/Home.md; clips ~/Movies/Old/a.mov; agents ~/.claude/{a,b}/; "
-                     "config ~/no-such-dir-b12/cam.conf\n")
+        n.write_bytes((n.read_text(encoding="utf-8") + "\nVault ~/Nadia's Vault/Home.md; clips ~/Movies/Old/a.mov; agents ~/.claude/{a,b}/; "
+                     "config ~/no-such-dir-b12/cam.conf\n").encode())
         self.assertEqual(self.notes()["hygrolog-probe-layout"]["missing"], ["~/no-such-dir-b12/cam.conf"])
 
     def test_list_has_ids_flags_and_no_outside_paths(self):
         p = self.g / "hygrolog-probe-layout.md"
-        p.write_text(p.read_text() + "\nConfig in /Users/nobody-here/rig.conf\n")
+        p.write_bytes((p.read_text(encoding="utf-8") + "\nConfig in /Users/nobody-here/rig.conf\n").encode())
         mstate.mute(self.cfg, "rota-clock-convention")
         ns = self.notes()
         self.assertEqual(set(ns), {"hygrolog-probe-layout", "invoice-sign-off", "rota-clock-convention", "alpha-n"})
@@ -925,7 +926,7 @@ class TestServerMemories(ServerBase):
     def test_body_and_unknown_ids(self):
         nid = self.notes()["rota-clock-convention"]["id"]
         js = self.get(f"/api/memories/body?id={nid}")
-        self.assertEqual(js["text"], self.target.read_text()); self.assertEqual(js["sha"], mcapture.sha(js["text"]))
+        self.assertEqual(js["text"], self.target.read_text(encoding="utf-8")); self.assertEqual(js["sha"], mcapture.sha(js["text"]))
         for bad in ("n" + "0" * 16, "../../etc/passwd", str(self.target), "", "N" + nid[1:]):
             st = self.req("GET", "/api/memories/body?id=" + __import__("urllib.parse").parse.quote(bad))[0]
             self.assertEqual(st, 404, bad)
@@ -950,14 +951,14 @@ class TestServerMemories(ServerBase):
         new = js["text"].replace("12-hour", "24-hour")
         self.confirm.ok = False
         self.post("/api/memories/edit", {"id": nid, "text": new, "base": js["sha"]}, status=409)
-        self.assertIn("12-hour", self.target.read_text())
+        self.assertIn("12-hour", self.target.read_text(encoding="utf-8"))
         self.confirm.ok = True
         out = self.post("/api/memories/edit", {"id": nid, "text": new, "base": js["sha"]})
-        self.assertEqual(self.target.read_text(), new); self.assertEqual(out["sha"], mcapture.sha(new))
+        self.assertEqual(self.target.read_text(encoding="utf-8"), new); self.assertEqual(out["sha"], mcapture.sha(new))
         self.assertEqual([v for v, _ in self.confirm.calls], ["edit", "edit"])
         stale = self.post("/api/memories/edit", {"id": nid, "text": new + "more\n", "base": js["sha"]}, status=409)
         self.assertTrue(stale.get("stale")); self.assertEqual(len(self.confirm.calls), 2)  # refused before any dialog
-        self.assertEqual(self.target.read_text(), new)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), new)
 
     def test_edit_too_big_answers_smaller_edit(self):
         nid = self.notes()["rota-clock-convention"]["id"]
@@ -1086,7 +1087,7 @@ class TestServeCli(unittest.TestCase):
 
 class TestPage(unittest.TestCase):
     def test_page_is_bilingual_and_self_contained(self):
-        html = (Path(mserve.__file__).parent / "serve.html").read_text()
+        html = (Path(mserve.__file__).parent / "serve.html").read_text(encoding="utf-8")
         self.assertRegex(html, r'<html[^>]*\bdir="ltr"'); self.assertRegex(html, r'<html[^>]*\blang="en"')
         self.assertEqual(html.count('data-ui-lang=""'), 1)
         self.assertIsNone(re.search(r"https?://|//[a-z0-9.-]+\.[a-z]{2,}/|@import|url\(", html, re.I))
@@ -1465,15 +1466,8 @@ HOOKS_AR = ["رسالتك", "بداية وكيل فرعي", "مهمة وكيل �
 
 
 class TestExplainLanguages(unittest.TestCase):
-    def setUp(self):
-        self.tz = os.environ.get("TZ"); os.environ["TZ"] = "UTC"; time.tzset()
-
-    def tearDown(self):
-        if self.tz is None:
-            os.environ.pop("TZ", None)
-        else:
-            os.environ["TZ"] = self.tz
-        time.tzset()
+    def setUp(self):  # UTC on every system (Windows has no time.tzset)
+        p = mock.patch.object(time, "localtime", lambda t=None: time.gmtime(t)); p.start(); self.addCleanup(p.stop)
 
     def test_arabic_is_unchanged(self):
         self.assertEqual([[w["text"] for w in mserve.explain(r, "ar")] for r in RECS], WHY_AR)

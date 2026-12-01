@@ -2,8 +2,8 @@
 
 Store: `<data dir>/offload.json` = {"schema_version": 1, "items": [{"orig", "dest", "kind", "moved", "bytes", "note",
 "volume", "tar_root", "copy", "present_at_add"}]} (a bare list is v0; mversion migrates it, a write backs it up first).
-`orig` is kept `~/`-relative under HOME; `dest` is absolute; `kind` is tar (a folder packed into one archive), file or
-dir; `volume` is the drive's mount point when DEST is on a separate drive (None: same disk); `tar_root` is the folder the
+`orig` is kept `~/`-relative under HOME, with "/" on every OS; `dest` is absolute; `kind` is tar (a folder packed into
+one archive), file or dir; `volume` is the drive's mount point when DEST is on a separate drive (None: same disk); `tar_root` is the folder the
 archive was made from (`cd ROOT && tar -cf X.tar <orig relative to ROOT>`; None: ORIG's parent), so members are paths
 relative to it; `copy` marks a backup copy whose original stays in place (not a move); `present_at_add` marks a move
 recorded with --force while ORIG still existed. Fields added later are optional: older entries read as None/False.
@@ -11,7 +11,8 @@ Written atomically under a lock; a store newer than this code is read, never wri
 readers and make writers refuse (never silently dropped). No field may hold a line break or control character: `add`
 refuses them, readers drop or blank them, and every hook line is cleaned again and escaped inside <offload-recall>.
 Readers never write: the doctor, `mind.missing_cited` / `check_cited` and the recall hook only read (one stat + one small JSON read).
-On macOS and Windows paths compare case-insensitively (their default file systems do).
+On macOS and Windows paths compare case-insensitively (their default file systems do); every comparison expands the
+stored form on the running OS first, so a store written on one OS reads the same on another.
 """
 import html, json, os, re, shlex, sys, time
 from pathlib import Path
@@ -25,6 +26,7 @@ CASE_INSENSITIVE = sys.platform in ("darwin", "win32")
 SCRATCH = "~/offload-restore"  # where a backup copy is unpacked: never over the original, which is still in place
 _TAR = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar", ".tgz", ".tbz2", ".txz")
 _AFTER = r"(?=$|[/\s'\"`),;:!?\]>]|\.(?!\w))"  # a path or name ends here (a full stop, not an extension)
+_AFTER_WIN = r"(?=$|[/\\\s'\"`),;:!?\]>]|\.(?!\w))"  # Windows: a backslash ends it too
 _BAD = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")  # C0, DEL, C1 (incl. U+0085), line/paragraph separators
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _cache = {}
@@ -55,9 +57,10 @@ def _under(p, root):
 
 
 def tilde(p):
+    """`~/…` with "/" on every OS (Windows too), so a store reads the same on each; other paths stay absolute."""
     home = os.path.normpath(os.path.expanduser("~"))
     p = expand(p)
-    return "~" + p[len(home):] if _under(p, home) else p
+    return "~" + p[len(home):].replace(os.sep, "/") if _under(p, home) else p
 
 
 def _clean(s, n=200):
@@ -163,10 +166,22 @@ def covering(items, p):
     return max(hits, key=lambda i: len(expand(i["orig"]))) if hits else None
 
 
+def _end():
+    """Where a path or name in a prompt ends; on Windows (separator \\) a backslash also ends it."""
+    return _AFTER_WIN if os.sep == "\\" else _AFTER
+
+
 def _forms_re(item):
+    """The stored ~/ form, the same with this OS's separator (a Windows prompt writes ~\\Downloads) and the absolute path."""
     flags = re.IGNORECASE if CASE_INSENSITIVE else 0
-    return [re.compile(r"(?<![\w.~/-])" + re.escape(f) + _AFTER, flags)
-            for f in sorted({item["orig"], expand(item["orig"])}, key=len, reverse=True)]
+    forms = {item["orig"], item["orig"].replace("/", os.sep), expand(item["orig"])}
+    end = _end()
+    return [re.compile(r"(?<![\w.~/-])" + re.escape(f) + end, flags) for f in sorted(forms, key=len, reverse=True)]
+
+
+def _name_re(name):
+    """A distinctive bare name as a whole word, in any case."""
+    return re.compile(r"(?<![\w.-])" + re.escape(name) + _end(), re.IGNORECASE)
 
 
 def offloaded_at(items, text, pos):
@@ -190,7 +205,8 @@ def tar_root(item):
 def member(item, p):
     """The archive member path for P (inside ORIG), relative to the tar root."""
     full, root = os.path.join(expand(item["orig"]), _inner(item, p)), tar_root(item)
-    return full[len(root.rstrip(os.sep)) + 1:] if _under(full, root) and _k(full) != _k(root) else os.path.basename(full)
+    m = full[len(root.rstrip(os.sep)) + 1:] if _under(full, root) and _k(full) != _k(root) else os.path.basename(full)
+    return m.replace(os.sep, "/")  # archive member names use "/" on every OS
 
 
 def _stem(dest):
@@ -201,16 +217,50 @@ def _stem(dest):
     return name
 
 
-def restore_hint(item, p=None):
-    """A shell command that puts the item (or the part of it at P) back without overwriting anything: tar -k, cp -n.
+def _ps(s):
+    """One PowerShell single-quoted argument: nothing inside is expanded; a quote (also the curly ones PowerShell
+    accepts as quotes) is doubled."""
+    return "'" + "".join(c * 2 if c in "'\u2018\u2019\u201a\u201b" else c for c in str(s)) + "'"
+
+
+def _q(s, platform=None):
+    """One argument of a command shown to the user or an agent: PowerShell's literal quoting on Windows (where ' and the
+    curly quotes all end a string), the sh quoting elsewhere."""
+    return _ps(s) if (platform or sys.platform) == "win32" else shlex.quote(s)
+
+
+def restore_hint(item, p=None, platform=None):
+    """A command that puts the item (or the part of it at P) back without overwriting anything. POSIX: an sh line
+    (tar -k, cp -n). Windows: "PowerShell: " and a line whose arguments are literal single-quoted strings: the built-in
+    tar -k, robocopy /XC /XN /XO (skips every existing file), Copy-Item only when the target is absent; folders are made
+    with [IO.Directory]::CreateDirectory (no wildcard reading of [ ] in a name, unlike New-Item -Path on PowerShell 5.1).
+    A member that starts with "-" comes after "--"; a member with "[" (and on Windows one with a character Windows
+    cannot hold in a name) is left out: the whole archive is unpacked, still without overwriting.
     A backup copy (its original is still in place) is unpacked into ~/offload-restore/<name>, never over the original."""
-    orig, dest, q = expand(item["orig"]), item["dest"], shlex.quote
+    win = (platform or sys.platform) == "win32"
+    orig, dest, q = expand(item["orig"]), item["dest"], (_ps if win else shlex.quote)
     rel = _inner(item, p) if p else ""
     copy = item.get("copy")
+    mkdir = lambda d: f"[IO.Directory]::CreateDirectory({q(d)}) | Out-Null; "
     if item.get("kind") == "tar":
         root = expand(f"{SCRATCH}/{_stem(dest)}") if copy else tar_root(item)
         m = member(item, p) if rel else ""
-        return f"mkdir -p {q(root)} && tar -xkf {q(dest)} -C {q(root)}" + (f" {q(m)}" if m else "")
+        if "[" in m or (win and any(c in m for c in '"<>|?*')):
+            m = ""  # bsdtar reads [ as a pattern (GNU tar does not: no escape fits both); Windows cannot hold "<>|?*
+        tail = ((" -- " if m.startswith("-") else " ") + q(m)) if m else ""
+        if win:
+            return f"PowerShell: {mkdir(root)}tar -xkf {q(dest)} -C {q(root)}{tail}"
+        return f"mkdir -p {q(root)} && tar -xkf {q(dest)} -C {q(root)}{tail}"
+    if win:
+        if item.get("kind") == "dir":
+            base = expand(f"{SCRATCH}/{_stem(dest)}") if copy else orig
+            if not rel:
+                return f"PowerShell: robocopy {q(dest)} {q(base)} /E /XC /XN /XO /R:1 /W:1"
+            src, target = os.path.join(dest, rel), os.path.join(base, rel)
+        else:
+            src, target = dest, os.path.join(expand(SCRATCH), os.path.basename(dest)) if copy else orig
+        return (f"PowerShell: if (-not (Test-Path -LiteralPath {q(target)})) {{ {mkdir(os.path.dirname(target))}"
+                f"Copy-Item -LiteralPath {q(src)} -Destination {q(target)} -Recurse }}")
     if item.get("kind") == "dir":
         base = expand(f"{SCRATCH}/{_stem(dest)}") if copy else orig
         if rel:
@@ -346,7 +396,7 @@ def _size(n):
     return f"{n:.1f} TB"
 
 
-def describe(item, p=None):
+def describe(item, p=None, platform=None):
     st = status(item)
     rel = _inner(item, p) if p else ""
     made = "backup copy made" if item.get("copy") else "moved"
@@ -359,10 +409,10 @@ def describe(item, p=None):
     elif st == "gone":
         lines.append("  the copy is not there any more (drive attached); check the drive")
     if item.get("copy"):
-        lines.append(f"  restore (into {SCRATCH}, never over the original): {restore_hint(item, p)}")
+        lines.append(f"  restore (into {SCRATCH}, never over the original): {restore_hint(item, p, platform)}")
     else:
-        lines.append(f"  restore (keeps existing files): {restore_hint(item, p)}  then "
-                     f"`mind offload remove {shlex.quote(item['orig'])}`")
+        lines.append(f"  restore (keeps existing files): {restore_hint(item, p, platform)}  then "
+                     f"`mind offload remove {_q(item['orig'], platform)}`")
     return [_clean(ln, 2000) for ln in lines]
 
 
@@ -396,24 +446,25 @@ def prompt_hits(cfg, prompt, skip=(), limit=MAX_LINES):
         pos = [m.start() for rx in _forms_re(i) for m in rx.finditer(text)]
         name = os.path.basename(expand(i["orig"]))
         if not i.get("copy") and distinctive(name):
-            pos += [m.start() for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + _AFTER, text, re.IGNORECASE)]
+            pos += [m.start() for m in _name_re(name).finditer(text)]
         if pos:
             found.append((min(pos), i))
     return [i for _, i in sorted(found, key=lambda x: x[0])[:limit]]
 
 
-def hook_line(item):
+def hook_line(item, platform=None):
     """One short line (no command: `mind offload where` gives it), cleaned of anything that could break a line."""
     st = status(item)
     o = _clean(item["orig"], 300)
-    ref = shlex.quote(o)  # a suggested command: $(...), ; and spaces must reach `where` as one literal argument
+    ref = _q(o, platform)  # a suggested command: $(...), ; and spaces must reach `where` as one literal argument
     if item.get("copy"):
         line = f"- {o} has a backup copy at {_clean(item['dest'], 300)} (made {_clean(item.get('moved'), 10)})"
     else:
         line = f"- {o} was moved to {_clean(item['dest'], 300)} on {_clean(item.get('moved'), 10)}"
     line += (f" (drive {_clean(item.get('volume'), 200)} not attached)" if st == "detached" else
              " (copy not found on the drive)" if st == "gone" else "")
-    return _clean(line + f"; details and restore: `mind offload where {ref}`", 900)
+    shell = "PowerShell: " if (platform or sys.platform) == "win32" else ""  # as the restore hints are labelled
+    return _clean(line + f"; details and restore: {shell}`mind offload where {ref}`", 900)
 
 
 def prompt_lines(cfg, prompt, skip=(), limit=MAX_LINES):
@@ -429,7 +480,7 @@ def block(lines):
                       'moved off this computer went">'] + [esc(x) for x in lines] + ["</offload-recall>"])
 
 
-def doctor_issues(cfg=None):
+def doctor_issues(cfg=None, platform=None):
     """info per drive that is not attached, warn per copy missing from an attached drive, info per moved original that
     is back (restored: remove the entry; never for a backup copy, whose original stays, nor for a move recorded with
     --force while the original still existed)."""
@@ -440,10 +491,10 @@ def doctor_issues(cfg=None):
             detached.setdefault(_clean(i.get("volume"), 200), []).append(o)
         elif st == "gone":
             out.append(("warn", f"offloaded copy not found: {_clean(i['dest'], 300)} (from {o}); check the drive, or "
-                                f"`mind offload remove {shlex.quote(o)}` if it is gone for good"))
+                                f"`mind offload remove {_q(o, platform)}` if it is gone for good"))
         elif not i.get("copy") and not i.get("present_at_add") and os.path.lexists(expand(i["orig"])):
             out.append(("info", f"offloaded {o} is back in its original place; `mind offload remove "
-                                f"{shlex.quote(o)}` once the restore is complete"))
+                                f"{_q(o, platform)}` once the restore is complete"))
     for vol, origs in detached.items():
         shown = ", ".join(origs[:3]) + (f" +{len(origs) - 3} more" if len(origs) > 3 else "")
         out.append(("info", f"{len(origs)} offloaded item(s) on {vol}, not attached: {shown}; attach it to check them "

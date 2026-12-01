@@ -139,7 +139,7 @@ def validate(corpus_dir, questions, calibration=None, private_terms=None):
         probs += _leak(f"calibration[{i}]", c.get("prompt"))
     cf = Path(corpus_dir) / "conflicts.json"
     if cf.is_file():
-        data = json.loads(cf.read_text())
+        data = json.loads(cf.read_text(encoding="utf-8"))
         for pair in data.get("conflicts", []) + data.get("lookalikes", []):
             for x in pair:
                 if x not in by_id:
@@ -321,9 +321,9 @@ def materialize(corpus_dir, root):
             shutil.copyfile(f, dest / f.name)
         layout["dirs"][folder.name] = dest
     layout["state"].mkdir(parents=True)
-    (data / "config.json").write_text(json.dumps({"user_name": "Bench User", "memory_root": str(projects),
+    (data / "config.json").write_bytes(json.dumps({"user_name": "Bench User", "memory_root": str(projects),
                                                   "project_roots": [str(work)], "vault": None, "journal": None,
-                                                  "backup": None}))
+                                                  "backup": None}).encode())
     layout["env"] = {"root": str(root), "HOME": str(home), "USERPROFILE": str(home), "MIND_DATA_DIR": str(data), "MIND_STATE_DIR": str(layout["state"])}
     return layout
 
@@ -420,7 +420,7 @@ def run(corpus_dir, questions, calibration, mode="keyword", embedder=None, setti
                     row["stale_ok"] = stale_ok(_line_for(block, by_id[q["gold"][0]]["path"]), q["current"], q["old"])
                 rows.append(row)
             db.close()
-            cdata = json.loads((Path(corpus_dir) / "conflicts.json").read_text()) if (Path(corpus_dir) / "conflicts.json").is_file() else {}
+            cdata = json.loads((Path(corpus_dir) / "conflicts.json").read_text(encoding="utf-8")) if (Path(corpus_dir) / "conflicts.json").is_file() else {}
             found = {frozenset((p["a"]["stem"], p["b"]["stem"])) for p in mconflicts.find(cfg)}
             gold_c = {frozenset(p) for p in cdata.get("conflicts", [])}
             look = {frozenset(p) for p in cdata.get("lookalikes", [])}

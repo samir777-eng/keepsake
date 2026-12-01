@@ -222,7 +222,7 @@ def _write(tools, data_dir=None):
     data = json.dumps({"schema_version": CURRENT, "tools": tools}, ensure_ascii=False, indent=1)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(data + "\n"); f.flush(); os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, p)
