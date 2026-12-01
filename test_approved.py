@@ -603,11 +603,14 @@ class TestOtherAgents(Fixture):
         r = self.mind("recall", "user", "about", "Lina")  # the approved note is not labelled; whichever other notes
         line = next(l for l in r.stdout.splitlines() if "user_about" in l)  # come back (on Windows the temp home
         self.assertNotIn(mapproved.LABEL, line)  # C:\Users\... puts "users" in every global note's indexed project)
-        for l in r.stdout.splitlines():  # are labelled exactly when they wait
-            if "feedback_zebra" in l or "feedback_tabs" in l:  # the two notes setUp left waiting
+        titles = [l for l in r.stdout.splitlines() if " \u2014 " in l]  # are labelled exactly when they wait; the
+        self.assertTrue(titles, r.stdout)  # label sits on a note's title line ("[type] stem \u2014 ..."), not its path line
+        for l in titles:
+            stem = l.split("] ", 1)[1].split(" \u2014 ", 1)[0]
+            if stem in ("feedback_zebra", "feedback_tabs"):  # the two notes setUp left waiting
                 self.assertIn(mapproved.LABEL, l)
-            elif " \u2014 " in l:
-                self.assertNotIn(mapproved.LABEL, l, l)
+            else:
+                self.assertNotIn(mapproved.LABEL, l)
         self.assertIn(mapproved.LABEL, self.mind("waiting").stdout)
         alpha_rule = self.alpha_rule
         alpha_rule.write_bytes((alpha_rule.read_text(encoding="utf-8") + "edited outside\n").encode())

@@ -1408,7 +1408,8 @@ def _cited(text, limit=CITED_MAX):
             tail = _TAIL.match(text, end).group(0)
             found.append((m.start(1), "abs", p, tail))
     for m in _WIN.finditer(text):
-        found.append((m.start(1), "win", m.group(1).rstrip(".,:;!?'\""), ""))
+        p = m.group(1).rstrip(".,:;!?'\"")
+        found.append((m.start(1), "win", p, _TAIL.match(text, m.start(1) + len(p)).group(0)))  # completed like 'abs'
     for m in _REL.finditer(text):
         p = m.group(1)
         parts = p.split("/")
@@ -1466,13 +1467,14 @@ def _rel_bases(repo, roots, deadline):
 def _candidates(kind, p, tail):
     """(shown, real path) where a home/absolute or Windows path may be, most likely first (lazy: a later one is only
     looked at when the earlier ones are missing)."""
-    if kind == "abs":
-        yield p, os.path.expanduser(p)
+    if kind in ("abs", "win"):
+        real = os.path.expanduser if kind == "abs" else (lambda x: x)
+        yield p, real(p)
         if tail[:1] in _CUT:  # cut at a space or an apostrophe: try up to 3 more words of the line
             ends = [m.start() for m in re.finditer(r"\s", tail[1:])][:3]
             for e in [x + 1 for x in ends] + [len(tail)]:
                 full = p + tail[:e].rstrip(".,:;!?'\"\u2019 ")
-                yield full, os.path.expanduser(full)
+                yield full, real(full)
         return
     yield p, p
 
@@ -1559,7 +1561,7 @@ def check_cited(text, repo=None, since=None, deadline=None, windows=None, limit=
             elif kind == "abs" and not p.endswith("/") and (
                     tail[:1] in _CUT[1:] or (tail[:1] == " " and not _REL_EXT.fullmatch(p.rsplit("/", 1)[-1]))):
                 p += "…"  # cut at an apostrophe, or at a space after a name with no extension: show that it is cut
-            if kind == "abs":
+            if kind in ("abs", "win"):  # a home/absolute path, or a Windows drive one (checked only on Windows)
                 if offload is None:
                     import moffload
                     offload = moffload.load()

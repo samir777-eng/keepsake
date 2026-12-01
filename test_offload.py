@@ -576,6 +576,21 @@ ConvertTo-Json -Depth 4 -InputObject @($out)
         self.assertEqual(mind.missing_cited(self.cfg, None, text, limit=5, offload=items), ["/Users/nobody-here/gone/x"])
         self.assertEqual(mind.missing_cited(self.cfg, None, abs_text, limit=5, offload=items), [])
 
+    def test_a_windows_path_inside_an_offloaded_original_is_offloaded(self):  # C:\... cited paths, on any host
+        import ntpath
+        home = "C:\\Users\\x"
+        exp = lambda p: ntpath.normpath(home + str(p)[1:] if str(p).startswith("~") else str(p))
+        items = [{"orig": "~/Movies/Fairlight Sound Library", "dest": "E:\\Mac-offload\\F.tar", "kind": "tar",
+                  "volume": None}]
+        with mock.patch.object(moffload.os, "sep", "\\"), mock.patch.object(moffload, "expand", exp):
+            for text in ("Sounds in C:\\Users\\x\\Movies\\Fairlight Sound Library\\kits.",  # cut at a space
+                         "Sounds in C:\\Users\\x/Movies/Fairlight Sound Library/kits.",  # mixed separators
+                         "Sounds in C:\\Users\\x\\Movies\\Fairlight Sound Library."):
+                r = mind.check_cited(text, windows=True, offload=items)
+                self.assertEqual([c["state"] for c in r], ["offloaded"], (text, r))
+            r = mind.check_cited("Gone: C:\\Users\\x\\Other Folder\\y.txt", windows=True, offload=items)
+            self.assertEqual([c["state"] for c in r], ["missing"], r)  # not under an offloaded original: missing
+
     # M1
     def test_refuses_home_root_and_their_ancestors(self):
         dest = self.tar()
