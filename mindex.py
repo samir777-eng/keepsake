@@ -181,7 +181,7 @@ def calibrate(cfg, db, embedder, prompts):
     items = [(p, "") if isinstance(p, str) else (p[0], p[1]) for p in prompts]
     vecs = []
     for s in range(0, len(items), 16):
-        vecs += embedder.embed([x[0] for x in items[s:s + 16]], "query")
+        vecs += embedder.embed([query_text(x[0][:2000]) for x in items[s:s + 16]], "query")  # the text the hook ranks
     bg = [(_unpack(_pack(v)), proj) for v, (_, proj) in zip(vecs, items)]
     rows = db.execute("SELECT v.path, v.v, d.project FROM vec v JOIN docs d ON d.path=v.path WHERE v.model=?", (embedder.name,)).fetchall()
     with db:
@@ -248,7 +248,7 @@ def calibrate_bm25(cfg, db, prompts, settings=None):
         return failed()
     pct = float(_settings(cfg, settings)["bm25_gate_pct"])
     docs = db.execute("SELECT path, project FROM docs").fetchall()  # before scoring: the notes the scores describe
-    scored = [(dict(bm25(db, q[:2000], k=None)), mind._norm(proj)) for q, proj in items]
+    scored = [(dict(bm25(db, query_text(q[:2000]), k=None)), mind._norm(proj)) for q, proj in items]  # as recall() ranks
     rows = []
     for path, project in docs:
         own = mind._norm(project)
@@ -378,9 +378,30 @@ def vector(db, qvec, model, k=20, stats=None):
 W_LEX = 0.15  # BM25 list weight in the fusion (vector list = 1.0); eval: vectors carry ranking, BM25 breaks ties
 
 
+def query_text(text, home=None):
+    """B14: `text` with the user's home folder written as `~`, for a search query only (never stored, logged or shown).
+    Every global note's title holds the home-folder slug, so a pasted home path would otherwise lift them all.
+    Case-insensitive; only the whole folder: not inside a longer path (foo<home>) and not a longer name (<home>2,
+    <home>.bak), so it must be followed by a separator, quote, whitespace, path-ending punctuation or the end.
+    A Windows home matches with either separator (also mixed or doubled, as in JSON) and its drive letter in either
+    case. Also after file:// (file:///) and the \\\\?\\ prefix, and before : | * & ]( … (PATH lists, shell, markdown)."""
+    h = str(Path.home() if home is None else home)
+    win = "\\" in h or re.match(r"[A-Za-z]:", h) is not None
+    sep = r"(?:\\\\?|/)" if win else "/"
+    parts = [p for p in re.split(r"[\\/]" if win else "/", h) if p]
+    if not text or not parts or (win and re.fullmatch(r"[A-Za-z]:", parts[0]) and len(parts) < 2):
+        return text
+    pat = (sep if h[:1] in "/\\" else "") + sep.join(re.escape(p) for p in parts)
+    before = r"(?:(?<![\w/\\.~])|(?<=file://)|(?<=file:///)|(?<=\\\\\?\\))"
+    after = r"""(?=[\\/:|*&…]|\]\(|[.,;:!?)\]}>]*(?:[\s"'`]|$))"""
+    return re.sub(before + pat + after, lambda m: "~", text, flags=re.IGNORECASE)
+
+
 def recall(cfg, query, k=5, db=None, embedder=None, mode="hybrid", w_lex=None, rrf_k=None, diag=None):
     """Ranked memory notes for a query: [{path, stem, name, description, type, score, bm25, cos}].
-    `diag` (a dict) receives diag["degraded"] when meaning-search could not run."""
+    `diag` (a dict) receives diag["degraded"] when meaning-search could not run. The query is searched as
+    query_text(query) (home folder as `~`); callers keep the original for anything they show or store."""
+    query = query_text(query)
     db = db or default_db(cfg)
     lex = bm25(db, query) if mode in ("hybrid", "bm25") else []
     vec, vstats = [], {}
@@ -754,7 +775,8 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         except sqlite3.OperationalError:
             pass  # another process is writing: rank on the current index
         diag = info if info is not None else {}
-        hits = recall(cfg, prompt[:2000], k=s["top"], db=db, embedder=embedder, diag=diag)
+        q = query_text(prompt[:2000])  # B14: what is ranked and gated (home folder as ~); `prompt` stays as typed
+        hits = recall(cfg, q, k=s["top"], db=db, embedder=embedder, diag=diag)
         approval = mapproved.View(cfg, state_dir)
         hits = [h for h in hits if not approval.held(h["path"])]  # B6c: written outside keepsake, not approved yet
         if diag.get("degraded"):
@@ -762,14 +784,14 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         proj = cwd_project(cfg, payload.get("cwd") or "")
         if any(h["cos"] is not None for h in hits):
             keep = [h for h in hits if passes_gate(h, s, proj) and
-                    (proj or outside_project_ok(h, hits, prompt, s["outside_margin"], s["top"]))]
+                    (proj or outside_project_ok(h, hits, q, s["outside_margin"], s["top"]))]
             if keep:  # only notes nearly as strong as the best one (3rd-ranked pointers were mostly noise)
                 best = max(h["cos"] for h in keep)
                 keep = [h for h in keep if h["cos"] >= best - s["rel_margin"]]
         else:  # keyword-only: no embed_model, Ollama down, or no vectors yet
-            keep = keyword_gate(hits, prompt, s, proj, matched=lambda path: matched_words(db, prompt, path))
+            keep = keyword_gate(hits, q, s, proj, matched=lambda path: matched_words(db, q, path))
         keep = harm_rules(keep, hits, s, not any(h["cos"] is not None for h in hits),
-                          terms=lambda: prompt_terms(db, prompt))  # B9 spike: all off by default
+                          terms=lambda: prompt_terms(db, q))  # B9 spike: all off by default
         texts = {}
         for h in keep:  # read each picked note once: its current claim (supersede at read time) and missing paths
             try:
@@ -1079,7 +1101,7 @@ def agent_rules_block(cfg, prompt, db, embedder, s, info=None, session=None, cwd
             qv = info.get("qvec")
             if vecs and qv is None:
                 try:
-                    qv = embedder.embed([prompt[:2000]], "query")[0]
+                    qv = embedder.embed([query_text(prompt[:2000])], "query")[0]
                 except Exception:
                     mstate.log_event("degraded", mstate.KEYWORD_ONLY, state_dir)
             meaning = bool(vecs) and qv is not None

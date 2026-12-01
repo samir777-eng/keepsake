@@ -595,6 +595,581 @@ class TestFailClosedScans(Base):
         self.assertFalse(self.out.exists())
 
 
+NEUTRAL = "{} <{}>".format(*make_public.IDENTITY)
+
+
+class UpdateBase(Base):
+    """B15: `--update CLONE`. The public repo is a local bare repository made from a first-release export; CLONE is a
+    clone of it. `--expect-remote` names the bare repository (the real public repo is never contacted)."""
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict(os.environ, {"KEEPSAKE_MAKE_PUBLIC_TEST": "1"})  # --expect-remote works only in tests
+        p.start(); self.addCleanup(p.stop)
+        rc, rep = self.run_it()
+        self.assertEqual(rc, 0, rep["steps"])
+        self.bare = self.tmp / "origin.git"
+        sh("git", "clone", "-q", "--bare", str(self.out), str(self.bare), cwd=self.tmp)
+        self.clone = self.tmp / "clone"
+        sh("git", "clone", "-q", str(self.bare), str(self.clone), cwd=self.tmp)
+        self.first = self.head()
+
+    def run_update(self, *extra, message="update the public tree", remote=None, clone=None):
+        report = self.tmp / "report.json"
+        if report.exists():
+            report.unlink()
+        args = ["--update", str(clone or self.clone), "--repo", str(self.repo), "--report", str(report)]
+        if remote is not False:
+            args += ["--expect-remote", str(remote or self.bare)]
+        if message is not None:
+            args += ["--message", message]
+        with mock.patch("sys.stdout"):
+            rc = make_public.main(args + list(extra))
+        return rc, (json.loads(report.read_text(encoding="utf-8")) if report.exists() else None)
+
+    def head(self, where=None):
+        return sh("git", "rev-parse", "HEAD", cwd=where or self.clone).strip()
+
+    def origin_main(self):
+        return sh("git", "rev-parse", "refs/heads/main", cwd=self.bare).strip()
+
+    def snapshot(self):
+        """Every work-tree file of CLONE (bytes and mode), HEAD, and git status: byte-identical means all equal."""
+        files = {}
+        for p in self.clone.rglob("*"):
+            rel = p.relative_to(self.clone).as_posix()
+            if rel == ".git" or rel.startswith(".git/") or p.is_dir():
+                continue
+            files[rel] = (p.read_bytes(), os.stat(p).st_mode)
+        return files, self.head(), sh("git", f"--work-tree={self.clone}", "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignored",
+                                       "--untracked-files=all", cwd=self.clone)
+
+    def change_private_repo(self):
+        """A new file, a changed file, a removed file and an executable bit, committed in the private repo."""
+        sh("git", "rm", "-q", "bench/benchlib.py", cwd=self.repo)
+        mf = self.repo / "scripts/public-manifest.txt"
+        mf.write_bytes(mf.read_text(encoding="utf-8").replace("bench/benchlib.py\n", "").encode())
+        (self.repo / "mind.py").chmod(0o755)
+        self.write({"newmod.py": "print('new')\n", "test_mind.py": "print('a changed test')\n"}, commit=True)
+
+    def assertRefused(self, rc, rep, words):
+        self.assertEqual(rc, 1, rep and rep["steps"])
+        self.assertIn(words, rep["steps"][-1])
+
+
+class TestUpdate(UpdateBase):
+    def test_up_to_date_makes_no_commit(self):
+        before = self.snapshot()
+        rc, rep = self.run_update()
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertIn("up to date", rep["steps"][-1])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(rep["update"], {"added": [], "changed": [], "removed": [], "commit": None, "pushed": False,
+                                         "resumed": False})
+
+    def test_overlay_adds_changes_and_removes_then_one_neutral_commit_without_push(self):
+        self.change_private_repo()
+        rc, rep = self.run_update(message="#2 add newmod, drop benchlib")
+        self.assertEqual(rc, 0, rep["steps"])
+        up = rep["update"]
+        self.assertEqual(up["added"], ["newmod.py"])
+        self.assertEqual(up["changed"], ["mind.py", "scripts/public-manifest.txt", "test_mind.py"])  # mind.py: mode
+        self.assertEqual(up["removed"], ["bench/benchlib.py"])
+        self.assertFalse(up["pushed"])
+        self.assertEqual(up["commit"], self.head())
+        self.assertEqual(sh("git", "rev-parse", "HEAD^", cwd=self.clone).strip(), self.first)  # one commit on top
+        log = sh("git", "log", "-1", "--format=%an <%ae>|%cn <%ce>|%B", cwd=self.clone).strip()
+        self.assertEqual(log, f"{NEUTRAL}|{NEUTRAL}|#2 add newmod, drop benchlib")
+        self.assertFalse((self.clone / "bench/benchlib.py").exists())
+        self.assertEqual((self.clone / "newmod.py").read_text(encoding="utf-8"), "print('new')\n")
+        self.assertTrue(os.access(self.clone / "mind.py", os.X_OK))
+        self.assertEqual(sh("git", "ls-tree", "HEAD", "mind.py", cwd=self.clone).split()[0], "100755")
+        self.assertEqual(sh("git", "status", "--porcelain", "--ignored", "--untracked-files=all", cwd=self.clone), "")
+        self.assertEqual(self.origin_main(), self.first)  # nothing pushed without --push
+        self.assertIn("git push origin HEAD:main", rep["steps"][-1])
+        # the work tree is now exactly a fresh export of the private repo
+        fresh = self.tmp / "fresh"
+        rc, rep2 = self.run_it(out=fresh)
+        self.assertEqual(rc, 0, rep2["steps"])
+        self.assertEqual(make_public.tree_hashes(fresh), make_public.tree_hashes(self.clone))
+
+    def test_push_lands_fast_forward_and_never_forces(self):
+        self.change_private_repo()
+        calls = []
+        real = make_public.git
+
+        def spy(repo, *args, **kw):
+            calls.append((os.path.realpath(repo), args))
+            return real(repo, *args, **kw)
+        with mock.patch.object(make_public, "git", spy):
+            rc, rep = self.run_update("--push")
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertTrue(rep["update"]["pushed"])
+        self.assertEqual(self.origin_main(), self.head())
+        self.assertEqual(sh("git", "rev-parse", "main^", cwd=self.bare).strip(), self.first)  # fast-forward
+        mine = [a for r, a in calls if r == os.path.realpath(self.clone)]
+        self.assertTrue(mine)
+        pushes = [a[a.index("push"):] for a in mine if "push" in a]
+        self.assertEqual(len(pushes), 1)
+        self.assertEqual(pushes[0][-2:], ("origin", "HEAD:main"))
+        self.assertFalse(any(x.startswith("--force") or x.startswith("+") or x == "-f" for x in pushes[0]))
+        # every git call in CLONE ran with hooks and fsmonitor off
+        for a in mine:
+            self.assertIn("core.fsmonitor=false", a)
+            self.assertIn(f"core.attributesFile={os.devnull}", a)
+            self.assertTrue(any(x.startswith("core.hooksPath=") for x in a))
+
+    def test_a_global_git_config_and_hooks_do_not_apply(self):
+        hooks = self.tmp / "evil-hooks"
+        hooks.mkdir()
+        marker = self.tmp / "hook-ran"
+        for h in ("pre-commit", "commit-msg", "post-commit", "pre-push", "post-checkout"):
+            (hooks / h).write_bytes(f"#!/bin/sh\necho {h} >> '{marker}'\n".encode())
+            (hooks / h).chmod(0o755)
+            shutil.copy(hooks / h, self.clone / ".git/hooks" / h)  # CLONE's own hooks too
+        cfg = f"[user]\n\tname = Planted Name\n\temail = planted@example.org\n[core]\n\thooksPath = {hooks}\n"
+        (self.home / ".gitconfig").write_bytes(cfg.encode())
+        xdg = self.tmp / "xdg"
+        (xdg / "git").mkdir(parents=True)
+        (xdg / "git/config").write_bytes(cfg.encode())
+        self.change_private_repo()
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg), "GIT_AUTHOR_NAME": "Env Name",
+                                          "GIT_COMMITTER_EMAIL": "env@example.org"}):
+            rc, rep = self.run_update("--push")
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertFalse(marker.exists())
+        log = sh("git", "log", "-1", "--format=%an <%ae>|%cn <%ce>", cwd=self.bare).strip()
+        self.assertEqual(log, f"{NEUTRAL}|{NEUTRAL}")
+
+    def test_not_ready_leaves_clone_byte_identical(self):
+        self.write({"mind.py": f"# {PLANTED}\n"}, commit=True)
+        before = self.snapshot()
+        rc, rep = self.run_update("--push")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("scans found something" in s for s in rep["steps"]), rep["steps"])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.origin_main(), self.first)
+
+    def test_a_failure_after_the_overlay_restores_clone(self):
+        self.change_private_repo()
+        before = self.snapshot()
+        for target, exc in (("verify_overlay", make_public.Refused("planted")), ("commit_update", RuntimeError("boom"))):
+            with self.subTest(target=target):
+                with mock.patch.object(make_public, target, side_effect=exc):
+                    rc, rep = self.run_update()
+                self.assertEqual(rc, 1)
+                self.assertIn("restored", " ".join(rep["steps"][-3:]))
+                self.assertEqual(self.snapshot(), before)
+
+    def test_message_is_required_single_line_and_scanned(self):
+        self.change_private_repo()
+        before = self.snapshot()
+        for msg, words in ((None, "--message is required"), ("", "--message is required"),
+                           ("first line\nsecond", "one line"), ("x\ry", "one line"), ("x y", "one line"),
+                           (f"thanks {PLANTED.upper()}", "the commit message"),
+                           ("from /Users/" + "jdoe/x", "the commit message")):
+            with self.subTest(msg=msg and msg[:8]):
+                rc, rep = self.run_update(message=msg)
+                self.assertRefused(rc, rep, words)
+                self.assertEqual(self.snapshot(), before)
+                self.assertNotIn(PLANTED, json.dumps(rep).lower())
+
+    def test_message_private_note_name_refused(self):
+        self.note("lighthouse-ledger-audit.md", "x\n")
+        self.change_private_repo()
+        self.assertRefused(*self.run_update(message="see lighthouse ledger audit"), "the commit message")
+
+    def committed(self, path):
+        return subprocess.run(["git", "show", f"HEAD:{path}"], cwd=str(self.clone), capture_output=True,
+                              env={**os.environ, **GIT_ENV}).stdout
+
+    def test_user_level_git_attributes_never_change_the_committed_bytes(self):  # review I1, repro B
+        xdg = self.tmp / "xdg"
+        (xdg / "git").mkdir(parents=True)
+        (xdg / "git/attributes").write_bytes(b"newmod.py ident\n")
+        self.write({"newmod.py": "# $Id: keep these exact bytes $\nprint(1)\n"}, commit=True)
+        (self.home / ".config/git").mkdir(parents=True)  # after the private commit: only the update run may see it
+        (self.home / ".config/git/attributes").write_bytes(b"newmod.py ident\n")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)}):
+            rc, rep = self.run_update()
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertEqual(self.committed("newmod.py"), b"# $Id: keep these exact bytes $\nprint(1)\n")
+
+    def test_the_commit_is_compared_with_the_export_by_content(self):  # review I1 (a)
+        self.change_private_repo()
+        before = self.snapshot()
+        real = make_public.head_state
+
+        def wrong(cg):  # as if git had stored other bytes for one file than the export holds
+            st = dict(real(cg))
+            if "newmod.py" in st:  # only after the commit
+                st["newmod.py"] = ("0" * 64, False)
+            return st
+        with mock.patch.object(make_public, "head_state", wrong):
+            rc, rep = self.run_update()
+        self.assertEqual(rc, 1)
+        self.assertIn("restored", " ".join(rep["steps"][-3:]))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_assume_unchanged_or_skip_worktree_is_refused(self):  # review I1, repro A
+        self.write({"newmod.py": "print('v1')\n"}, commit=True)
+        rc, rep = self.run_update("--push")
+        self.assertEqual(rc, 0, rep["steps"])
+        self.first = self.origin_main()
+        self.write({"newmod.py": "print('v2')\n"}, commit=True)
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                sh("git", "update-index", flag, "newmod.py", cwd=self.clone)
+                (self.clone / "newmod.py").write_bytes(b"print('v2')\n")
+                rc, rep = self.run_update()
+                self.assertRefused(rc, rep, "assume-unchanged or skip-worktree")
+                self.assertEqual(self.head(), self.first)
+                sh("git", "update-index", flag.replace("--", "--no-"), "newmod.py", cwd=self.clone)
+                sh("git", "checkout", "--", "newmod.py", cwd=self.clone)
+        rc, rep = self.run_update()  # without the flags the change is found and committed
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertEqual(rep["update"]["changed"], ["newmod.py"])
+        self.assertEqual(self.committed("newmod.py"), b"print('v2')\n")
+
+    def test_up_to_date_is_decided_from_head_not_from_disk(self):  # review I1 (b)
+        real = make_public.head_state
+
+        def stale(cg):
+            st = dict(real(cg))
+            st["mind.py"] = ("0" * 64, False)
+            return st
+        with mock.patch.object(make_public, "head_state", stale):
+            rc, rep = self.run_update()
+        self.assertEqual(rc, 1)
+        self.assertIn("not what HEAD holds", rep["steps"][-1])
+
+    def test_git_never_prompts(self):  # review M3
+        cg = make_public.Clone(self.clone, str(self.tmp))
+        self.assertEqual(cg.env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertIn("BatchMode=yes", cg.env["GIT_SSH_COMMAND"])
+        seen = []
+        real = subprocess.run
+
+        def spy(*a, **kw):
+            seen.append(kw.get("stdin"))
+            return real(*a, **kw)
+        with mock.patch.object(make_public.subprocess, "run", spy):
+            make_public.git(self.clone, "status")
+        self.assertEqual(seen, [subprocess.DEVNULL])
+
+    def test_push_resumes_a_neutral_commit_one_ahead_that_is_the_export(self):  # review suggestion
+        self.change_private_repo()
+        rc, rep = self.run_update()
+        self.assertEqual(rc, 0, rep["steps"])
+        made = self.head()
+        self.assertEqual(self.origin_main(), self.first)
+        rc, rep = self.run_update("--push", message=None)
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertTrue(rep["update"]["pushed"])
+        self.assertEqual(rep["update"]["commit"], made)
+        self.assertEqual(self.origin_main(), made)
+        self.assertEqual(self.head(), made)
+
+    def test_resume_refused_when_the_commit_is_not_this_export(self):
+        self.change_private_repo()
+        rc, rep = self.run_update()
+        self.assertEqual(rc, 0, rep["steps"])
+        made = self.head()
+        self.write({"newmod.py": "print('newer')\n"}, commit=True)
+        rc, rep = self.run_update("--push", message=None)
+        self.assertRefused(rc, rep, "ahead")
+        self.assertEqual(self.origin_main(), self.first)
+        self.assertEqual(self.head(), made)
+        rc, rep = self.run_update(message=None)  # without --push an own commit is never resumed
+        self.assertRefused(rc, rep, "ahead")
+
+    def crafted_resume(self, tree_edit=None, extra=b"", tz=b"+0000", msg=b"update", ok=False):
+        """From origin/main, make the commit C with the script (not pushed), replace it by a hand-made commit (other
+        headers, time zone, or a tree changed by `tree_edit(ls-tree text) -> ls-tree text`), check that out, and try
+        to resume its push. The private repo must already hold a change."""
+        sh("git", "reset", "-q", "--hard", self.first, cwd=self.clone)
+        rc, rep = self.run_update()
+        self.assertEqual(rc, 0, rep["steps"])
+        git_in = lambda *a, inp=None: subprocess.run(["git", *a], cwd=str(self.clone), input=inp, capture_output=True,
+                                                      env={**os.environ, **GIT_ENV}).stdout.decode().strip()
+        tree = git_in("rev-parse", "HEAD^{tree}")
+        if tree_edit:
+            tree = git_in("mktree", inp=tree_edit(git_in("ls-tree", tree), git_in).encode())
+        n, e = (x.encode() for x in make_public.IDENTITY)
+        body = (b"tree " + tree.encode() + b"\nparent " + self.first.encode()
+                + b"\nauthor %s <%s> 1700000000 %s\ncommitter %s <%s> 1700000000 %s\n" % (n, e, tz, n, e, tz)
+                + extra + b"\n" + msg + b"\n")
+        sha = git_in("hash-object", "-t", "commit", "-w", "--stdin", inp=body)
+        sh("git", "update-ref", "refs/heads/main", sha, cwd=self.clone)
+        sh("git", "read-tree", "HEAD", cwd=self.clone)
+        sh("git", "checkout-index", "-a", "-f", cwd=self.clone)
+        rc, rep = self.run_update("--push", message=None)
+        if ok:  # a hand-made commit with exactly our bytes is pushed
+            self.assertEqual(rc, 0, rep["steps"])
+            self.assertEqual(self.origin_main(), sha)
+            return rep
+        self.assertEqual(rc, 1, rep["steps"])
+        self.assertFalse(rep["update"]["pushed"])
+        self.assertEqual(self.origin_main(), self.first)
+        return rep
+
+    def test_a_canonical_hand_made_commit_resumes(self):  # the crafting itself is sound: same bytes as ours pass
+        self.change_private_repo()
+        self.crafted_resume(ok=True)
+
+    def test_resume_refuses_a_commit_that_is_not_byte_exactly_ours(self):  # review 2, I-R1 (a), (b), gpgsig
+        self.change_private_repo()
+        for extra, tz in ((b"x-private " + PLANTED.encode() + b" o@example.org\n", b"+0000"),
+                          (b"gpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n", b"+0000"),
+                          (b"encoding ISO-8859-1\n", b"+0000"), (b"", b"+0200")):
+            with self.subTest(extra=extra[:8], tz=tz):
+                rep = self.crafted_resume(extra=extra, tz=tz)
+                self.assertIn("not exactly a commit this script makes", rep["steps"][-1])
+                self.assertNotIn(PLANTED, json.dumps(rep))
+
+    def test_resume_refuses_a_tree_that_is_not_the_export(self):  # review 2, I-R1 (c) and a case-colliding path
+        self.change_private_repo()
+        gitlink = lambda ls, g: ls + "\n160000 commit " + "1" * 40 + "\tsome-folder\n"
+        collide = lambda ls, g: ls + f"\n100644 blob {g('hash-object', '-w', '--stdin', inp=b'hidden')}\tNEWMOD.PY\n"
+        for name, edit in (("gitlink", gitlink), ("case collision", collide)):
+            with self.subTest(name=name):
+                rep = self.crafted_resume(tree_edit=edit)
+                # a case-insensitive disk already shows the colliding file as a change; elsewhere the tree id differs
+                self.assertTrue(any(w in rep["steps"][-1] for w in ("not this export", "not clean")), rep["steps"][-1])
+
+    def test_the_commit_tree_id_is_checked_after_the_commit(self):  # review 2, defence in depth
+        self.change_private_repo()
+        before = self.snapshot()
+        with mock.patch.object(make_public, "export_tree_id", return_value="0" * 40):
+            rc, rep = self.run_update()
+        self.assertEqual(rc, 1)
+        self.assertIn("restored", " ".join(rep["steps"][-3:]))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_failed_push_can_be_resumed(self):
+        self.change_private_repo()
+        hook = self.bare / "hooks/pre-receive"
+        hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        rc, rep = self.run_update("--push")
+        self.assertEqual(rc, 1)
+        self.assertIn("the push failed", rep["steps"][-1])
+        self.assertFalse(rep["update"]["pushed"])
+        hook.unlink()
+        rc, rep = self.run_update("--push", message=None)
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertEqual(self.origin_main(), self.head())
+
+    def test_a_push_that_cannot_be_verified_says_so(self):  # review M6
+        self.change_private_repo()
+        with mock.patch.object(make_public, "verify_push", side_effect=make_public.Refused("ls-remote failed")):
+            rc, rep = self.run_update("--push")
+        self.assertEqual(rc, 1)
+        self.assertIn("push command succeeded; could not verify origin/main", rep["steps"][-1])
+
+
+class TestUpdateRefusals(UpdateBase):
+    def refused(self, words, *extra, **kw):
+        before = self.snapshot()
+        rc, rep = self.run_update(*extra, **kw)
+        self.assertRefused(rc, rep, words)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.origin_main(), self.first)
+
+    def test_wrong_remote_fetch_or_push_url(self):
+        other = self.tmp / "other.git"
+        sh("git", "clone", "-q", "--bare", str(self.bare), str(other), cwd=self.tmp)
+        self.refused("is not the public repository", remote=other)
+        sh("git", "remote", "set-url", "--push", "origin", str(other), cwd=self.clone)
+        self.refused("is not the public repository")
+        sh("git", "config", "--unset", "remote.origin.pushurl", cwd=self.clone)
+        sh("git", "remote", "rename", "origin", "upstream", cwd=self.clone)
+        self.refused("remote.upstream.url")  # not a key a fresh clone writes
+
+    def test_no_public_repo_configured(self):
+        self.refused("no public repository configured", remote=False)
+
+    def test_public_remote_forms_come_from_the_private_repo_config(self):
+        sh("git", "config", "keepsake.publicRepo", "example-owner/keepsake", cwd=self.repo)
+        want = make_public.public_remotes(self.repo)
+        self.assertEqual(want, {"https://github.com/example-owner/keepsake", "https://github.com/example-owner/keepsake.git",
+                                "git@github.com:example-owner/keepsake", "git@github.com:example-owner/keepsake.git",
+                                "ssh://git@github.com/example-owner/keepsake",
+                                "ssh://git@github.com/example-owner/keepsake.git"})
+        self.refused("is not the public repository", remote=False)  # the local bare repo is not one of them
+        sh("git", "config", "keepsake.publicRepo", "bad slug/x;y", cwd=self.repo)
+        self.refused("keepsake.publicRepo", remote=False)
+
+    def test_not_on_main(self):
+        sh("git", "checkout", "-q", "-b", "other", cwd=self.clone)
+        self.refused("not on branch main")
+        sh("git", "checkout", "-q", "--detach", cwd=self.clone)
+        self.refused("not on branch main")
+
+    def test_dirty_tree_staged_untracked_or_ignored(self):
+        (self.clone / "mind.py").write_bytes("edited\n".encode())
+        self.refused("not clean")
+        sh("git", "add", "mind.py", cwd=self.clone)
+        self.refused("not clean")
+        sh("git", "reset", "-q", "--hard", cwd=self.clone)
+        (self.clone / "stray.txt").write_bytes("x\n".encode())
+        self.refused("not clean")
+        (self.clone / "stray.txt").unlink()
+        (self.clone / "__pycache__").mkdir()
+        (self.clone / "__pycache__/m.pyc").write_bytes(b"x")
+        self.refused("not clean")
+
+    def test_behind_ahead_or_diverged(self):
+        other = self.tmp / "other"
+        sh("git", "clone", "-q", str(self.bare), str(other), cwd=self.tmp)
+        (other / "LICENSE").write_bytes("changed upstream\n".encode())
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "upstream", cwd=other)
+        sh("git", "push", "-q", "origin", "main", cwd=other)
+        moved = self.origin_main()
+        before = self.snapshot()
+        rc, rep = self.run_update("--push")
+        self.assertRefused(rc, rep, "behind")
+        self.assertEqual(self.snapshot()[0], before[0])
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "local",
+           cwd=self.clone)
+        rc, rep = self.run_update("--push")
+        self.assertRefused(rc, rep, "diverged")
+        self.assertEqual(self.origin_main(), moved)
+        sh("git", "reset", "-q", "--hard", "origin/main", cwd=self.clone)
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "local",
+           cwd=self.clone)
+        rc, rep = self.run_update("--push")
+        self.assertRefused(rc, rep, "ahead")
+        self.assertEqual(self.origin_main(), moved)
+
+    def test_risky_local_git_config(self):
+        for key, value in (("alias.st", "!touch /tmp/x"), ("core.hooksPath", "/tmp"), ("core.fsmonitor", "/bin/true"),
+                           ("core.sshCommand", "ssh -x"), ("credential.helper", "store"), ("filter.x.clean", "cat"),
+                           ("filter.x.smudge", "cat"), ("filter.x.process", "cat"), ("diff.x.textconv", "cat"),
+                           ("diff.external", "cat"), ("merge.x.driver", "cat"), ("include.path", "/tmp/x"),
+                           ("includeIf.gitdir:/x/.path", "/tmp/x"), ("url.file:///x/.insteadOf", "x"),
+                           ("url.file:///x/.pushInsteadOf", "x"), ("remote.origin.uploadpack", "cat"),
+                           ("remote.origin.receivepack", "cat"), ("remote.origin.vcs", "x"),
+                           ("remote.origin.mirror", "true"), ("remote.origin.push", "+HEAD:main"),
+                           ("core.worktree", "/tmp"), ("core.bare", "true"), ("gpg.program", "cat"),
+                           ("gpg.ssh.program", "cat"), ("core.pager", "cat"), ("pager.log", "cat"), ("core.editor", "cat"),
+                           ("sequence.editor", "cat"), ("core.askPass", "cat"), ("core.gitProxy", "cat"),
+                           ("core.alternateRefsCommand", "cat"), ("protocol.ext.allow", "always"),
+                           ("submodule.x.update", "!cat"), ("core.autocrlf", "true"), ("core.eol", "crlf"),
+                           ("core.attributesFile", "/tmp/a"), ("core.excludesFile", "/tmp/e"),
+                           ("uploadpack.packObjectsHook", "cat"), ("trailer.x.command", "cat"),
+                           # review M2: an allow-list, so anything a fresh clone does not write is refused
+                           ("gc.recentObjectsHook", "touch /tmp/never"), ("http.proxy", "http://127.0.0.1:9"),
+                           ("http.sslVerify", "false"), ("remote.origin.proxy", "http://127.0.0.1:9"),
+                           ("core.useReplaceRefs", "true"), ("ssh.variant", "simple"), ("core.ignoreStat", "true"),
+                           ("hook.x.event", "pre-commit"), ("remote.pushDefault", "evil"),
+                           ("branch.main.pushRemote", "evil"), ("fetch.bundleURI", "https://example.invalid/b"),
+                           ("user.name", "Someone")):
+            with self.subTest(key=key):
+                sh("git", "config", key, value, cwd=self.clone)
+                try:
+                    self.refused("could run a program or change what git writes")
+                finally:
+                    sh("git", "config", "--unset-all", key, cwd=self.clone)
+        (self.clone / ".git/info").mkdir(exist_ok=True)
+        (self.clone / ".git/info/attributes").write_bytes(b"* filter=x\n")
+        self.refused(".git/info/attributes")
+
+    def test_fresh_clone_keys_with_other_values(self):  # review M2
+        for key, value, default in (("remote.origin.fetch", "+refs/*:refs/*", "+refs/heads/*:refs/remotes/origin/*"),
+                                    ("branch.main.remote", "evil", "origin"),
+                                    ("branch.main.merge", "refs/heads/other", "refs/heads/main"),
+                                    ("core.logallrefupdates", "always", "true"),
+                                    ("core.repositoryformatversion", "1", "0")):
+            with self.subTest(key=key):
+                sh("git", "config", key, value, cwd=self.clone)
+                try:
+                    self.refused("could run a program or change what git writes")
+                finally:
+                    sh("git", "config", key, default, cwd=self.clone)
+        self.assertEqual(self.run_update()[0], 0)  # the defaults pass
+
+    def test_remote_and_branch_names_are_case_sensitive(self):  # review 2, M-R1
+        for key, value in (("remote.Origin.url", "/evil"), ("remote.ORIGIN.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+                           ("branch.Main.remote", "origin")):
+            with self.subTest(key=key):
+                sh("git", "config", key, value, cwd=self.clone)
+                try:
+                    self.refused(key)
+                finally:
+                    sh("git", "config", "--unset-all", key, cwd=self.clone)
+
+    def test_alternates_replace_refs_grafts_and_commondir(self):  # review M2
+        other = self.tmp / "other.git"
+        sh("git", "clone", "-q", "--bare", str(self.bare), str(other), cwd=self.tmp)
+        cases = ((".git/objects/info/alternates", f"{other}/objects\n", "alternates"),
+                 (".git/info/grafts", f"{self.first}\n", "grafts"))
+        for rel, text, words in cases:
+            with self.subTest(rel=rel):
+                f = self.clone / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(text.encode())
+                try:
+                    self.refused(words)
+                finally:
+                    f.unlink()
+        f = self.clone / ".git/commondir"  # git itself stops working with it, so no snapshot here
+        f.write_bytes(b"..\n")
+        self.assertRefused(*self.run_update(), "commondir")
+        f.unlink()
+        tree = sh("git", "rev-parse", "HEAD^{tree}", cwd=self.clone).strip()
+        other_commit = sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-m", "swap",
+                          cwd=self.clone).strip()
+        sh("git", "update-ref", f"refs/replace/{self.first}", other_commit, cwd=self.clone)
+        self.refused("refs/replace")
+
+    def test_expect_remote_only_in_tests_and_only_a_local_path(self):  # review M4
+        with mock.patch.dict(os.environ, {"KEEPSAKE_MAKE_PUBLIC_TEST": ""}):
+            self.refused("--expect-remote is for tests only")
+        self.refused("--expect-remote must be a local path", remote="https://example.invalid/x/y.git")
+        self.refused("--expect-remote must be a local path", remote="git@example.invalid:x/y.git")
+
+    def test_clone_inside_the_private_repo_or_claude_folder(self):
+        inside = self.repo / "sub" / "clone"
+        inside.parent.mkdir()
+        sh("git", "clone", "-q", str(self.bare), str(inside), cwd=self.tmp)
+        self.assertRefused(*self.run_update(clone=inside), "inside the private repository")
+        under = self.home / ".claude" / "clone"
+        sh("git", "clone", "-q", str(self.bare), str(under), cwd=self.tmp)
+        self.assertRefused(*self.run_update(clone=under), "never update a clone under")
+
+    def test_not_a_clone_root(self):
+        self.assertRefused(*self.run_update(clone=self.clone / "bench"), "not the top of a git clone")
+        self.assertRefused(*self.run_update(clone=self.tmp / "missing"), "not the top of a git clone")
+
+    def test_report_inside_clone_and_bad_flag_mixes(self):
+        rc = None
+        with mock.patch("sys.stdout"):
+            rc = make_public.main(["--update", str(self.clone), "--repo", str(self.repo), "--expect-remote",
+                                   str(self.bare), "--message", "m", "--report", str(self.clone / "r.json")])
+        self.assertEqual(rc, 1)
+        self.assertFalse((self.clone / "r.json").exists())
+        for args in ([str(self.out), "--update", str(self.clone)], ["--message", "m"], ["--push"],
+                     [str(self.tmp / "o2"), "--push"]):
+            with self.subTest(args=args):
+                with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+                    with self.assertRaises(SystemExit):
+                        make_public.main(args)
+
+    def test_a_symlink_in_clone_is_refused(self):
+        os.symlink("/etc", self.clone / "bench" / "link")
+        sh("git", "add", "bench/link", cwd=self.clone)
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "link", cwd=self.clone)
+        sh("git", "push", "-q", "origin", "main", cwd=self.clone)
+        self.first = self.origin_main()
+        self.refused("symbolic link")
+
+    def test_git_names_in_export_paths(self):
+        for p in (".git/hooks/x", ".GIT/config", "a/.Git/x", ".g‌it/x", ".git./x", ".git /x"):
+            self.assertTrue(make_public.names_git_dir(p), p)
+        for p in (".github/workflows/ci.yml", ".gitignore", "a/git/x", ".gitattributes"):
+            self.assertFalse(make_public.names_git_dir(p), p)
+
+
 class TestThisRepo(unittest.TestCase):
     """The real classification: every tracked file of this checkout is in the manifest or left out with a reason."""
     def tracked(self):

@@ -265,6 +265,16 @@ class TestTools(Fixture):
         self.assertNotIn("feedback_quiet", text)
         self.assertNotIn("Evil rule", text)
 
+    def test_recall_a_pasted_home_path_lifts_no_global_note(self):  # B14: the global titles hold the home slug
+        before = snapshot(self.tmp)
+        res, text = self.call("recall", {"query": f"look at {self.home}/zq/plan.txt", "k": 10})
+        self.assertFalse(res["isError"], text)
+        for title in ("Tabs for indentation", "User about", "Misc project"):
+            self.assertNotIn(title, text)
+        res, text = self.call("recall", {"query": f"tabs indentation in {self.home}/zq/plan.txt", "k": 1})
+        self.assertIn("Tabs for indentation", text)  # still found by its real words
+        self.assertEqual(snapshot(self.tmp), before)  # nothing written
+
     def test_recall_body_is_cut(self):
         note(self.tabs, "Tabs for indentation", "Use tabs for indentation in every project", body="tabs " * 2000)
         r = self.mind("index"); self.assertEqual(r.returncode, 0, r.stderr)

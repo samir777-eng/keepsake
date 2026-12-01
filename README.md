@@ -44,7 +44,9 @@ keepsake searches your notes by keywords on your own machine, and also by meanin
 model is set up. Keyword-only recall is a supported mode, not a broken one: it has its own injection gate, calibrated
 on your own past prompts from other projects (only the resulting per-note thresholds are stored, never the prompts),
 so a note is pointed to only when a prompt matches it clearly better than everyday prompts do, and at most two notes
-per prompt. `mind index` (run in the background at session start) keeps that calibration fresh. `mind status` says
+per prompt. A path under your home folder in a prompt is searched as `~/...`, so a pasted path does not pull in notes
+just because your user name is in it; the prompt itself is never changed. `mind index` (run in the background at
+session start) keeps that calibration fresh. `mind status` says
 which mode is running:
 
 - `recall: meaning + keywords (Ollama, <model>)`

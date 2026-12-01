@@ -39,6 +39,51 @@ What it does, in order, and it stops at the first step that fails (fail closed):
      Nothing is pushed or published.
 On any failure everything this run wrote is deleted (a folder it created goes too; an empty folder that was there
 stays, empty). With --keep-on-failure the files stay for inspection, without .git.
+
+Update mode (B15): every later public update goes through this, never by hand.
+
+  scripts/make-public.sh --update CLONE --message MSG [--push] [--repo DIR] [--report FILE]
+
+  1. Checks CLONE, before anything is fetched or written: not inside the private repository (nor the repository inside
+     it), ~/.claude or CLAUDE_CONFIG_DIR, and no --report file inside it; its own .git folder at its top; no
+     .git/objects/info/alternates, .git/info/grafts, .git/commondir, refs/replace entries or non-empty
+     .git/info/attributes; repo-local git config holds only what `git clone` writes, at the values it writes
+     (core.repositoryformatversion=0, core.filemode=true, core.bare=false, core.logallrefupdates=true,
+     core.ignorecase, core.precomposeunicode, core.symlinks, remote.origin.url/pushurl, remote.origin.fetch with the
+     default refspec, branch.main.remote=origin, branch.main.merge=refs/heads/main; the remote and branch names compared
+     case-sensitively, as git does): any other key (aliases, hooks,
+     helpers, filters, proxies, insteadOf, includes, ...) is refused by name; no merge or rebase in progress; branch
+     main; origin's fetch and push URLs exactly the public repo (https, git@ or ssh:// form, with or without .git;
+     OWNER/NAME comes from `git config keepsake.publicRepo` in the private repository, since the name is a private term
+     and never sits in an exported file; --expect-remote PATH replaces it only when KEEPSAKE_MAKE_PUBLIC_TEST=1 and only
+     with a local path, for the test suite); no file marked assume-unchanged or skip-worktree; a clean tree (no staged,
+     unstaged, untracked or ignored files) with no symbolic link, whose files are exactly what HEAD's tree checks out
+     to; then `git fetch origin` and HEAD must equal origin/main (behind and diverged are refused; ahead only as in 5).
+     Every git call in CLONE runs with global and system config off, no user-level git files (XDG_CONFIG_HOME an empty
+     folder, core.attributesFile and core.excludesFile the null device), no GIT_* variables from the caller, the
+     neutral identity, hooks off (an empty core.hooksPath), core.fsmonitor=false, never a prompt (stdin closed,
+     GIT_TERMINAL_PROMPT=0, ssh in batch mode), no signing, no auto gc.
+  2. MSG must be one line (no line breaks or control characters) and goes through the same scans as the files
+     (private terms, notes, home paths, secrets; no reviewed-line exceptions). It is required when a commit is made.
+  3. Steps 2-4 above build a READY export into a temp folder. NOT READY: CLONE is never touched.
+  4. "Up to date" is decided from HEAD's tree (checked out through a throwaway index into a temp folder), not from
+     the files on disk: when it equals the export by path, sha256 and executable bit, nothing is committed, exit 0.
+     Otherwise the export is laid over CLONE (tracked files it no longer has removed, new and changed files written as
+     exported, .git never touched), CLONE's whole work tree is compared with the export, `git add -A` must stage
+     exactly the added, changed and removed paths, one commit by the neutral identity is made on top of origin/main,
+     and what that commit checks out to must again equal the export byte for byte, its tree id must equal the tree
+     git builds from the export in a throwaway index (no submodule, link or extra path), and the commit object must be
+     exactly what this script writes. Any failure before the commit is
+     made and checked resets CLONE to the fetched HEAD and removes everything untracked (the tree was clean before).
+  5. --push only: `git push origin HEAD:main` (never --force, --force-with-lease or a + refspec), then origin's main
+     must be the new commit. Without --push it stops after the commit; running again with --push resumes: a clean
+     CLONE exactly one commit ahead of origin/main is pushed the same way only when that commit object is byte for
+     byte what this script writes (tree, one parent = origin/main, author and committer the neutral identity in
+     +0000, one line of message that passes the scans, no other header such as encoding or gpgsig) and its tree id is
+     the tree id of a fresh READY export. A failed push keeps the commit for that.
+  The report lists the added, changed and removed paths, the commit, whether it was resumed and whether it was pushed.
+  A push over https needs a credential helper from the global config, which is off here; use the ssh form of the
+  remote (with a key in ssh-agent: ssh runs in batch mode and never asks for a passphrase).
 """
 import argparse, getpass, hashlib, html, json, math, os, re, shutil, subprocess, sys, tempfile, unicodedata
 import urllib.parse
@@ -97,7 +142,8 @@ def clean_env(**extra):
 
 
 def git(repo, *args, env=None, binary=False):
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env or clean_env())
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env or clean_env(),
+                       stdin=subprocess.DEVNULL)  # never a prompt read from the terminal
     if r.returncode:
         raise Refused(f"git {' '.join(args)} failed: {r.stderr.decode(errors='replace').strip()}")
     return r.stdout if binary else r.stdout.decode("utf-8", errors="replace")
@@ -516,7 +562,9 @@ def export(repo, out):
     exported = []
     for path, mode, sha in entries:
         # as a checkout writes it: HEAD's .gitattributes applied (bin/mind.cmd is CRLF on disk, LF in git)
-        data = git(repo, "--attr-source=HEAD", "cat-file", "--filters", f"--path={path}", sha, binary=True)
+        # (never a user-level attributes file: only HEAD's own .gitattributes decide the bytes)
+        data = git(repo, "-c", f"core.attributesFile={os.devnull}", "--attr-source=HEAD", "cat-file", "--filters",
+                   f"--path={path}", sha, binary=True)
         dest = out / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
@@ -566,12 +614,17 @@ def find_claude():
     return p if p and os.path.isabs(p) and os.access(p, os.X_OK) else None
 
 
+def neutral_env():
+    """git with no global or system config, no GIT_* from the caller, and the neutral identity."""
+    return clean_env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", TZ="UTC",
+                     GIT_AUTHOR_NAME=IDENTITY[0], GIT_AUTHOR_EMAIL=IDENTITY[1],
+                     GIT_COMMITTER_NAME=IDENTITY[0], GIT_COMMITTER_EMAIL=IDENTITY[1])
+
+
 def commit(out, version, hashes):
     empty_hooks = tempfile.mkdtemp()
     try:
-        env = clean_env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", TZ="UTC",
-                        GIT_AUTHOR_NAME=IDENTITY[0], GIT_AUTHOR_EMAIL=IDENTITY[1],
-                        GIT_COMMITTER_NAME=IDENTITY[0], GIT_COMMITTER_EMAIL=IDENTITY[1])
+        env = neutral_env()
         cfg = ["-c", f"user.name={IDENTITY[0]}", "-c", f"user.email={IDENTITY[1]}", "-c", "commit.gpgsign=false",
                "-c", f"core.hooksPath={empty_hooks}"]
         git(out, "init", "-q", "-b", "main", env=env)
@@ -618,13 +671,566 @@ def checks_on_a_copy(out, denylist, say, report):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ------------------------------------------------------------------------------------------------ update (B15)
+PUBLIC_REPO_KEY = "keepsake.publicRepo"  # OWNER/NAME in the private repo's own git config; never in an exported file
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+# Repo-local git config: only what `git clone` itself writes, at the values it writes (an allow-list). Anything else
+# (aliases, hooks, helpers, filters, proxies, insteadOf, includes, replace refs, ...) could run a program, send the
+# push elsewhere, or change what git reads or writes, and is refused by name.
+BOOL = {"true", "false"}
+FRESH_CLONE = {
+    "core.repositoryformatversion": {"0"},
+    "core.filemode": {"true"},
+    "core.bare": {"false"},
+    "core.logallrefupdates": {"true"},
+    "core.ignorecase": BOOL,
+    "core.precomposeunicode": BOOL,
+    "core.symlinks": BOOL,
+    "remote.origin.url": None,  # None: any value here, checked against the public repo below
+    "remote.origin.pushurl": None,
+    "remote.origin.fetch": {"+refs/heads/*:refs/remotes/origin/*", "+refs/heads/main:refs/remotes/origin/main"},
+    "branch.main.remote": {"origin"},
+    "branch.main.merge": {"refs/heads/main"},
+}
+IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply")
+TEST_ENV = "KEEPSAKE_MAKE_PUBLIC_TEST"  # --expect-remote is accepted only when this is 1 (the test suite sets it)
+
+
+def public_remotes(repo):
+    """The origin URLs that name the public repo: https, git@ and ssh:// forms, with or without .git. The repo comes
+    from `git config keepsake.publicRepo OWNER/NAME` in the private repository (its name is a private term, so it is
+    never written into a file that is exported)."""
+    r = subprocess.run(["git", "-C", str(repo), "config", "--get", PUBLIC_REPO_KEY], capture_output=True,
+                       env=clean_env())
+    try:
+        slug = r.stdout.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        slug = "\0"
+    if r.returncode or not slug:
+        raise Refused(f"no public repository configured: run `git config {PUBLIC_REPO_KEY} OWNER/NAME` in the "
+                      f"private repository")
+    name = slug.split("/")[-1]
+    if not SLUG.fullmatch(slug) or name in (".", "..") or name.endswith(".git"):
+        raise Refused(f"{PUBLIC_REPO_KEY} must be OWNER/NAME (letters, digits, - . _)")
+    forms = {f"https://github.com/{slug}", f"git@github.com:{slug}", f"ssh://git@github.com/{slug}"}
+    return forms | {f + ".git" for f in forms}
+
+
+def check_message(msg):
+    if msg is None or not msg.strip():
+        raise Refused("--message is required with --update (one line saying what changed)")
+    if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in msg):
+        raise Refused("--message must be one line of text (no line breaks or control characters)")
+    return msg.strip()
+
+
+def scan_message(msg, prep):
+    """The commit message goes through the same scans as the files, with no reviewed-line exceptions."""
+    terms, _, secret_kind, notes = prep
+    d = Path(tempfile.mkdtemp(prefix="keepsake-public-msg-"))
+    try:
+        (d / "message").write_bytes(msg.encode("utf-8"))
+        res = scan(d, ["message"], terms, secret_kind, notes)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    kinds = sorted(k for k in STEPS if res[k])
+    if kinds or res["allowed"]:
+        raise Refused(f"the commit message holds something private or secret ({', '.join(kinds)}); reword it")
+
+
+def names_git_dir(rel):
+    """True when a path component reads as `.git` (any case, invisible characters, trailing dots or spaces, or an
+    8.3 short name): writing it would write into the repository's own folder on some file systems."""
+    for c in rel.split("/"):
+        f = fold(c).rstrip(". ")
+        if f == ".git" or re.fullmatch(r"git~\d+", f):
+            return True
+    return False
+
+
+def tree_state(root):
+    """{relative path: (sha256 or "symlink", executable)} of every file under `root` except .git/."""
+    out = {}
+    for rel, h in tree_hashes(root).items():
+        out[rel] = (h, h != "symlink" and bool(os.stat(Path(root) / rel).st_mode & 0o100))
+    return out
+
+
+class Clone:
+    """git in CLONE: global and system config off, no user-level git files (XDG_CONFIG_HOME is an empty folder,
+    core.attributesFile and core.excludesFile point at the null device), no GIT_* from the caller, the neutral
+    identity, hooks off (an empty hooksPath), fsmonitor off, never a prompt (GIT_TERMINAL_PROMPT=0, ssh in batch mode,
+    stdin closed), no background maintenance, no ext:: transport, no signing."""
+    def __init__(self, path, empty_dir):
+        self.path = path
+        self.env = neutral_env()
+        self.env.update(XDG_CONFIG_HOME=str(empty_dir), GIT_TERMINAL_PROMPT="0",
+                        GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+        self.cfg = ["-c", f"core.hooksPath={empty_dir}", "-c", "core.fsmonitor=false",
+                    "-c", f"core.attributesFile={os.devnull}", "-c", f"core.excludesFile={os.devnull}",
+                    "-c", f"user.name={IDENTITY[0]}", "-c", f"user.email={IDENTITY[1]}", "-c", "commit.gpgsign=false",
+                    "-c", "push.gpgSign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                    "-c", "protocol.ext.allow=never"]
+
+    def __call__(self, *args, binary=False):
+        return git(self.path, *self.cfg, *args, env=self.env, binary=binary)
+
+    def ok(self, *args):
+        try:
+            self(*args)
+            return True
+        except Refused:
+            return False
+
+
+def check_clone_path(arg, repo, report):
+    clone = Path(os.path.realpath(os.path.abspath(os.path.expanduser(arg))))
+    if within(clone, repo):
+        raise Refused(f"{clone} is inside the private repository; use a clone outside it")
+    if within(repo, clone):
+        raise Refused(f"the private repository is inside {clone}; use a clone elsewhere")
+    for base in {Path.home() / ".claude", Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")}:
+        if within(clone, base):
+            raise Refused(f"{clone} is under {base}; never update a clone under Claude Code's folder")
+    if report and within(Path(os.path.abspath(os.path.expanduser(report))), clone):
+        raise Refused(f"--report {report} is inside {clone}; write the report somewhere else")
+    dotgit = clone / ".git"
+    if not clone.is_dir() or dotgit.is_symlink() or not dotgit.is_dir():
+        raise Refused(f"{clone} is not the top of a git clone (no .git folder there)")
+    return clone
+
+
+def head_state(cg):
+    """{path: (sha256, executable)} of what a checkout of CLONE's HEAD writes, byte for byte: the tree is written into
+    a temp folder through a throwaway index (CLONE's own index and files are not touched), with the tree's own
+    .gitattributes applied as the export applies the private repo's, never a user-level attributes file. A link reads
+    as "symlink"; a submodule is not written, so it reads as missing."""
+    d = Path(tempfile.mkdtemp(prefix="keepsake-head-"))
+    try:
+        env = dict(cg.env, GIT_INDEX_FILE=str(d / "index"))
+        git(cg.path, *cg.cfg, "read-tree", "HEAD", env=env)
+        git(cg.path, *cg.cfg, "checkout-index", "-a", "-f", f"--prefix={d / 'tree'}/", env=env)
+        return tree_state(d / "tree") if (d / "tree").is_dir() else {}
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def check_git_dir(clone):
+    """Files in CLONE's .git that would make git read objects, history or refs from elsewhere or swap commits."""
+    g = clone / ".git"
+    alt = g / "objects" / "info" / "alternates"
+    if alt.is_file() and alt.read_bytes().strip():
+        raise Refused("CLONE borrows objects from another repository (.git/objects/info/alternates); use a fresh clone")
+    for name, why in (("info/grafts", "rewrites history (.git/info/grafts)"),
+                      ("commondir", "shares its git folder with another one (.git/commondir)")):
+        if (g / name).exists():
+            raise Refused(f"CLONE {why}; use a fresh clone")
+    replace = g / "refs" / "replace"
+    packed = g / "packed-refs"
+    if (replace.is_dir() and any(replace.rglob("*"))) or (packed.is_file() and b" refs/replace/" in packed.read_bytes()):
+        raise Refused("CLONE has refs/replace entries, which swap one commit for another; use a fresh clone")
+    attrs = g / "info" / "attributes"
+    if attrs.is_file() and attrs.read_bytes().strip():
+        raise Refused(".git/info/attributes is not empty in CLONE; it could change what git stores; use a fresh clone")
+
+
+def config_key(key):
+    """A config key as FRESH_CLONE spells it: section and variable name folded to lower case (git ignores their case),
+    the subsection kept as it is (`remote.Origin.url` names another remote than `remote.origin.url`)."""
+    parts = key.split(".")
+    if len(parts) < 3:
+        return key.lower()
+    return ".".join([parts[0].lower(), *parts[1:-1], parts[-1].lower()])
+
+
+def export_tree_id(cg, out, want):
+    """The tree id git makes of the export: every exported file added through a throwaway index (as `git add` in CLONE
+    would store it: the export's own .gitattributes, no user-level files, nothing ignored), plain files with mode
+    100644 or 100755 only. A tree with a submodule, a link, an extra or a case-colliding path has another id."""
+    d = Path(tempfile.mkdtemp(prefix="keepsake-tree-"))
+    try:
+        env = dict(cg.env, GIT_INDEX_FILE=str(d / "index"))
+        git(cg.path, *cg.cfg, f"--work-tree={out}", "add", "-A", "-f", "--", ".", env=env)
+        listed = {}
+        for rec in git(cg.path, *cg.cfg, "ls-files", "-s", "-z", env=env).split("\0"):
+            if rec:
+                meta, path = rec.split("\t", 1)
+                listed[path] = meta.split()[0]
+        if listed != {p: ("100755" if x else "100644") for p, (_, x) in want.items()}:
+            raise Refused("the export does not add up to a tree of plain files (paths or modes differ)")
+        return git(cg.path, *cg.cfg, "write-tree", env=env).strip()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def check_commit_object(cg, sha, parent, tree):
+    """The commit object is byte for byte what this script makes: `tree`, one `parent`, author and committer the
+    neutral identity in +0000, a blank line, one line of message. No other header (encoding, gpgsig, mergetag, ...).
+    Returns the message."""
+    raw = git(cg.path, *cg.cfg, "cat-file", "commit", sha, env=cg.env, binary=True)
+    who = re.escape(f"{IDENTITY[0]} <{IDENTITY[1]}>".encode("utf-8"))
+    m = re.fullmatch(rb"tree ([0-9a-f]{40}|[0-9a-f]{64})\nparent ([0-9a-f]{40}|[0-9a-f]{64})\n"
+                     rb"author " + who + rb" [0-9]{1,12} \+0000\ncommitter " + who + rb" [0-9]{1,12} \+0000\n"
+                     rb"\n([^\n]+)\n", raw)
+    if not m or m.group(1).decode() != tree or m.group(2).decode() != parent:
+        raise Refused(f"{sha[:7]} is not exactly a commit this script makes (its headers, identity, time zone, parent "
+                      f"or tree differ)")
+    try:
+        return check_message(m.group(3).decode("utf-8"))
+    except UnicodeDecodeError:
+        raise Refused(f"{sha[:7]} is not exactly a commit this script makes (its message is not UTF-8)") from None
+
+
+def one_neutral_commit(cg, head, upstream):
+    """True when HEAD is exactly one non-merge commit on top of origin/main, made by the neutral identity."""
+    neutral = f"{IDENTITY[0]} <{IDENTITY[1]}>"
+    return (cg("rev-list", "--count", f"{upstream}..{head}").strip() == "1"
+            and cg("rev-list", "--parents", "-n", "1", head).split() == [head, upstream]
+            and cg("log", "-1", "--format=%an <%ae>|%cn <%ce>", head).strip() == f"{neutral}|{neutral}")
+
+
+def check_clone(cg, allowed, say, resume_ok=False):
+    """Step 1 of --update. Returns (HEAD, fetched origin/main, resume): resume is True only with --push when CLONE is
+    one commit by the neutral identity ahead of origin/main (a push that failed); otherwise HEAD == origin/main."""
+    clone = cg.path
+    check_git_dir(clone)  # before any git call: commondir or alternates change what git itself reads
+    refused = []
+    raw = cg("config", "--list", "--show-scope", "-z").split("\0")
+    for scope, entry in zip(raw[0::2], raw[1::2]):
+        if scope == "command":  # this script's own -c settings
+            continue
+        key, _, value = entry.partition("\n")
+        ok = FRESH_CLONE.get(config_key(key), ())
+        if ok is not None and value.strip() not in ok and value.strip().lower() not in ok:
+            refused.append(key)
+    if refused:
+        raise Refused(f"CLONE's git config sets {', '.join(sorted(set(refused)))}, which a fresh clone does not; it "
+                      f"could run a program or change what git writes; remove it (git config --unset) or use a fresh "
+                      f"clone")
+    top = Path(os.path.realpath(cg("rev-parse", "--show-toplevel").strip()))
+    gdir = Path(os.path.realpath(cg("rev-parse", "--absolute-git-dir").strip()))
+    if top != clone or gdir != Path(os.path.realpath(clone / ".git")):
+        raise Refused(f"{clone} is not the top of a git clone (its work tree or git folder is elsewhere)")
+    if cg("for-each-ref", "refs/replace/").strip():
+        raise Refused("CLONE has refs/replace entries, which swap one commit for another; use a fresh clone")
+    if [n for n in IN_PROGRESS if (clone / ".git" / n).exists()]:
+        raise Refused("CLONE has a merge, rebase, cherry-pick, revert or bisect in progress; finish or abort it")
+    if not cg.ok("symbolic-ref", "-q", "HEAD") or cg("symbolic-ref", "-q", "HEAD").strip() != "refs/heads/main":
+        raise Refused("CLONE is not on branch main; check out main")
+    urls = cg("config", "--get-all", "remote.origin.url").split("\n") if cg.ok("config", "--get-all",
+                                                                                  "remote.origin.url") else []
+    urls = [u for u in urls if u]
+    pushes = [u for u in cg("config", "--get-all", "remote.origin.pushurl").split("\n") if u] if cg.ok(
+        "config", "--get-all", "remote.origin.pushurl") else []
+    if len(urls) == 1:  # what git will really use (insteadOf is refused above; this is a second look)
+        pushes += [u for u in cg("remote", "get-url", "--push", "--all", "origin").split("\n") if u]
+        urls += [u for u in cg("remote", "get-url", "--all", "origin").split("\n") if u]
+    if len(set(urls)) != 1 or not set(urls + pushes) <= allowed:
+        raise Refused(f"CLONE's origin is not the public repository (fetch {sorted(set(urls))}, push "
+                      f"{sorted(set(pushes))}); expected one of {sorted(allowed)}")
+    flagged = [e[2:] for e in cg("ls-files", "-v", "-z").split("\0") if e and (e[0].islower() or e[0] == "S")]
+    if flagged:
+        raise Refused(f"CLONE marks files assume-unchanged or skip-worktree ({flagged[:3]}), so git would not see "
+                      f"their changes; clear the flags (git update-index --no-assume-unchanged / --no-skip-worktree)")
+    status = cg("status", "--porcelain", "-z", "--untracked-files=all", "--ignored")
+    if status.strip("\0"):
+        raise Refused("CLONE's work tree is not clean (staged, unstaged, untracked or ignored files); commit, stash or "
+                      "remove them, or use a fresh clone")
+    disk = tree_state(clone)
+    links = sorted(p for p, (h, _) in disk.items() if h == "symlink")
+    if links:
+        raise Refused(f"CLONE holds a symbolic link ({links[:3]}); the public tree has none; use a fresh clone")
+    if disk != head_state(cg):
+        raise Refused("CLONE's files are not what HEAD holds (bytes or executable bits); use a fresh clone")
+    cg("fetch", "-q", "--no-tags", "--no-recurse-submodules", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    head = cg("rev-parse", "--verify", "HEAD").strip()
+    upstream = cg("rev-parse", "--verify", "refs/remotes/origin/main").strip()
+    resume = False
+    if head != upstream:
+        if cg.ok("merge-base", "--is-ancestor", head, upstream):
+            raise Refused(f"CLONE is behind origin/main ({head[:7]} < {upstream[:7]}); pull first (git pull --ff-only)")
+        if not cg.ok("merge-base", "--is-ancestor", upstream, head):
+            raise Refused(f"CLONE and origin/main have diverged ({head[:7]} vs {upstream[:7]}); start from a fresh "
+                          f"clone")
+        if not (resume_ok and one_neutral_commit(cg, head, upstream)):
+            raise Refused(f"CLONE is ahead of origin/main ({head[:7]} > {upstream[:7]}); only --push resumes one "
+                          f"commit by {IDENTITY[0]} that is exactly this export; otherwise drop its own commits")
+        resume = True
+    say(f"CLONE {clone}: origin is the public repository, branch main, clean, "
+        + (f"one neutral commit {head[:7]} ahead of origin/main {upstream[:7]} (resuming its push)" if resume
+           else f"at origin/main {head[:7]}"))
+    return head, upstream, resume
+
+
+def overlay(clone, out, want, added, changed, removed):
+    """Remove the tracked files the export no longer has, write the new and changed ones (bytes and executable bit as
+    exported). Never touches .git and never writes through a link."""
+    bad = [p for p in list(want) + removed if names_git_dir(p)]
+    if bad:
+        raise Refused(f"a path names the git folder ({bad[:3]}); refusing to write it")
+    for rel in removed:
+        (clone / rel).unlink()
+    for rel in removed:  # folders left empty go too (git does not track folders)
+        d = (clone / rel).parent
+        while d != clone and d.is_dir() and not d.is_symlink() and not any(d.iterdir()):
+            d.rmdir()
+            d = d.parent
+    for rel in added + changed:
+        dest = clone / rel
+        for parent in reversed(dest.relative_to(clone).parents):
+            p = clone / parent
+            if p.is_symlink() or (p.exists() and not p.is_dir()):
+                raise Refused(f"{parent} in CLONE is a link or a file where the export has a folder")
+        if dest.is_symlink() or dest.is_dir():
+            raise Refused(f"{rel} in CLONE is a link or a folder where the export has a file")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        new = dest.parent / f".{dest.name}.keepsake-new"
+        new.write_bytes((out / rel).read_bytes())
+        os.chmod(new, 0o755 if want[rel][1] else 0o644)
+        os.replace(new, dest)  # a new file: never writes through a hard link to an old one
+
+
+def verify_overlay(clone, out, want, hashes):
+    """CLONE's whole work tree (tracked and untracked, except .git) is byte for byte the export, executable bits too."""
+    check_unchanged(out, hashes, "before the overlay check")
+    now = tree_state(clone)
+    if now != want:
+        extra = sorted(set(now) - set(want))
+        gone = sorted(set(want) - set(now))
+        diff = sorted(k for k in set(now) & set(want) if now[k] != want[k])
+        raise Refused(f"after the overlay CLONE is not the export (extra {extra[:5]}, missing {gone[:5]}, "
+                      f"different {diff[:5]})")
+
+
+def commit_update(cg, msg, orig, added, changed, removed, want, out):
+    """`git add -A`, check git staged exactly the changed set, one commit by the neutral identity, check it."""
+    cg("add", "-A")
+    parts = cg("diff", "--cached", "--name-status", "--no-renames", "-z").split("\0")
+    staged = {parts[i + 1]: parts[i] for i in range(0, len(parts) - 1, 2) if parts[i]}
+    expect = {**{p: "A" for p in added}, **{p: "M" for p in changed}, **{p: "D" for p in removed}}
+    if staged != expect:
+        raise Refused(f"git staged something else than the changed files (extra "
+                      f"{sorted(set(staged.items()) - set(expect.items()))[:5]}, missing "
+                      f"{sorted(set(expect.items()) - set(staged.items()))[:5]})")
+    tracked = set(cg("ls-files", "-z").split("\0")) - {""}
+    status = [e for e in cg("status", "--porcelain", "-z", "--untracked-files=all", "--ignored").split("\0") if e]
+    if tracked != set(want) or any(e[:2] in ("??", "!!") for e in status):
+        raise Refused("after `git add -A` the index is not exactly the export")
+    if tree_state(cg.path) != want:
+        raise Refused("CLONE changed while it was being staged")
+    cg("commit", "-q", "--cleanup=verbatim", "-m", msg)
+    sha = cg("rev-parse", "--verify", "HEAD").strip()
+    who = cg("log", "-1", "--format=%an <%ae>|%cn <%ce>").strip()
+    neutral = f"{IDENTITY[0]} <{IDENTITY[1]}>"
+    if cg("rev-parse", "--verify", "HEAD^").strip() != orig or who != f"{neutral}|{neutral}":
+        raise Refused("the new commit is not one commit by the neutral identity on top of origin/main")
+    if cg("log", "-1", "--format=%B").rstrip("\n") != msg:
+        raise Refused("the commit message is not the one given")
+    if head_state(cg) != want:  # what a checkout of the commit writes, byte for byte, is the scanned export
+        raise Refused("the committed tree is not the export (paths, bytes or file modes differ)")
+    tree = cg("rev-parse", "--verify", "HEAD^{tree}").strip()
+    if tree != export_tree_id(cg, out, want):  # no submodule, link or extra path a checkout would not show
+        raise Refused("the committed tree is not the tree of the export")
+    if check_commit_object(cg, sha, orig, tree) != msg:
+        raise Refused("the commit message is not the one given")
+    if cg("status", "--porcelain", "-z", "--untracked-files=all", "--ignored").strip("\0"):
+        raise Refused("CLONE is not clean after the commit")
+    return sha
+
+
+def push_update(cg):
+    """A plain fast-forward push of HEAD to origin's main: never --force, --force-with-lease or a + refspec."""
+    cg("push", "-q", "--no-follow-tags", "--recurse-submodules=no", "--no-signed", "origin", "HEAD:main")
+
+
+def verify_push(cg, sha):
+    remote = cg("ls-remote", "origin", "refs/heads/main").split()
+    if not remote or remote[0] != sha:
+        raise Refused("origin's main is not the new commit")
+
+
+def restore(cg, orig, before, say):
+    """Back to the fetched HEAD: tracked files reset, everything untracked removed (the tree was clean before, so
+    anything untracked was written by this run)."""
+    cg("reset", "-q", "--hard", orig)
+    cg("clean", "-q", "-ffdx")
+    if tree_state(cg.path) == before:
+        say(f"CLONE restored to {orig[:7]}: work tree as before this run")
+    else:
+        say(f"WARNING: CLONE was reset to {orig[:7]} but its files differ from before this run; check it by hand")
+
+
+def check_expect_remote(url):
+    if os.environ.get(TEST_ENV) != "1":
+        raise Refused(f"--expect-remote is for tests only ({TEST_ENV}=1); the public repo comes from "
+                      f"`git config {PUBLIC_REPO_KEY}`")
+    if "://" in url or re.match(r"[^/]*:", url) or not os.path.isabs(url):
+        raise Refused("--expect-remote must be a local path (an absolute path to a test repository)")
+    return {url}
+
+
+def update_main(a):
+    report = {"ok": False, "steps": [], "mode": "update",
+              "update": {"added": [], "changed": [], "removed": [], "commit": None, "pushed": False, "resumed": False}}
+    say = lambda s: (print(s, flush=True), report["steps"].append(s))
+    clone_guess = Path(os.path.realpath(os.path.abspath(os.path.expanduser(a.update))))
+    report_ok = bool(a.report) and not within(Path(os.path.abspath(os.path.expanduser(a.report))), clone_guess)
+    tmp, empty_dir, cg, orig, before = None, None, None, None, None
+    touched = committed = pushing = pushed_cmd = False
+    try:
+        msg = check_message(a.message) if a.message is not None else None
+        repo = Path(git(Path(a.repo), "rev-parse", "--show-toplevel").strip())
+        allowed = check_expect_remote(a.expect_remote) if a.expect_remote is not None else public_remotes(repo)
+        clone = check_clone_path(a.update, repo, a.report)
+        empty_dir = tempfile.mkdtemp(prefix="keepsake-empty-")
+        cg = Clone(clone, empty_dir)
+        head, orig, resume = check_clone(cg, allowed, say, resume_ok=a.push)
+        prep = prepare(repo)
+        if resume:  # its message is published too: the same rules and scans
+            own_tree = cg("rev-parse", "--verify", f"{head}^{{tree}}").strip()
+            scan_message(check_commit_object(cg, head, orig, own_tree), prep)
+        elif msg is not None:
+            scan_message(msg, prep)
+        tmp = Path(tempfile.mkdtemp(prefix="keepsake-public-update-"))
+        if within(tmp, clone) or within(tmp, repo):
+            raise Refused(f"the temp folder {tmp} is inside CLONE or the private repository; set TMPDIR elsewhere")
+        out = tmp / "export"
+        files, hashes, version = build(repo, out, prep, say, report)
+        want, at_head = tree_state(out), head_state(cg)
+        if resume:
+            same_tree = cg("rev-parse", "--verify", f"{head}^{{tree}}").strip() == export_tree_id(cg, out, want)
+            if at_head != want or not same_tree:
+                raise Refused(f"CLONE is ahead of origin/main by its own commit {head[:7]}, but that commit is not this "
+                              f"export; drop it (git reset --hard origin/main) and run again")
+            committed = True
+            report["update"].update(commit=head, resumed=True)
+            sha = head
+            say(f"resuming: {head[:7]} by {IDENTITY[0]} is exactly this export")
+        else:
+            before = tree_state(clone)  # equal to at_head: checked in check_clone
+            added = sorted(set(want) - set(at_head))
+            removed = sorted(set(at_head) - set(want))
+            changed = sorted(p for p in set(want) & set(at_head) if want[p] != at_head[p])
+            report["update"].update(added=added, changed=changed, removed=removed)
+            if not (added or changed or removed):
+                report["ok"] = True
+                say(f"READY and up to date: HEAD {orig[:7]} of CLONE already is this export; nothing committed or "
+                    f"pushed")
+                return 0
+            if msg is None:
+                raise Refused("--message is required with --update (one line saying what changed)")
+            say(f"changes: {len(added)} added, {len(changed)} changed, {len(removed)} removed")
+            for kind, paths in (("added", added), ("changed", changed), ("removed", removed)):
+                for p in paths:
+                    say(f"  {kind} {p}")
+            touched = True
+            overlay(clone, out, want, added, changed, removed)
+            verify_overlay(clone, out, want, hashes)
+            sha = commit_update(cg, msg, orig, added, changed, removed, want, out)
+            committed = True
+            report["update"]["commit"] = sha
+            say(f"committed {sha[:7]} on top of {orig[:7]} by {IDENTITY[0]} <{IDENTITY[1]}>")
+        if a.push:
+            pushing = True
+            push_update(cg)
+            pushed_cmd = True
+            verify_push(cg, sha)
+            report["update"]["pushed"] = True
+            report["ok"] = True
+            web = min(allowed, key=lambda u: (not u.startswith("https://"), u))
+            say(f"PUSHED: origin main is now {sha[:7]} (fast-forward). Watch CI: gh run list -R {web}")
+        else:
+            report["ok"] = True
+            say(f"READY, not pushed (no --push). To push it, run again with --push: scripts/make-public.sh --update "
+                f"{clone} --push (it resumes this commit and runs git push origin HEAD:main)")
+        return 0
+    except BaseException as e:
+        say(f"NOT READY: {e if isinstance(e, Refused) else f'{type(e).__name__}: {e}'}")
+        if touched and not committed:
+            try:
+                restore(cg, orig, before, say)
+            except Exception as r:
+                say(f"WARNING: restoring CLONE failed ({r}); reset it by hand: git reset --hard {orig} && git clean -fdx")
+        elif pushed_cmd:
+            say("push command succeeded; could not verify origin/main: check the public repository "
+                "(git ls-remote origin refs/heads/main) before anything else")
+        elif pushing:
+            say(f"the push failed; the commit stays in CLONE. Fix the cause, then run again with --push (it resumes "
+                f"this commit), or drop it (git reset --hard {orig})")
+        elif committed:
+            say(f"the commit stays in CLONE, not pushed; run again with --push to push it, or drop it "
+                f"(git reset --hard {orig})")
+        if not isinstance(e, Exception):
+            raise
+        return 1
+    finally:
+        for d in (tmp, empty_dir):
+            if d:
+                shutil.rmtree(d, ignore_errors=True)
+        if report_ok:
+            Path(a.report).write_bytes(json.dumps(report, indent=1, ensure_ascii=False).encode("utf-8"))
+
+
+def prepare(repo):
+    """What every scan needs: the private terms (refused without a denylist), keepsake's secret patterns and the
+    owner's notes (read-only)."""
+    terms, denylist = private_terms(repo)
+    sys.path.insert(0, str(CODE))
+    from mind import secret_kind  # noqa: E402  the same patterns keepsake uses to withhold secrets
+    return terms, denylist, secret_kind, notes_index()
+
+
+def build(repo, out, prep, say, report):
+    """Steps 2-4: export HEAD into `out` (empty or absent), scan it, run check.sh and validate on a copy, and check
+    that `out` still holds exactly what was scanned. Returns (files, {path: sha256}, version); raises Refused."""
+    terms, denylist, secret_kind, notes = prep
+    files, excluded = export(repo, out)
+    report.update(repo_head=git(repo, "rev-parse", "HEAD").strip(), out_dir=str(out), files=len(files),
+                  top_level=sorted({f.split("/", 1)[0] + ("/" if "/" in f else "") for f in files}),
+                  excluded=excluded, terms=len(terms), notes=notes["count"])
+    say(f"exported {len(files)} files of {report['repo_head'][:7]} into {out}; left out {len(excluded)}")
+    say(f"compared against {len(terms)} private terms and {notes['count']} memory notes (read-only)")
+    if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
+        say("note: the repository has uncommitted changes; they are not exported (HEAD only)")
+    hashes = tree_hashes(out)
+    if set(hashes) != set(files):
+        raise Refused("the export folder does not hold exactly the exported files")
+    res = scan(out, files, terms, secret_kind, notes)
+    report["scan"] = {k: (v if isinstance(v, int) else len(v)) for k, v in res.items()}
+    report["findings"] = {k: v for k, v in res.items() if not isinstance(v, int)}
+    for k in STEPS:
+        say(f"scan {k}: {len(res[k])} finding(s)")
+        for f in res[k][:200]:
+            say(f"  {f}")
+    say(f"scan reviewed lines accepted from {ALLOW_FILE}: {res['allowed']}")
+    if any(res[k] for k in STEPS):
+        raise Refused("the scans found something; fix it in the private repository's files, commit, run again")
+    check_unchanged(out, hashes, "after the scans")
+    checks_on_a_copy(out, denylist, say, report)
+    check_unchanged(out, hashes, "after check.sh and validate")
+    version = (out / "VERSION").read_text(encoding="utf-8").strip() if (out / "VERSION").is_file() else "0"
+    return files, hashes, version
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("out_dir")
+    ap.add_argument("out_dir", nargs="?")
     ap.add_argument("--repo", default=str(CODE), help="the private repository (default: this script's checkout)")
-    ap.add_argument("--report", help="also write the report as JSON to this file (outside OUT_DIR)")
+    ap.add_argument("--report", help="also write the report as JSON to this file (outside OUT_DIR and CLONE)")
     ap.add_argument("--keep-on-failure", action="store_true", help="keep the exported files when a check fails")
+    ap.add_argument("--update", metavar="CLONE", help="lay a fresh READY export over CLONE, a checkout of the published repository")
+    ap.add_argument("--message", help="with --update: the commit message (one line, scanned like the files)")
+    ap.add_argument("--push", action="store_true", help="with --update: then `git push origin HEAD:main`")
+    ap.add_argument("--expect-remote", help="with --update, for tests only: the exact origin URL to require")
     a = ap.parse_args(argv)
+    if a.update is not None:
+        if a.out_dir is not None or a.keep_on_failure:
+            ap.error("--update takes no OUT_DIR and no --keep-on-failure")
+        return update_main(a)
+    if a.out_dir is None:
+        ap.error("OUT_DIR (or --update CLONE) is required")
+    if a.message is not None or a.push or a.expect_remote is not None:
+        ap.error("--message, --push and --expect-remote go with --update CLONE")
     report = {"ok": False, "steps": []}
     say = lambda s: (print(s, flush=True), report["steps"].append(s))
     out, created, wrote = None, False, False
@@ -633,37 +1239,10 @@ def main(argv=None):
     try:
         repo = Path(git(Path(a.repo), "rev-parse", "--show-toplevel").strip())
         out = check_out_dir(a.out_dir, repo, a.report)
-        terms, denylist = private_terms(repo)
-        sys.path.insert(0, str(CODE))
-        from mind import secret_kind  # noqa: E402  the same patterns keepsake uses to withhold secrets
-        notes = notes_index()
+        prep = prepare(repo)
         created = not out.exists()
         wrote = True  # from here on, everything in OUT_DIR was written by this run (it was empty or absent)
-        files, excluded = export(repo, out)
-        report.update(repo_head=git(repo, "rev-parse", "HEAD").strip(), out_dir=str(out), files=len(files),
-                      top_level=sorted({f.split("/", 1)[0] + ("/" if "/" in f else "") for f in files}),
-                      excluded=excluded, terms=len(terms), notes=notes["count"])
-        say(f"exported {len(files)} files of {report['repo_head'][:7]} into {out}; left out {len(excluded)}")
-        say(f"compared against {len(terms)} private terms and {notes['count']} memory notes (read-only)")
-        if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
-            say("note: the repository has uncommitted changes; they are not exported (HEAD only)")
-        hashes = tree_hashes(out)
-        if set(hashes) != set(files):
-            raise Refused("the export folder does not hold exactly the exported files")
-        res = scan(out, files, terms, secret_kind, notes)
-        report["scan"] = {k: (v if isinstance(v, int) else len(v)) for k, v in res.items()}
-        report["findings"] = {k: v for k, v in res.items() if not isinstance(v, int)}
-        for k in STEPS:
-            say(f"scan {k}: {len(res[k])} finding(s)")
-            for f in res[k][:200]:
-                say(f"  {f}")
-        say(f"scan reviewed lines accepted from {ALLOW_FILE}: {res['allowed']}")
-        if any(res[k] for k in STEPS):
-            raise Refused("the scans found something; fix it in the private repository's files, commit, run again")
-        check_unchanged(out, hashes, "after the scans")
-        checks_on_a_copy(out, denylist, say, report)
-        check_unchanged(out, hashes, "after check.sh and validate")
-        version = (out / "VERSION").read_text(encoding="utf-8").strip() if (out / "VERSION").is_file() else "0"
+        files, hashes, version = build(repo, out, prep, say, report)
         sha, who = commit(out, version, hashes)
         report.update(ok=True, commit=sha, author=who)
         say(f"READY: {out} is a new git repository with one commit {sha[:7]} by {who}, no remote; nothing was pushed")
