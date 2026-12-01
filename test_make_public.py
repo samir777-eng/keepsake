@@ -1042,23 +1042,27 @@ class TestUpdateRefusals(UpdateBase):
         self.assertEqual(self.origin_main(), moved)
 
     def test_risky_local_git_config(self):
-        for key, value in (("alias.st", "!touch /tmp/x"), ("core.hooksPath", "/tmp"), ("core.fsmonitor", "/bin/true"),
+        # values point inside this test's own temp folder, at a path never created: a real file at a fixed /tmp
+        # name that git cannot parse (any program may write one) made every git call in the clone fail, the
+        # --unset-all below too, so one key cascaded into all later ones
+        nx = str(self.tmp / "never-created")
+        for key, value in (("alias.st", "!touch " + nx), ("core.hooksPath", nx), ("core.fsmonitor", "/bin/true"),
                            ("core.sshCommand", "ssh -x"), ("credential.helper", "store"), ("filter.x.clean", "cat"),
                            ("filter.x.smudge", "cat"), ("filter.x.process", "cat"), ("diff.x.textconv", "cat"),
-                           ("diff.external", "cat"), ("merge.x.driver", "cat"), ("include.path", "/tmp/x"),
-                           ("includeIf.gitdir:/x/.path", "/tmp/x"), ("url.file:///x/.insteadOf", "x"),
+                           ("diff.external", "cat"), ("merge.x.driver", "cat"), ("include.path", nx),
+                           ("includeIf.gitdir:/x/.path", nx), ("url.file:///x/.insteadOf", "x"),
                            ("url.file:///x/.pushInsteadOf", "x"), ("remote.origin.uploadpack", "cat"),
                            ("remote.origin.receivepack", "cat"), ("remote.origin.vcs", "x"),
                            ("remote.origin.mirror", "true"), ("remote.origin.push", "+HEAD:main"),
-                           ("core.worktree", "/tmp"), ("core.bare", "true"), ("gpg.program", "cat"),
+                           ("core.worktree", nx), ("core.bare", "true"), ("gpg.program", "cat"),
                            ("gpg.ssh.program", "cat"), ("core.pager", "cat"), ("pager.log", "cat"), ("core.editor", "cat"),
                            ("sequence.editor", "cat"), ("core.askPass", "cat"), ("core.gitProxy", "cat"),
                            ("core.alternateRefsCommand", "cat"), ("protocol.ext.allow", "always"),
                            ("submodule.x.update", "!cat"), ("core.autocrlf", "true"), ("core.eol", "crlf"),
-                           ("core.attributesFile", "/tmp/a"), ("core.excludesFile", "/tmp/e"),
+                           ("core.attributesFile", nx + "-a"), ("core.excludesFile", nx + "-e"),
                            ("uploadpack.packObjectsHook", "cat"), ("trailer.x.command", "cat"),
                            # review M2: an allow-list, so anything a fresh clone does not write is refused
-                           ("gc.recentObjectsHook", "touch /tmp/never"), ("http.proxy", "http://127.0.0.1:9"),
+                           ("gc.recentObjectsHook", "touch " + nx), ("http.proxy", "http://127.0.0.1:9"),
                            ("http.sslVerify", "false"), ("remote.origin.proxy", "http://127.0.0.1:9"),
                            ("core.useReplaceRefs", "true"), ("ssh.variant", "simple"), ("core.ignoreStat", "true"),
                            ("hook.x.event", "pre-commit"), ("remote.pushDefault", "evil"),
@@ -1070,6 +1074,7 @@ class TestUpdateRefusals(UpdateBase):
                     self.refused("could run a program or change what git writes")
                 finally:
                     sh("git", "config", "--unset-all", key, cwd=self.clone)
+        self.assertFalse(Path(nx).exists())  # no refused key ever ran
         (self.clone / ".git/info").mkdir(exist_ok=True)
         (self.clone / ".git/info/attributes").write_bytes(b"* filter=x\n")
         self.refused(".git/info/attributes")

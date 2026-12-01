@@ -110,6 +110,28 @@ class TestReceipts(StateBase):
         self.assertEqual(self.hook("12-hour time format in the rota lists", sid="s3",
                                    settings={"max_notes": 3, "session_token_budget": used + 5, "z_min": 0}), "")
 
+    def test_offload_tokens_count_toward_a_later_recall_block(self):  # B16: recall + offload pass the budget
+        import dataclasses, moffload
+        from unittest import mock
+        home = self.tmp / "home"; home.mkdir()
+        env = mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}); env.start(); self.addCleanup(env.stop)
+        data = self.tmp / "data"; data.mkdir(); vol = self.tmp / "SSD"; vol.mkdir()
+        (vol / "Website.tar").write_bytes(b"x")
+        cfg = dataclasses.replace(self.cfg, data_dir=data)
+        moffload.add(cfg, "~/Downloads/Website", str(vol / "Website.tar"), volume=str(vol))
+        off = mind._offload_hook_lines(cfg, {"prompt": "please restore ~/Downloads/Website for me today",
+                                             "session_id": "s5", "cwd": "/x"})
+        self.assertIn("offload-recall", off)
+        off_cost = mstate.approx_tokens(off)
+        self.assertEqual(mstate.session_tokens(self.state, "s5"), off_cost)
+        q = "how many probes does the office hygrolog have"
+        self.assertIn("hygrolog", self.hook(q, sid="s9"))
+        rec_cost = mstate.session_tokens(self.state, "s9")
+        budget = {"max_notes": 3, "session_token_budget": rec_cost + off_cost - 1}
+        self.assertIn("hygrolog", self.hook(q, sid="s6", settings=budget))  # recall alone fits
+        self.assertEqual(self.hook(q, sid="s5", settings=budget), "")  # recall + offload pass the budget
+        self.assertIn("hygrolog", self.hook(q, sid="s5", settings={**budget, "session_token_budget": rec_cost + off_cost}))
+
     def test_receipt_ids_have_six_hex_digits(self):
         self.assertTrue(all(__import__("re").fullmatch(r"r-[0-9a-f]{6}", mstate.new_receipt()) for _ in range(20)))
 

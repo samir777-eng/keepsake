@@ -1965,7 +1965,8 @@ def _migrate_quietly(cfg):
 def _offload_hook_lines(cfg, payload):
     """UserPromptSubmit: an <offload-recall> block on where offloaded files the prompt names went (at most 3 lines,
     each item once per session, kept in recall's own per-session "shown" list). Same prompt filters and pause as
-    recall. Never raises."""
+    recall. B16: a receipt (hook "offload") per block, and its tokens added to the session's "tokens"; always shown,
+    even past the session budget (the owner's choice), so a later <memory-recall> sees them. Never raises."""
     try:
         import json, mindex, moffload, mstate
         prompt = payload.get("prompt")
@@ -1978,7 +1979,8 @@ def _offload_hook_lines(cfg, payload):
         if len(plain.split()) < mindex._settings(cfg)["min_prompt_words"] or plain.startswith(mindex.HARNESS_PREFIXES):
             return ""
         sid = payload.get("session_id")
-        if mstate.paused("recall", mindex.cwd_project(cfg, payload.get("cwd") or ""), sid):
+        proj = mindex.cwd_project(cfg, payload.get("cwd") or "")
+        if mstate.paused("recall", proj, sid):
             return ""
         state_file = mindex._state(mstate.root(), sid) if sid else None
         st = {}
@@ -1992,12 +1994,22 @@ def _offload_hook_lines(cfg, payload):
         hits = moffload.prompt_hits(cfg, prompt, skip=shown)
         if not hits:
             return ""
+        rid = mstate.new_receipt()
+        out = moffload.block([moffload.hook_line(i) for i in hits], receipt=rid)
+        cost = mstate.approx_tokens(out)
         if state_file:
+            try:
+                used = int(st.get("tokens", 0))
+            except (TypeError, ValueError):
+                used = 0
             state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = state_file.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_bytes(json.dumps({**st, "shown": sorted(shown | {moffload.key(i) for i in hits})}).encode("utf-8"))
+            tmp.write_bytes(json.dumps({**st, "shown": sorted(shown | {moffload.key(i) for i in hits}),
+                                        "tokens": used + cost}).encode("utf-8"))
             os.replace(tmp, state_file)
-        return moffload.block([moffload.hook_line(i) for i in hits])
+        mstate.record_injection(sid, "offload", rid, [{"path": moffload.key(i), "copy": bool(i.get("copy"))} for i in hits],
+                                cost, cwd_project=proj)
+        return out
     except Exception as err:
         try:
             import mstate

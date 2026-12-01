@@ -1098,6 +1098,19 @@ class TestPage(unittest.TestCase):
         self.assertIn("too_long", html); self.assertIn('too_long === "undo"', html); self.assertIn('too_long === "restore"', html)
 
 
+class TestExplainOffload(unittest.TestCase):
+    def test_offload_receipt_in_both_languages(self):  # B16: an offload key is not a note path
+        import mserve, moffload
+        self.assertIn("offload", mserve.HOOK_AR); self.assertIn("offload", mserve.HOOK_EN)
+        key = "offload:" + moffload.expand("~/Downloads/Website")
+        rec = {"hook": "offload", "notes": [{"path": key}]}
+        for lang, words in (("en", "offload registry"), ("ar", "mind offload where")):
+            [w] = mserve.explain(rec, lang)
+            self.assertEqual(w["name"], moffload.tilde(key[len("offload:"):]), lang)  # not in the registry: the key
+            self.assertIn(words, w["text"], lang)
+            self.assertNotIn("offload:", w["text"] + w["name"], lang)
+
+
 class TestExplainAgentRules(unittest.TestCase):
     def test_agent_rules_receipt_in_arabic(self):
         import mserve

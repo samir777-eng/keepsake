@@ -364,13 +364,15 @@ def api_restore(srv, b):
 # ------------------------------------------------------------------ 3. activity
 
 HOOK_AR = {"recall": "رسالتك", "subagent-start": "بداية وكيل فرعي", "agent-prompt": "مهمة وكيل فرعي",
-           "agent-rules": "قواعد لمهمة وكيل فرعي"}
+           "agent-rules": "قواعد لمهمة وكيل فرعي", "offload": "ملفات على هارد تاني"}
 HOOK_EN = {"recall": "Your message", "subagent-start": "Subagent start", "agent-prompt": "Subagent task",
-           "agent-rules": "Rules for a subagent task"}
+           "agent-rules": "Rules for a subagent task", "offload": "Files on another drive"}
 # The activity explanations, one table per language. In Arabic every {x} value is wrapped in Unicode isolates (Latin
 # inside Arabic); English needs none. "sep" joins the why and the where of one note.
 TEXT = {
     "ar": {"sep": "، ", "rule_all": "قاعدة ثابتة من قواعدك، وكل وكيل فرعي بياخدها.",
+           "offload": "ملف رسالتك بتذكره واتنقل من الجهاز ده (سجل الملفات المنقولة)، و{cmd} بيقولك التفاصيل.",
+           "offload_copy": "ملف رسالتك بتذكره وليه نسخة احتياطية على هارد تاني (الأصلي لسه هنا)، و{cmd} بيقولك التفاصيل.",
            "rule_cos": "قاعدة ثابتة اتبعتت كاملة للوكيل لأنها قريبة من مهمته بالمعنى ({cos}).",
            "rule_kw": "قاعدة ثابتة اتبعتت كاملة للوكيل لأنها قريبة من مهمته بالكلمات.",
            "rule_none": "قاعدة ثابتة اتبعتت مع كل القواعد التانية، لأن البحث بالمعنى ماكانش شغال.",
@@ -385,6 +387,9 @@ TEXT = {
            "who_project": "في مشروع {v}", "who_session": "في جلسة {v}", "until_resume": "لحد ما ترجّعها",
            "until": "لحد {t}", "pause": "{what} واقفة {who} {until}"},
     "en": {"sep": "; ", "rule_all": "A standing rule; every subagent gets it.",
+           "offload": "A file the prompt names that was moved off this computer (offload registry); {cmd} gives details.",
+           "offload_copy": "A file the prompt names that has a backup copy on another drive (the original is still here) "
+                           "(offload registry); {cmd} gives details.",
            "rule_cos": "A standing rule, sent in full to the subagent because it is close in meaning to its task ({cos}).",
            "rule_kw": "A standing rule, sent in full to the subagent because it shares keywords with its task.",
            "rule_none": "A standing rule, sent with all the others because meaning search was not available.",
@@ -428,6 +433,10 @@ def explain(rec, lang="en"):
     out = []
     for n in rec.get("notes", []):
         name = Path(str(n.get("path", ""))).stem
+        if rec.get("hook") == "offload":  # B16: the path is "offload:<original>", not a note
+            out.append({"name": mstate.offload_shown(n.get("path")),
+                        "text": say("offload_copy" if n.get("copy") else "offload", cmd="`mind offload where`")})
+            continue
         if rec.get("hook") == "subagent-start":
             out.append({"name": name, "text": say("rule_all")})
             continue
@@ -504,7 +513,8 @@ def api_activity(srv, q):
                          "hook_ar": HOOK_AR.get(r.get("hook"), r.get("hook")), "hook_name": hook_name(r.get("hook"), lang),
                          "tokens": r.get("approx_tokens", 0),
                          "keyword_only": bool(r.get("keyword_only")), "cwd_project": r.get("cwd_project"),
-                         "notes": [{"name": Path(str(n.get("path", ""))).stem, "id": _id_if_note(srv, n.get("path")),
+                         "notes": [{"name": mstate.offload_shown(n.get("path"), srv.cfg) if r.get("hook") == "offload"
+                                    else Path(str(n.get("path", ""))).stem, "id": _id_if_note(srv, n.get("path")),
                                     "project": n.get("project"), "cos": n.get("cos"), "gate": n.get("gate"), "z": n.get("z")}
                                    for n in r.get("notes", [])],
                          "why": explain(r, lang)})

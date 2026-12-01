@@ -164,10 +164,13 @@ def new_receipt():
 
 
 def record_injection(session, hook, rid, notes, approx, cwd_project=None, keyword_only=False, state_dir=None):
-    """One JSON line per injected block. notes: [{path, cos, gate, z, project, bm25}]. Never prompt text."""
+    """One JSON line per injected block. notes: [{path, cos, gate, z, project, bm25}] (+ "copy", a bool, when the note
+    has it: an offload backup copy, B16). Never prompt text."""
     rnd = lambda x: round(x, 4) if isinstance(x, float) else x
+    keep = lambda n: {**{k: rnd(n.get(k)) for k in ("path", "cos", "gate", "z", "project", "bm25")},
+                      **({"copy": bool(n["copy"])} if "copy" in n else {})}
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": str(session or "")[:80], "hook": hook, "id": rid,
-           "notes": [{k: rnd(n.get(k)) for k in ("path", "cos", "gate", "z", "project", "bm25")} for n in notes],
+           "notes": [keep(n) for n in notes],
            "approx_tokens": int(approx), "cwd_project": cwd_project, "keyword_only": bool(keyword_only)}
     _append(root(state_dir) / "injections.jsonl", json.dumps(rec, ensure_ascii=False))
 
@@ -208,6 +211,12 @@ def explain(rec):
             out.append(f"{str(n.get('path', '')).split(':', 1)[-1]}: an in-house tool the user approved (tools "
                        "registry, `mind tools list`); every session and subagent gets the list.")
             continue
+        if rec.get("hook") == "offload":  # B16: the path is "offload:<original>"
+            what = ("has a backup copy on another drive (the original is still here)" if n.get("copy")
+                    else "was moved off this computer")
+            out.append(f"{offload_shown(n.get('path'))}: a file the prompt names that {what} (offload registry); "
+                       "`mind offload where` gives details.")
+            continue
         if rec.get("hook") == "subagent-start":
             out.append(f"{name}: a standing rule (feedback/user note); every subagent gets these.")
             continue
@@ -244,6 +253,19 @@ def explain(rec):
             where = f"it is from project {proj}" + (", so it had to clear a higher bar" if rec.get("cwd_project") else "")
         out.append(f"{name}: {why}; {where}.")
     return out
+
+
+def offload_shown(path, cfg=None):
+    """An offload receipt's "offload:<original>" key as the original, `~/…` under the home folder: the registry item's
+    own spelling when it is still registered (the key is lowercased on case-insensitive systems), else the key."""
+    key = str(path or "")
+    p = key[len("offload:"):] if key.startswith("offload:") else key
+    try:
+        import moffload
+        hit = next((i for i in moffload.load(cfg) if moffload.key(i) == key), None)
+        return moffload.tilde(hit["orig"] if hit else p)
+    except Exception:
+        return p
 
 
 def why(rid, state_dir=None):
@@ -302,7 +324,7 @@ def session_tokens(state_dir, session):
     return int(st.get("tokens", 0)) if isinstance(st, dict) else 0
 
 
-MAIN_HOOKS = ("recall",)  # injected into the main conversation; the others go into subagent contexts
+MAIN_HOOKS = ("recall", "offload")  # injected into the main conversation; the others go into subagent contexts
 
 
 def stats(days=7, state_dir=None):
@@ -317,7 +339,7 @@ def stats(days=7, state_dir=None):
         s["blocks"] += 1; s["last"] = max(s["last"], r.get("ts", ""))
         if r.get("ts", "").startswith(today):
             today_tokens += r.get("approx_tokens", 0)
-        if r.get("hook") not in ("subagent-start", "tools"):
+        if r.get("hook") not in ("subagent-start", "tools", "offload"):  # offload keys are not notes
             for n in r.get("notes", []):
                 top[n.get("path")] = top.get(n.get("path"), 0) + 1
     return {"sessions": sorted(per.values(), key=lambda s: s["last"], reverse=True),
