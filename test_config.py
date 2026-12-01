@@ -432,20 +432,16 @@ class TestUserName(Env):
             mind.main(["why", "r-000000"])
         self.assertIn(str(mstate.root() / "injections.jsonl").replace(str(Path.home()), "~"), buf.getvalue())
 
-    @unittest.skipUnless(Path("/usr/bin/python3").exists(), "guard.sh needs /usr/bin/python3 (macOS); guard.py is tested below")
     def test_guard_message_uses_the_name(self):
-        import subprocess  # guard.sh runs /usr/bin/python3 (3.9 on macOS): a full config must load there too
+        import subprocess  # a full config must load on the 3.9 system Python too (macOS)
         os.environ["MIND_CONFIG"] = str(self.write({"user_name": "Lina", "embed_model": "m", "capture": True,
                                                     "recall": {"max_notes": 2, "agent_prompt_memory": True}}))
-        r = subprocess.run([str(Path(__file__).parent / "guard.sh")], capture_output=True, text=True,
-                           input=json.dumps({"tool_input": {"command": "mind inbox accept 1"}}), env=os.environ, encoding="utf-8")
-        self.assertIn("Memory decisions are made only by Lina (", r.stdout)
-        self.assertIn("deny", r.stdout)
-        for py in (sys.executable, "/usr/bin/python3"):  # guard.py: same message, also on the 3.9 system Python
+        for py in (sys.executable, "/usr/bin/python3"):  # guard.py: the message names the user
             if Path(py).exists():
                 r = subprocess.run([py, "-I", str(Path(__file__).parent / "guard.py")], capture_output=True, text=True,
                                    input=json.dumps({"tool_input": {"command": "mind inbox accept 1"}}), env=os.environ, encoding="utf-8")
                 self.assertIn("Memory decisions are made only by Lina (", r.stdout, py)
+                self.assertIn("deny", r.stdout, py)
 
 
 class TestProjectRoots(Env):

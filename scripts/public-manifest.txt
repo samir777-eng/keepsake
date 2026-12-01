@@ -192,7 +192,6 @@ bin/mind.cmd
 check.sh
 docs/README-user.md
 guard.py
-guard.sh
 hooks/hooks.json
 installer/macos/build.sh
 installer/macos/conclusion.html

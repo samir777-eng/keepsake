@@ -1,10 +1,9 @@
 #!/bin/sh
 # Tests for the Bash guard: real decision invocations are denied, mentions are allowed.
-# sh test_guard.sh            -> guard.sh (the live hook until settings switch)
-# sh test_guard.sh guard.py   -> the Python port, run as the hook would run it (python3 -I)
-G="$(dirname "$0")/${1:-guard.sh}"
+# sh test_guard.sh [guard.py]  -> the hook, run as Claude Code runs it (python3 -I)
+G="$(dirname "$0")/${1:-guard.py}"
 fail=0
-run_guard() { case "$G" in *.py) python3 -I "$G" ;; *) "$G" ;; esac; }
+run_guard() { python3 -I "$G"; }
 check() {  # expected(deny|allow) command
   out=$(printf '{"tool_input":{"command":%s}}' "$(/usr/bin/python3 -I -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$2")" | run_guard)
   case "$out" in *deny*) got=deny ;; *) got=allow ;; esac
@@ -46,5 +45,5 @@ check deny  "mind tools 'approve' x"
 check allow 'mind tools list'
 check allow 'mind tools add x --summary s --use u'
 check allow 'grep -n "mind tools approve" README.md'
-[ $fail = 0 ] && echo "guard tests OK (${1:-guard.sh})"
+[ $fail = 0 ] && echo "guard tests OK (${1:-guard.py})"
 exit $fail

@@ -18,9 +18,7 @@ for f in test_mind test_mindex test_mcapture test_phase_a test_serve test_config
   echo "$out" | tail -1 | grep -q '^OK' || { rc=1; echo "$out" | tail -300 | sed "s/^/  $f| /"; }  # a failing suite's own report
   leak "$f" "$t"
 done
-for g in guard.sh guard.py; do
-  t=$(mktemp -d /tmp/ks.XXXXXX) || exit 1
-  env -u MIND_CONFIG -u MIND_DATA_DIR -u MIND_STATE_DIR HOME="$th" TMPDIR="$t/" sh test_guard.sh "$g" || rc=1
-  leak "test_guard.sh $g" "$t"
-done
+t=$(mktemp -d /tmp/ks.XXXXXX) || exit 1  # the shell guard tests, against guard.py (the only guard hook)
+env -u MIND_CONFIG -u MIND_DATA_DIR -u MIND_STATE_DIR HOME="$th" TMPDIR="$t/" sh test_guard.sh guard.py || rc=1
+leak "test_guard.sh guard.py" "$t"
 exit $rc

@@ -1,6 +1,6 @@
-"""guard.py (the Python Bash tripwire) makes the same decisions as guard.sh: every test_guard.sh case, odd input,
-the exact deny output, and a parity sweep against guard.sh while it is still the live hook (POSIX only)."""
-import atexit, json, os, random, shutil, subprocess, sys, tempfile, unittest
+"""guard.py (the Bash/PowerShell tripwire, the only guard hook): every test_guard.sh case, odd input, the exact deny
+output. guard.sh, its shell predecessor, was retired in B17; the cases its parity sweep fed still run here."""
+import atexit, json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
 HERE = Path(__file__).resolve().parent
@@ -229,28 +229,55 @@ class TestGuardPy(unittest.TestCase):
         self.assertEqual(json.loads(run(d / "guard.py", payload("mind forget x")))["hookSpecificOutput"]
                          ["permissionDecisionReason"], guard.FALLBACK)
 
+class TestGuardShRetired(unittest.TestCase):
+    """B17: guard.py is the only guard hook (hooks/hooks.json) since 2026-11-24; guard.sh is gone from the repo, the
+    checks and the public export. minit still recognises a legacy guard.sh settings entry so --adopt-plugin and
+    uninstall can remove one an old install may have."""
+    def test_guard_sh_is_gone(self):
+        self.assertFalse((HERE / "guard.sh").exists())
+        for f in ("check.sh", "test_guard.sh"):  # test_guard.sh itself stays: it runs against guard.py
+            self.assertNotRegex((HERE / f).read_text(encoding="utf-8"), r"(?<!test_)guard\.sh", f)
+        manifest = (HERE / "scripts/public-manifest.txt").read_text(encoding="utf-8").split()
+        self.assertNotIn("guard.sh", manifest); self.assertIn("guard.py", manifest); self.assertIn("test_guard.sh", manifest)
+        self.assertIn("guard.py", (HERE / "hooks/hooks.json").read_text(encoding="utf-8"))
 
-@unittest.skipIf(os.name == "nt" or not Path("/usr/bin/grep").exists() or not Path("/usr/bin/python3").exists(),
-                 "guard.sh needs a POSIX shell, /usr/bin/grep and /usr/bin/python3 (the macOS hook)")
-class TestParityWithGuardSh(unittest.TestCase):
-    """guard.py is stricter than guard.sh (review B2 M1), so parity holds only for the cases guard.sh already had:
-    on those both give the same output, byte for byte. guard.py never allows what guard.sh denies (it keeps the
-    old pattern as well), checked on a random sweep."""
-    def test_same_output_on_guard_sh_cases(self):
-        for _, cmd in CASES:
-            raw = payload(cmd)
-            self.assertEqual(run(HERE / "guard.py", raw), run(HERE / "guard.sh", raw), repr(cmd))
-        for raw in ("", "not json", '{"tool_input": {"command": 3}}'):
-            self.assertEqual(run(HERE / "guard.py", raw), run(HERE / "guard.sh", raw), raw)
+    def test_shell_suite_defaults_to_guard_py(self):
+        if os.name == "nt" or not shutil.which("sh"):
+            self.skipTest("needs a POSIX shell")
+        r = subprocess.run(["sh", str(HERE / "test_guard.sh")], capture_output=True, text=True, timeout=120,
+                           encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("guard tests OK (guard.py)", r.stdout)
 
-    def test_never_allows_what_guard_sh_denies(self):
+    # guard.sh's grep -E pattern, verbatim (git show b9cbb5b:guard.sh); guard.py keeps it as DENY
+    LEGACY = ("(^|[;&|(] ?)([^ ;&|]*/)?(mind|mind\\.py|python3? (-[A-Za-z]+ )*[^ ;&|]*mind\\.py) (inbox ['\"]?(accept|reject)"
+              "|tools ['\"]?approve|['\"]?(forget|decide|approve|rebaseline))\\b|\\| ?(python3? (-[A-Za-z]+ )*)?[^ ;&|]*mind"
+              "(\\.py)? recall --hook|mind(\\.py)? recall --hook ?<")
+
+    def test_deny_keeps_the_legacy_pattern(self):  # B17 review M2: no drift now that the parity sweep is gone
+        self.assertEqual(guard.DENY.pattern.replace('\\"', '"'), self.LEGACY)
+
+    def test_never_allows_what_the_legacy_pattern_denies(self):
+        import random, re
+        legacy = re.compile(self.LEGACY)
         rnd = random.Random(7)
         parts = ["mind", "mind.py", "python3 -I", "~/.claude/mind/mind.py", "inbox", "accept", "reject", "'accept'",
-                 "forget", "decide", "recall", "--hook", "<", "|", ";", "&&", "(", "echo", "x", "1", "\n", "\t", '"']
-        for _ in range(60):
+                 "forget", "decide", "approve", "rebaseline", "tools", "recall", "--hook", "<", "|", ";", "&&", "(",
+                 "echo", "x", "1", "\n", "\t", '"']
+        hits = 0
+        for _ in range(2000):
             cmd = " ".join(rnd.choice(parts) for _ in range(rnd.randint(2, 7)))
-            if run(HERE / "guard.sh", payload(cmd)):
+            if legacy.search(guard.command(payload(cmd))):
+                hits += 1
                 self.assertTrue(guard.denied(guard.command(payload(cmd))), repr(cmd))
+        self.assertGreater(hits, 10)  # the sweep did reach denied commands
+        for _, cmd in CASES:
+            self.assertEqual(bool(legacy.search(guard.command(payload(cmd)))), guard.denied(guard.command(payload(cmd))),
+                             repr(cmd))
+
+    def test_minit_still_removes_a_legacy_guard_sh_hook(self):
+        import minit
+        self.assertIn("guard.sh", minit.HOOK_SCRIPTS)
 
 
 LEDGER_DENY = [  # review B6c-1 I1: the approval ledger, its copy and the baseline marker are keepsake's to write.

@@ -1377,8 +1377,16 @@ def _content_checks(cfg):
     return issues
 
 
-_PATH = re.compile(r"(?<![\w/.~-])(~/[^\s`'\"()<>\[\]{},;|*$…]+|/(?:Users|Volumes|Library|Applications)/"
-                   r"[^\s`'\"()<>\[\]{},;|*$…]+)")
+_PATH_CHARS = r"[^\s`'\"()<>\[\]{},;|*$…]+"
+_PATH = re.compile(r"(?<![\w/.~-])(~/" + _PATH_CHARS + r"|/(?:Users|Volumes|Library|Applications)/" + _PATH_CHARS + ")")
+# B17: Linux home folders (/home/...), never after a colon: `host:/home/...` (scp, ssh) is on another machine
+_PATH_LINUX = re.compile(r"(?<![\w/.~-])(~/" + _PATH_CHARS + r"|/(?:Users|Volumes|Library|Applications)/" + _PATH_CHARS
+                         + r"|(?<!:)/home/" + _PATH_CHARS + ")")
+
+
+def _is_linux():
+    """B17: /home/... is cited-path material only on Linux; elsewhere it is not even extracted (no slot taken)."""
+    return sys.platform.startswith("linux")
 
 
 # B11 verify-at-read: the files a note cites are checked (stat only) whenever the note is shown
@@ -1397,11 +1405,12 @@ _VOLATILE = re.compile(r"(?i)(?:^|[/\\])(?:HANDOFF|NEXT-SESSION-PROMPT|STATUS|ME
                        r"|\.(?:log|jsonl)$")
 
 
-def _cited(text, limit=CITED_MAX):
+def _cited(text, limit=CITED_MAX, linux=None):
     """cited_files, plus for each path the rest of its line (an 'abs' path the path rule cut at a space or an
     apostrophe, e.g. a folder named "Application Support", is completed from it before it is called missing)."""
     found, text = [], text or ""
-    for m in _PATH.finditer(text):
+    rule = _PATH_LINUX if (_is_linux() if linux is None else linux) else _PATH
+    for m in rule.finditer(text):
         p = m.group(1).rstrip(".,:;!?'\"")
         end = m.start(1) + len(p)
         if not p.endswith("/~") and text[end:end + 1] not in ("{", "<", "*", "$", "["):  # not a pattern or a placeholder
@@ -1427,11 +1436,12 @@ def _cited(text, limit=CITED_MAX):
     return out
 
 
-def cited_files(text, limit=CITED_MAX):
+def cited_files(text, limit=CITED_MAX, linux=None):
     """[(kind, path)] the files a note cites, in text order, each once, at most `limit`: 'abs' (~/ and this Mac's own
-    absolute paths: the _PATH rule), 'rel' (in backticks, with a folder part and an extension, no URL, glob, `..` or
-    placeholder; resolved against the note's project repo) and 'win' (C:\\..., checked only on Windows)."""
-    return [(kind, p) for kind, p, _ in _cited(text, limit)]
+    absolute paths: the _PATH rule; on Linux also /home/..., B17), 'rel' (in backticks, with a folder part and an
+    extension, no URL, glob, `..` or placeholder; resolved against the note's project repo) and 'win' (C:\\..., checked
+    only on Windows). `linux`: None follows this platform (_is_linux)."""
+    return [(kind, p) for kind, p, _ in _cited(text, limit, linux)]
 
 
 _LISTINGS = {}  # (folder, call deadline) -> its entries: one listing per folder per call (hook prompt, CLI or MCP call)
@@ -1515,17 +1525,18 @@ def cited_since(text, path=None):
     return (t, "written", time.strftime("%Y-%m-%d", time.localtime(t))) if t is not None else None
 
 
-def check_cited(text, repo=None, since=None, deadline=None, windows=None, limit=CITED_MAX, roots=(), offload=None):
+def check_cited(text, repo=None, since=None, deadline=None, windows=None, limit=CITED_MAX, roots=(), offload=None,
+                linux=None):
     """[{path, kind, state}] per cited file: 'ok', 'missing', 'changed' (a regular file modified after `since`; never a
     folder or a file that changes every day), 'unchecked' (a repo-relative path with no repo, a Windows path off
     Windows) or 'offloaded' (gone from here, but it is or is inside an offloaded original, `mind offload`; + "offload":
     present | detached | gone and "volume"). `offload`: the registry's items (None: the default data dir's, read only
     when a path is missing). Stat only: the cited file is never opened or read. Stops, returning what it has, at `deadline`
-    (time.perf_counter())."""
+    (time.perf_counter()). `linux`: whether /home/... paths are cited (None: this platform, _is_linux)."""
     windows = os.name == "nt" if windows is None else windows
     deadline = time.perf_counter() + VERIFY_BUDGET if deadline is None else deadline
     out = []
-    for kind, p, tail in _cited(text, limit):
+    for kind, p, tail in _cited(text, limit, linux):
         p0 = p
         if time.perf_counter() > deadline:
             break

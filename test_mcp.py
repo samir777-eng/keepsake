@@ -1527,6 +1527,16 @@ class TestVerifyAtRead(Fixture):
         c["recall"] = {"verify_at_read": mode}
         (self.data / "config.json").write_bytes(json.dumps(c).encode())
 
+    def cli_recall(self, want):
+        """`mind recall` stdout, run up to 3 times until it holds `want` (B17): a cold process can spend the 10 ms
+        verify budget before the first path; retried, test-only."""
+        outs = []
+        for _ in range(3):
+            outs.append(self.mind("recall", "alpha", "tests", "before", "code").stdout)
+            if want in outs[-1]:
+                break
+        return outs[-1]
+
     def test_missing_by_default_and_off_shows_nothing(self):
         missing = "⚠ cited file `src/removed.py` no longer exists"
         for name, args in (("recall", {"query": "alpha tests before code"}), ("brief", {"project": "alpha"})):
@@ -1534,7 +1544,7 @@ class TestVerifyAtRead(Fixture):
             self.assertFalse(res["isError"], text)
             self.assertIn(missing, text, name)  # the default (the owner's choice, 2026-11-25): missing only
             self.assertNotIn("changed since", text, name)
-        self.assertIn(missing, self.mind("recall", "alpha", "tests", "before", "code").stdout)
+        self.assertIn(missing, self.cli_recall(missing))
         self.setting("off")
         for name, args in (("recall", {"query": "alpha tests before code"}), ("brief", {"project": "alpha"})):
             res, text = self.call(name, args)
@@ -1551,8 +1561,7 @@ class TestVerifyAtRead(Fixture):
         r = self.session([req(1, "resources/read", {"uri": "keepsake://note/alpha/feedback_alpha_tests"})])
         self.assertIn(self.WARN, r[0]["result"]["contents"][0]["text"])
         self.assertNotIn("denied", self.stderr)
-        out = self.mind("recall", "alpha", "tests", "before", "code")
-        self.assertIn(self.WARN, out.stdout)
+        self.assertIn(self.WARN, self.cli_recall(self.WARN))
         self.setting("missing")
         res, text = self.call("recall", {"query": "alpha tests before code"})
         self.assertIn("⚠ cited file `src/removed.py` no longer exists", text)

@@ -435,6 +435,25 @@ class TestFreshness(StateBase):
     def doctor_missing(self):
         return [m for lv, m in mind.doctor(self.cfg) if "hygrolog-probe-layout.md" in m and "missing path" in m]
 
+    def test_home_paths_share_the_rule_on_every_surface(self):  # B17: doctor, hook, review page, MCP, CLI
+        from unittest import mock
+        p = mock.patch.object(mind, "VERIFY_BUDGET", 1.0)
+        p.start(); self.addCleanup(p.stop)
+        note = self.g / "hygrolog-probe-layout.md"
+        note.write_bytes((note.read_text(encoding="utf-8") + "\nThe box logs to /home/u/no-such-dir-b17/probe.log\n").encode())
+        mindex.update(self.cfg, self.db, self.e)
+        text = note.read_text(encoding="utf-8")
+        for linux in (True, False):
+            with mock.patch.object(mind, "_is_linux", return_value=linux):
+                want = ["/home/u/no-such-dir-b17/probe.log"] if linux else []
+                self.assertEqual(mind.missing_cited(self.cfg, note, text, offload=[]), want)  # doctor, review page
+                self.assertEqual(any("no-such-dir-b17" in m for m in self.doctor_missing()), linux)
+                sfx = mind.verify_note(self.cfg, note, text, mode="missing")  # recall hook, `mind recall`, MCP
+                self.assertEqual("no-such-dir-b17/probe.log" in sfx, linux, sfx)  # shown cut at the start
+                out = self.hook("how many probes does the office hygrolog have",
+                                settings={"max_notes": 3, "verify_at_read": "off"})
+                self.assertEqual("no-such-dir-b17/probe.log" in out, linux, out)  # the off-mode hook mark
+
     def test_doctor_uses_the_cited_path_rule(self):
         self.b12_home()
         self.assertEqual(self.doctor_missing(), [])  # apostrophe, space and {a,b} pattern: no false "missing"

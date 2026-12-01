@@ -611,6 +611,51 @@ class TestVerifyAtRead(Base):  # B11: verify-at-read against the files a note ci
         t = "the app lives in C:\\Users\\x\\app.py and `D:\\work\\y.ts`"
         self.assertEqual(mind.cited_files(t), [("win", "C:\\Users\\x\\app.py"), ("win", "D:\\work\\y.ts")])
 
+    def test_home_paths_only_on_linux(self):  # B17: /home/<user>/... is a Linux user's absolute path
+        t = "box: /home/u/b17-gone/x.txt, then ~/a/1.md ~/a/2.md ~/a/3.md ~/a/4.md ~/a/5.md"
+        self.assertEqual(mind.cited_files(t, linux=True)[:2], [("abs", "/home/u/b17-gone/x.txt"), ("abs", "~/a/1.md")])
+        self.assertEqual(len(mind.cited_files(t, linux=True)), 5)
+        # off Linux it is not even extracted: it takes none of the 5 slots, so ~/a/5.md keeps its own
+        self.assertEqual([p for _, p in mind.cited_files(t, linux=False)], [f"~/a/{i}.md" for i in range(1, 6)])
+        self.assertEqual(mind.cited_files("/home/u/x.txt and /homes/u/y.txt", linux=True), [("abs", "/home/u/x.txt")])
+        self.assertEqual(mind.cited_files("see x/home/u/y.txt and ~/home/u/z.md", linux=True), [("abs", "~/home/u/z.md")])
+        with mock.patch.object(mind, "_is_linux", return_value=True):  # the default follows the platform
+            self.assertEqual(mind.cited_files("/home/u/x.txt"), [("abs", "/home/u/x.txt")])
+        with mock.patch.object(mind, "_is_linux", return_value=False):
+            self.assertEqual(mind.cited_files("/home/u/x.txt"), [])
+        self.assertEqual(mind._is_linux(), sys.platform.startswith("linux"))
+
+    def test_host_paths_are_not_home_paths(self):  # B17 review M1: an scp/ssh host: path under /home is on another machine
+        for t in ("ops@vps:/home/u/app/.env", "copy vps:/home/u/a.txt here", "scp x box:/home/u/b.txt"):
+            self.assertEqual(mind.cited_files(t, linux=True), [], t)
+        self.assertEqual(mind.cited_files("logs: /home/u/a.txt", linux=True), [("abs", "/home/u/a.txt")])
+        self.assertEqual(mind._PATH.pattern,  # the macOS rule is unchanged, byte for byte
+                         r"(?<![\w/.~-])(~/[^\s`'\"()<>\[\]{},;|*$…]+|/(?:Users|Volumes|Library|Applications)/"
+                         r"[^\s`'\"()<>\[\]{},;|*$…]+)")
+
+    def test_an_offloaded_home_path_is_offloaded(self):  # B17 review M4
+        items = [{"orig": "/home/u/b17-archive", "dest": "/Volumes/b17-no-such-drive/A.tar", "kind": "tar", "volume": None}]
+        r = mind.check_cited("old runs in /home/u/b17-archive/run1.log", since=0, linux=True, offload=items)
+        self.assertEqual([(c["path"], c["state"]) for c in r], [("/home/u/b17-archive/run1.log", "offloaded")])
+        self.assertEqual(mind.check_cited("old runs in /home/u/b17-archive/run1.log", since=0, linux=False,
+                                          offload=items), [])
+
+    def test_home_paths_are_checked_on_linux(self):  # B17
+        root = tmpdir(self) / "fakehome"
+        (root / "u").mkdir(parents=True)
+        (root / "u" / "here.txt").write_bytes("x".encode())
+        real_lstat, real_stat = os.lstat, os.stat
+        move = lambda f: str(root) + str(f)[len("/home"):] if str(f).startswith("/home/") else f  # /home/u -> fakehome/u
+        with mock.patch.object(mind.os, "lstat", lambda f: real_lstat(move(f))), \
+                mock.patch.object(mind.os, "stat", lambda f, *a, **k: real_stat(move(f), *a, **k)):
+            r = mind.check_cited("/home/u/here.txt and /home/u/b17-gone/x.txt", since=time.time() + 3600, linux=True,
+                                 offload=[])
+            self.assertEqual([(c["path"], c["state"]) for c in r],
+                             [("/home/u/here.txt", "ok"), ("/home/u/b17-gone/x.txt", "missing")])
+            self.assertEqual(mind.check_cited("/home/u/b17-gone/x.txt", since=0, linux=False, offload=[]), [])
+            with mock.patch.object(mind, "_is_linux", return_value=True):
+                self.assertEqual(mind.check_cited("/home/u/b17-gone/x.txt", since=0, offload=[])[0]["state"], "missing")
+
     def test_at_most_five_per_note(self):
         t = " ".join(f"`src/f{i}.py`" for i in range(8))
         self.assertEqual([p for _, p in mind.cited_files(t)], [f"src/f{i}.py" for i in range(5)])

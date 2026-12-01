@@ -135,7 +135,7 @@ def _recall_ok(k, v):
 
 
 # Recall settings (config "recall": {...}) and their defaults; mindex uses this dict. Kept here, not imported from
-# mindex, so mconfig loads without the rest of mind (guard.sh runs it under the system Python 3.9).
+# mindex, so mconfig loads without the rest of mind (guard.py may run under the system Python 3.9).
 RECALL_DEFAULTS = {"max_notes": 2, "min_prompt_words": 4, "gate_mode": "pct", "top": 10,
             "bm25_min_alone": 14.0,  # retired in B5 (the keyword gate below replaced it); still accepted in old configs
             "other_project_margin": 0.10,  # session in project A, note from project B: 5 judged injections, 0 useful (2026-11-22)
