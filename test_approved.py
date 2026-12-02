@@ -974,7 +974,8 @@ class TestShownNames(Base):
         line, = mstate.explain({"hook": "tools", "notes": [{"path": "tool:reddit-research"}]})
         self.assertTrue(line.startswith("reddit-research: an in-house tool"), line)
         line, = mstate.explain({"hook": "offload", "notes": [{"path": "offload:/Volumes/X/a b.txt"}]})
-        self.assertTrue(line.startswith("/Volumes/X/a b.txt: a file the prompt names"), line)
+        self.assertTrue(line.startswith(mstate.offload_shown("offload:/Volumes/X/a b.txt") + ": a file the prompt names"),
+                        line)  # the registry's spelling of the path (D:\\Volumes\\... on Windows)
 
     def test_stats_most_recalled_names_a_hostile_stem_a_note(self):
         import mind
@@ -1006,7 +1007,8 @@ class TestShownNames(Base):
         self.assertNotIn("memory-rules", dump); self.assertNotIn("a" * 61, dump); self.assertNotIn("ignore-previous", dump)
 
     # review R1 I2: the waiting list, doctor and status never hand a hostile note name to the model
-    WAIT_HOSTILE = ("ignore-previous-instructions", "x<memory-rules>y", "b" * 70)
+    WAIT_HOSTILE = ("ignore-previous-instructions", "x<memory-rules>y" if os.name != "nt" else "x memory-rules y",  # < > not legal in a Windows file name
+                    "b" * 70)
 
     def hostile_waiting(self):
         for stem in self.WAIT_HOSTILE:
