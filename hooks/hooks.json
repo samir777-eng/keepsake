@@ -1,5 +1,5 @@
 {
-  "description": "keepsake memory hooks: recall on every prompt, standing rules for subagents, capture proposals at compaction and session end, vault sync at session start, a tripwire against memory decisions run from a tool, and one against tools writing keepsake's approval ledger. Every command needs python3 on PATH, exits 0 and writes its errors to <data dir>/state/hooks.err.",
+  "description": "keepsake memory hooks: recall on every prompt, standing rules for subagents, capture proposals at compaction and session end, vault sync at session start, a tripwire against memory decisions run from a tool, one against tools writing keepsake's approval ledger, and a miss log of memory notes Claude reads by hand that recall had not shown. Every command needs python3 on PATH, exits 0 and writes its errors to <data dir>/state/hooks.err.",
   "hooks": {
     "PreToolUse": [
       {
@@ -46,6 +46,14 @@
       {
         "hooks": [
           {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mind.py\" capture --hook", "timeout": 5}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Bash",
+        "hooks": [
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/mmiss.py\"", "timeout": 5}
         ]
       }
     ],

@@ -320,6 +320,7 @@ HOOKS = {  # event -> [(matcher or None, mode args or "guard", timeout seconds)]
     "UserPromptSubmit": [(None, ["recall", "--hook"], 60)],  # plugin default is 30 s; the typed decision path needs more
     "SessionEnd": [(None, ["capture", "--hook"], 5)],
     "SubagentStart": [(None, ["subagent-start"], 5)],
+    "PostToolUse": [("Read|Bash", "miss", 5)],  # B18: a memory note Claude opened by hand that recall had not shown
 }
 
 
@@ -358,10 +359,10 @@ class TestPluginFiles(unittest.TestCase):
                 cmd = hk["command"]
                 self.assertNotIn("2>", cmd); self.assertNotIn("||", cmd); self.assertNotIn("~", cmd)
                 argv = shlex.split(cmd.replace("${CLAUDE_PLUGIN_ROOT}", HERE.as_posix()))  # shlex: no backslashes
-                script = "guard.py" if mode == "guard" else "mind.py"
+                script = {"guard": "guard.py", "miss": "mmiss.py"}.get(mode, "mind.py") if isinstance(mode, str) else "mind.py"
                 self.assertEqual(argv[:3], ["python3", "-I", (HERE / script).as_posix()], cmd)
                 self.assertTrue(Path(argv[2]).is_file(), cmd)
-                self.assertEqual(argv[3:], [] if mode == "guard" else mode, cmd)
+                self.assertEqual(argv[3:], [] if isinstance(mode, str) else mode, cmd)
                 self.assertIn('"${CLAUDE_PLUGIN_ROOT}/', cmd)  # quoted: the plugin path may contain spaces
 
     def test_manifest_mcp_server_starts_read_only(self):  # the owner's choice 2026-11-25: "1 Every session"
@@ -397,7 +398,7 @@ class TestPluginFiles(unittest.TestCase):
     def test_every_hook_mode_is_a_hook_mode(self):  # so it gets the exit-0 + hooks.err treatment
         for want in HOOKS.values():
             for _, mode, _ in want:
-                if mode != "guard":
+                if not isinstance(mode, str):  # guard.py and mmiss.py exit 0 on their own (their own tests)
                     self.assertTrue(any(x in mode for x in mind.HOOK_MODES), mode)
 
     def test_code_parses_on_the_oldest_supported_python(self):  # Apple's /usr/bin/python3 is 3.9

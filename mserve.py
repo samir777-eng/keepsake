@@ -371,6 +371,7 @@ HOOK_EN = {"recall": "Your message", "subagent-start": "Subagent start", "agent-
 # inside Arabic); English needs none. "sep" joins the why and the where of one note.
 TEXT = {
     "ar": {"sep": "، ", "rule_all": "قاعدة ثابتة من قواعدك، وكل وكيل فرعي بياخدها.",
+           "held": "مستنية موافقتك؛ اسمها بس اللي اتقال، من غير نصها.",
            "offload": "ملف رسالتك بتذكره واتنقل من الجهاز ده (سجل الملفات المنقولة)، و{cmd} بيقولك التفاصيل.",
            "offload_copy": "ملف رسالتك بتذكره وليه نسخة احتياطية على هارد تاني (الأصلي لسه هنا)، و{cmd} بيقولك التفاصيل.",
            "rule_cos": "قاعدة ثابتة اتبعتت كاملة للوكيل لأنها قريبة من مهمته بالمعنى ({cos}).",
@@ -387,6 +388,7 @@ TEXT = {
            "who_project": "في مشروع {v}", "who_session": "في جلسة {v}", "until_resume": "لحد ما ترجّعها",
            "until": "لحد {t}", "pause": "{what} واقفة {who} {until}"},
     "en": {"sep": "; ", "rule_all": "A standing rule; every subagent gets it.",
+           "held": "Waits for approval; only its name was shown.",
            "offload": "A file the prompt names that was moved off this computer (offload registry); {cmd} gives details.",
            "offload_copy": "A file the prompt names that has a backup copy on another drive (the original is still here) "
                            "(offload registry); {cmd} gives details.",
@@ -436,6 +438,9 @@ def explain(rec, lang="en"):
         if rec.get("hook") == "offload":  # B16: the path is "offload:<original>", not a note
             out.append({"name": mstate.offload_shown(n.get("path")),
                         "text": say("offload_copy" if n.get("copy") else "offload", cmd="`mind offload where`")})
+            continue
+        if n.get("held"):  # B18: a pointer line named it (sanitised, as the pointer did); its text stayed out
+            out.append({"name": mstate.held_name(n.get("path")), "text": say("held")})
             continue
         if rec.get("hook") == "subagent-start":
             out.append({"name": name, "text": say("rule_all")})
@@ -514,6 +519,7 @@ def api_activity(srv, q):
                          "tokens": r.get("approx_tokens", 0),
                          "keyword_only": bool(r.get("keyword_only")), "cwd_project": r.get("cwd_project"),
                          "notes": [{"name": mstate.offload_shown(n.get("path"), srv.cfg) if r.get("hook") == "offload"
+                                    else mstate.held_name(n.get("path")) if n.get("held")
                                     else Path(str(n.get("path", ""))).stem, "id": _id_if_note(srv, n.get("path")),
                                     "project": n.get("project"), "cos": n.get("cos"), "gate": n.get("gate"), "z": n.get("z")}
                                    for n in r.get("notes", [])],

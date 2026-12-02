@@ -503,6 +503,12 @@ def evaluate(cfg, gold, mode="hybrid", db=None, embedder=None, k=5):
 
 DEFAULTS = mconfig.RECALL_DEFAULTS  # recall settings and their defaults live in mconfig (type-checked there)
 DESC_KEEP = 60  # B11 review I1: a pointer keeps this much description; the cited-file warning goes short first
+# B18: a held note (B6c) that the gate would have picked is named in the block, never quoted: the only text derived
+# from a held note that reaches the model is its file stem, and only when it is a plain name
+HELD_LINE = ("- [waiting for approval] {} — a memory note that matches this prompt waits for the user's approval; its "
+             "text is not shown. Ask the user before acting on this topic; they can approve it with `mind waiting`.")
+HELD_KEY = "held:"  # in a session's recall state "shown": the held notes already pointed to
+held_name = mstate.held_name  # the file stem when it is a plain name, else "a note"
 HARNESS_PREFIXES = ("this session is being continued from a previous conversation", "your response above was stopped by",
                     "base directory for this skill", "caveat:", "[request interrupted")
 
@@ -776,30 +782,36 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
             pass  # another process is writing: rank on the current index
         diag = info if info is not None else {}
         q = query_text(prompt[:2000])  # B14: what is ranked and gated (home folder as ~); `prompt` stays as typed
-        hits = recall(cfg, q, k=s["top"], db=db, embedder=embedder, diag=diag)
+        every = recall(cfg, q, k=s["top"], db=db, embedder=embedder, diag=diag)
         approval = mapproved.View(cfg, state_dir)
-        hits = [h for h in hits if not approval.held(h["path"])]  # B6c: written outside keepsake, not approved yet
+        hits = [h for h in every if not approval.held(h["path"])]  # B6c: written outside keepsake, not approved yet
         if diag.get("degraded"):
             mstate.log_event("degraded", diag["degraded"], state_dir)
         proj = cwd_project(cfg, payload.get("cwd") or "")
-        if any(h["cos"] is not None for h in hits):
-            keep = [h for h in hits if passes_gate(h, s, proj) and
-                    (proj or outside_project_ok(h, hits, q, s["outside_margin"], s["top"]))]
-            if keep:  # only notes nearly as strong as the best one (3rd-ranked pointers were mostly noise)
-                best = max(h["cos"] for h in keep)
-                keep = [h for h in keep if h["cos"] >= best - s["rel_margin"]]
-        else:  # keyword-only: no embed_model, Ollama down, or no vectors yet
-            keep = keyword_gate(hits, q, s, proj, matched=lambda path: matched_words(db, q, path))
-        keep = harm_rules(keep, hits, s, not any(h["cos"] is not None for h in hits),
-                          terms=lambda: prompt_terms(db, q))  # B9 spike: all off by default
+
+        def gate(hits):  # the injection gate over these hits (B18: run again with the held notes in, for the pointer)
+            if any(h["cos"] is not None for h in hits):
+                keep = [h for h in hits if passes_gate(h, s, proj) and
+                        (proj or outside_project_ok(h, hits, q, s["outside_margin"], s["top"]))]
+                if keep:  # only notes nearly as strong as the best one (3rd-ranked pointers were mostly noise)
+                    best = max(h["cos"] for h in keep)
+                    keep = [h for h in keep if h["cos"] >= best - s["rel_margin"]]
+            else:  # keyword-only: no embed_model, Ollama down, or no vectors yet
+                keep = keyword_gate(hits, q, s, proj, matched=lambda path: matched_words(db, q, path))
+            return harm_rules(keep, hits, s, not any(h["cos"] is not None for h in hits),
+                              terms=lambda: prompt_terms(db, q))  # B9 spike: all off by default
         texts = {}
-        for h in keep:  # read each picked note once: its current claim (supersede at read time) and missing paths
-            try:
-                texts[h["path"]] = Path(h["path"]).read_text(errors="replace", encoding="utf-8")
-            except OSError:
-                texts[h["path"]] = None
+
+        def read(keep):  # read each picked note once: its current claim (supersede at read time) and missing paths
+            for h in keep:
+                if h["path"] not in texts:
+                    try:
+                        texts[h["path"]] = Path(h["path"]).read_text(errors="replace", encoding="utf-8")
+                    except OSError:
+                        texts[h["path"]] = None
+            return [h for h in keep if not mind.INJECTION.search(f"{h['name']} {summary(h)}")]
         summary = lambda h: mind.shown_description(h["description"], texts[h["path"]]) if texts.get(h["path"]) else h["description"]
-        keep = [h for h in keep if not mind.INJECTION.search(f"{h['name']} {summary(h)}")]
+        keep = read(gate(hits))
         sid = payload.get("session_id")
         state_file = _state(mstate.root(state_dir), sid) if sid else None
         shown, used, spent_logged = set(), 0, False
@@ -812,11 +824,18 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
             except (OSError, ValueError, AttributeError, TypeError):
                 pass
         mute = mstate.muted(state_dir)
+        fresh = lambda h: h["path"] not in shown and HELD_KEY + h["path"] not in shown and h["path"] not in mute
         keep = [h for h in keep if h["path"] not in shown and h["path"] not in mute][: s["max_notes"]]
+        pointed = []  # B18: the best-ranked held note the same gate would have picked gets a name-only line, once per
+        # session; the prompt hook only (a subagent cannot ask the user, and a held note alone must never make the
+        # Agent hook rewrite a task)
+        if hook == "recall" and len(hits) < len(every):
+            pointed = [h for h in read(gate(every)) if fresh(h)][: s["max_notes"]]
+            pointed = [h for h in pointed if approval.held(h["path"])][:1]
         if hand_over:
             diag["moved"] = [{"path": h["path"], "cos": h["cos"], "bm25": h["bm25"]} for h in keep if h["path"] in hand_over]
             keep = [h for h in keep if h["path"] not in hand_over]
-        if not keep:
+        if not keep and not pointed:
             return ""
         rid = mstate.new_receipt()
         esc = lambda x: html.escape(str(x), quote=False)
@@ -855,25 +874,47 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
                 room = max(room, min(DESC_KEEP, len(d)))  # (the note's own path is never shortened: agents read it)
             d = d if len(d) <= room else d[: max(room - 1, 0)] + "…"
             lines.append(head + d + tail)
-        lines.append("</memory-recall>")
-        block = "\n".join(lines)
-        cost = mstate.approx_tokens(block)
+        budget = lambda: int(s.get("session_token_budget") or 10 ** 9)  # read only with a session, as before B18
         def save(st):
             state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = state_file.with_suffix(f".{os.getpid()}.tmp")
             tmp.write_bytes(json.dumps({**st, "budget_logged": spent_logged} if spent_logged else st).encode("utf-8"))
             os.replace(tmp, state_file)
-        if state_file and used + cost > int(s.get("session_token_budget") or 10 ** 9):
-            if not spent_logged:  # once per session, so a spent budget is visible, not silent
-                mstate.log_event("degraded", mstate.BUDGET_SPENT, state_dir)
-                spent_logged = True
-                save({"shown": sorted(shown), "tokens": used})
-            return ""  # this session's memory budget is spent
+        if keep:  # the approved lines face the budget exactly as before B18: a pointer never costs them their place
+            cost = mstate.approx_tokens("\n".join(lines + ["</memory-recall>"]))
+            if state_file and used + cost > budget():
+                if not spent_logged:  # once per session, so a spent budget is visible, not silent
+                    mstate.log_event("degraded", mstate.BUDGET_SPENT, state_dir)
+                    spent_logged = True
+                    save({"shown": sorted(shown), "tokens": used})
+                return ""  # this session's memory budget is spent
+        # review B18 R1 I1: the pointer only where it fits next to them; else it is dropped, never the approved lines
+        with_pointer = lines + [HELD_LINE.format(esc(held_name(h["path"]))) for h in pointed]  # the name, never text
+        if pointed and (not state_file or used + mstate.approx_tokens("\n".join(with_pointer + ["</memory-recall>"]))
+                        <= budget()):
+            lines = with_pointer
+        else:
+            pointed = []
+            if not keep:
+                return ""  # nothing approved and no room for the pointer: silent, as before B18
+        lines.append("</memory-recall>")
+        block = "\n".join(lines)
+        cost = mstate.approx_tokens(block)
         if state_file:
-            save({"shown": sorted(shown | {h["path"] for h in keep}), "tokens": used + cost})
-        mstate.record_injection(sid or log_session, hook, rid, keep, cost, cwd_project=proj,
-                                keyword_only=bool(diag.get("degraded")), state_dir=state_dir)
+            save({"shown": sorted(shown | {h["path"] for h in keep} | {HELD_KEY + h["path"] for h in pointed}),
+                  "tokens": used + cost})
+        mstate.record_injection(sid or log_session, hook, rid, keep + [dict(h, held=True) for h in pointed], cost,
+                                cwd_project=proj, keyword_only=bool(diag.get("degraded")), state_dir=state_dir)
         diag["shown"] = [h["path"] for h in keep]
+        diag["pointed"] = [h["path"] for h in pointed]
+        if pointed:
+            try:  # B18: the note was right but withheld; logged once per (session, note). Never costs the block
+                import mmiss  # (review R3: a forged log row must not drop memory that was already marked shown)
+                for h in pointed:
+                    mmiss.record(sid or log_session, h["path"], "held", held=True, muted=False, cwd_project=proj,
+                                 state_dir=state_dir)
+            except Exception as err:
+                mstate.log_error("miss log", err, state_dir)
         return block
     except Exception as err:
         mstate.log_error("recall hook", err, state_dir)

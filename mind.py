@@ -1028,7 +1028,7 @@ def write_hubs(cfg, changes):
                 write_block(p, f"# {p.stem}\n\n*Project no longer found by mind sync.*", changes, "")
 
 
-def hook_line(issues, review_due=False, inbox_n=0, waiting_n=0, ledger=""):
+def hook_line(issues, review_due=False, inbox_n=0, waiting_n=0, ledger="", missed_n=0):
     n = sum(level in ("warn", "error") for level, _ in issues)
     parts = [ledger + ("" if n else ", run `mind doctor`")] if ledger else []  # named, not just counted (B6c-2 M1);
     # one `mind doctor` hint per line (B6c-3 M2): the vault-issue part below carries it when there is one
@@ -1039,6 +1039,10 @@ def hook_line(issues, review_due=False, inbox_n=0, waiting_n=0, ledger=""):
         import mconfig
         parts.append(f"{waiting_n} note(s) wait for {mconfig.possessive(mconfig.user_name())} approval (written outside "
                      "keepsake), run `mind waiting`")
+    if missed_n is None:  # B18 review R3: the miss log could not be read
+        parts.append("missed notes this week: unknown, run `mind misses`")
+    elif missed_n:  # B18: notes a session needed that recall withheld or did not show
+        parts.append(f"{missed_n} missed notes this week: `mind misses`")
     if n:
         parts.append(f"{n} vault issue(s) need attention, run `mind doctor`")
     if review_due:
@@ -1068,8 +1072,9 @@ def session_start_lines(cfg, payload):
             ": notes written outside keepsake are held from approved.json.bak" if led.status == "fallback" else
             ": notes written outside keepsake are not held")) \
             if led.status in mapproved.BROKEN + ("fallback",) else ""
+        import mmiss
         out.append(hook_line(doctor(cfg, health=False), review_due(cfg), len(box.pending()),
-                             len(mapproved.waiting_list(cfg)), broken))
+                             len(mapproved.waiting_list(cfg)), broken, mmiss.week_count()))
     except Exception as err:
         mstate.log_error("session-start line", err)
     mstate.trim_hooks_err()
@@ -2073,6 +2078,9 @@ def main(argv=None):
     w = sub.add_parser("why", help="explain which memory a receipt (r-xxxxxx) injected and why"); w.add_argument("receipt")
     mu = sub.add_parser("mute", help="never inject this note (it stays in memory)"); mu.add_argument("note")
     um = sub.add_parser("unmute", help="let a muted note be injected again"); um.add_argument("note")
+    ms = sub.add_parser("misses", help="memory notes a session needed that recall withheld (held) or did not show "
+                        "(opened by hand), per note (B18)")
+    ms.add_argument("--days", type=int, default=30)
     sub.add_parser("stats", help="injected memory tokens per session (7 days) and the most recalled notes")
     sub.add_parser("status", help="what is paused or muted, today's injected tokens, inbox, health")
     for verb in ("pause", "resume"):
@@ -2393,6 +2401,14 @@ def main(argv=None):
             print(f"resumed {n} pause(s)")
     elif a.cmd == "status":
         print(status(cfg))
+    elif a.cmd == "misses":
+        try:
+            import mmiss
+            print(mmiss.text(cfg, max(1, a.days)))
+        except Exception as err:  # review B18 R3: one fixed line, never a traceback that could echo a forged path
+            import mstate
+            mstate.log_error("mind misses", err)
+            print("mind misses: the miss log could not be read (see `mind doctor`)")
     elif a.cmd in ("why", "mute", "unmute", "stats"):
         import mstate
         if a.cmd == "why":
@@ -2456,6 +2472,13 @@ def status(cfg):
         out.append(mtools.status_line())
     except Exception as err:
         out.append(f"tools: unknown ({type(err).__name__})")
+    try:
+        import mmiss
+        n = mmiss.week_count()
+        out.append("missed notes: unknown (`mind misses`)" if n is None else
+                   f"{n} missed note(s) in the last 7 days (`mind misses`)" if n else "no missed notes in the last 7 days")
+    except Exception as err:
+        out.append(f"missed notes: unknown ({type(err).__name__})")
     out.append(mstate.health_line() or "health: no hook errors or degradations in the last 24 h")
     return "\n".join(out)
 

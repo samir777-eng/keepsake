@@ -109,6 +109,7 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind status` | the recall mode (meaning + keywords, or keywords only), what is paused or muted, the inbox, health |
 | `mind pause [--for 2h]` / `mind resume` | switch memory off for sensitive work (`mind pause --all` also stops other agents reading it through `mind mcp`) |
 | `mind why <receipt>` | which notes a pointer came from, and why |
+| `mind misses [--days N]` | notes a session needed that keepsake withheld (waiting for approval) or did not show (Claude opened them by hand) |
 | `mind mute <note>` / `mind unmute <note>` | never point to a note (it stays in memory) |
 | `mind forget <note>` | delete a note (asks in a dialog; kept in a 30-day trash) |
 | `mind doctor` | health check: secrets, broken notes, index state |
@@ -137,8 +138,10 @@ then click **Save** in the dialog that shows the claim, your own words it came f
 without your Save. keepsake keeps a fingerprint (a sha256 hash; no note text) of every note you approved in
 `state/approved.json`. The first time keepsake runs (`mind init`, or the first session start), every note already there
 counts as approved, once. After that, a note that is new or was changed outside keepsake **waits for your approval**:
-keepsake does not put it into Claude's context, the subagents' rules, other agents (MCP) or the AGENTS.md export. The
-file itself is not touched. `mind recall`, `mind search` and `mind brief` still show it, marked "waiting for your
+keepsake does not put it into Claude's context, the subagents' rules, other agents (MCP) or the AGENTS.md export. When
+such a note is what a prompt needed, Claude gets one line instead (once per session, in the main conversation only): `[waiting for approval] <file
+name> — ... its text is not shown. Ask the user before acting on this topic`, with only the file name (or "a note" when
+the name is unusual), never its text; `mind why` on that receipt says so. The file itself is not touched. `mind recall`, `mind search` and `mind brief` still show it, marked "waiting for your
 approval"; `mind waiting` lists them, and `mind status`, `mind doctor` and the session-start line count them. Approve one
 on the review page (`mind serve`), by typing `memory approve N` as your whole message, or with `mind approve N` in your
 own terminal; each asks in a dialog (button **Approve**) that shows the note. keepsake's own changes (Save, an edit on the

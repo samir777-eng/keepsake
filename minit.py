@@ -25,7 +25,7 @@ DATA_FILES = ("config.json", "index.db", "index.db-wal", "index.db-shm", "index.
 DATA_GLOBS = ("config.json.bak-*", "inbox.json.*", ".inbox.json.*", ".config.json.*", ".offload.json.*")
 DATA_DIRS = ("state",)
 # keepsake's own entries in a state dir that MIND_STATE_DIR puts outside the data dir (inside it, state/ goes whole)
-STATE_FILES = ("mind.log", "mind.log.1", "hooks.err", "injections.jsonl", "injections.jsonl.1", "muted.json",
+STATE_FILES = ("mind.log", "mind.log.1", "hooks.err", "injections.jsonl", "injections.jsonl.1", "misses.jsonl", "misses.jsonl.1", "muted.json",
                "pause.json", "schema.json", "decisions.jsonl", "nosession.json", ".decisions.lock", ".migrate.lock",
                ".state.lock", "memory-md.lock", "approved.json", "approved.json.bak", ".approved.lock")
 STATE_DIRS = ("backups", "capture", "trash")

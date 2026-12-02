@@ -165,10 +165,12 @@ def new_receipt():
 
 def record_injection(session, hook, rid, notes, approx, cwd_project=None, keyword_only=False, state_dir=None):
     """One JSON line per injected block. notes: [{path, cos, gate, z, project, bm25}] (+ "copy", a bool, when the note
-    has it: an offload backup copy, B16). Never prompt text."""
+    has it: an offload backup copy, B16; + "held", a bool, when given: a held note named by a pointer line, B18).
+    Never prompt text."""
     rnd = lambda x: round(x, 4) if isinstance(x, float) else x
     keep = lambda n: {**{k: rnd(n.get(k)) for k in ("path", "cos", "gate", "z", "project", "bm25")},
-                      **({"copy": bool(n["copy"])} if "copy" in n else {})}
+                      **({"copy": bool(n["copy"])} if "copy" in n else {}),
+                      **({"held": bool(n["held"])} if "held" in n else {})}
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": str(session or "")[:80], "hook": hook, "id": rid,
            "notes": [keep(n) for n in notes],
            "approx_tokens": int(approx), "cwd_project": cwd_project, "keyword_only": bool(keyword_only)}
@@ -202,6 +204,20 @@ def _same(a, b):
     return norm(a) == norm(b)
 
 
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9._-]{1,60}")
+
+
+def held_name(path):
+    """B18: how a held note is named in a pointer line (and by `mind why`): its file stem when it is a plain name
+    ([A-Za-z0-9._-], 1-60 characters) that does not read like a prompt injection once ._- are read as spaces, else
+    "a note". Never its description or body."""
+    stem = Path(str(path or "")).stem
+    if not _PLAIN_NAME.fullmatch(stem):
+        return "a note"
+    import mind
+    return "a note" if mind.INJECTION.search(re.sub(r"[._-]+", " ", stem)) else stem
+
+
 def explain(rec):
     """One plain sentence per note of a receipt."""
     out = []
@@ -216,6 +232,9 @@ def explain(rec):
                     else "was moved off this computer")
             out.append(f"{offload_shown(n.get('path'))}: a file the prompt names that {what} (offload registry); "
                        "`mind offload where` gives details.")
+            continue
+        if n.get("held"):  # B18: a pointer line named it; its text stayed out
+            out.append(f"{held_name(n.get('path'))}: waits for the user's approval; only its name was shown.")
             continue
         if rec.get("hook") == "subagent-start":
             out.append(f"{name}: a standing rule (feedback/user note); every subagent gets these.")
@@ -341,6 +360,8 @@ def stats(days=7, state_dir=None):
             today_tokens += r.get("approx_tokens", 0)
         if r.get("hook") not in ("subagent-start", "tools", "offload"):  # offload keys are not notes
             for n in r.get("notes", []):
+                if n.get("held"):  # B18: only named (pointer line), not recalled
+                    continue
                 top[n.get("path")] = top.get(n.get("path"), 0) + 1
     return {"sessions": sorted(per.values(), key=lambda s: s["last"], reverse=True),
             "top": sorted(top.items(), key=lambda x: -x[1])[:10], "today": today_tokens}

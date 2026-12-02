@@ -512,6 +512,15 @@ class TestFailClosedScans(Base):
         key = "gh" + "p\\x5f" + "q1W2" * 9  # ghp_ with the underscore written as \x5f; not hex, no keyword
         self.planted({"mind.py": f"x = '{key}'\n"}, "secret")
 
+    def test_escaped_lone_surrogate_does_not_crash_the_scan(self):  # B18 test sources hold "\\udc80"
+        self.assertEqual(len(make_public.line_key("t.py", "p = '/m/\udc80x.md'")), 16)
+        self.assertEqual(make_public.line_key("a.py", "x = 'é'"), "9c37f41743bda7bb")  # valid text: key unchanged
+        self.write({"test_mind.py": "bad = [\"/m/\\udc80x.md\"]\n"}, commit=True)
+        shutil.rmtree(self.out, ignore_errors=True)
+        rc, rep = self.run_it()
+        self.assertEqual(rc, 0, rep["steps"])
+        self.planted({"mind.py": "x = '\\udc80' + '" + "gh" + "p_" + "q1W2" * 9 + "'\n"}, "secret")  # still found
+
     def test_an_allow_entry_never_excuses_a_term_a_file_name_or_a_home_path(self):  # round 2 minor 6
         self.note("lighthouse-ledger-audit.md", "x\n")
         cases = ((f"# {PLANTED} here", "private"), ("f = 'lighthouse-ledger-audit.md'", "notes"),

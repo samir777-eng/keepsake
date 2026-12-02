@@ -94,7 +94,7 @@ def digest(data):
 def key(p):
     try:
         return str(Path(p).resolve())
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):  # ValueError: a NUL in the path (B18 R3)
         return str(p)
 
 

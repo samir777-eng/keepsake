@@ -368,7 +368,9 @@ def entropy(s):
 
 
 def line_key(path, line):
-    return hashlib.sha256(f"{path}\n{line.strip()}".encode("utf-8")).hexdigest()[:16]
+    # surrogatepass: a decoded escape ("\\udc80" in a test source) is a lone surrogate; same key as before for all
+    # other text (surrogatepass only affects U+D800-U+DFFF)
+    return hashlib.sha256(f"{path}\n{line.strip()}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 ALLOW_KINDS = ("secret", "entropy", "notes")  # private terms, note file names and home paths are never excusable

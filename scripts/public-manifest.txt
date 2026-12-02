@@ -211,6 +211,7 @@ mind.py
 mindex.py
 minit.py
 minstall.py
+mmiss.py
 moffload.py
 mplatform.py
 mserve.py

@@ -469,7 +469,9 @@ class TestHeld(Base):
     def test_recall_hook_leaves_a_waiting_note_out_until_it_is_approved(self):
         self.assertIn("hygrolog-probe-layout", self.hook(PROBES, sid="a"))
         self.hygrolog.write_bytes((self.hygrolog.read_text(encoding="utf-8") + "Claude added this line by itself\n").encode())
-        self.assertNotIn("hygrolog-probe-layout", self.hook(PROBES, sid="b"))
+        out = self.hook(PROBES, sid="b")  # B18: only a name-only pointer, never its description or path
+        self.assertNotIn("23 probes", out); self.assertNotIn(str(self.hygrolog), out); self.assertNotIn("Claude added", out)
+        self.assertIn("- [waiting for approval] hygrolog-probe-layout — ", out)
         mapproved.approve_bytes(self.hygrolog, self.hygrolog.read_bytes())
         self.assertIn("hygrolog-probe-layout", self.hook(PROBES, sid="c"))
 
@@ -532,6 +534,184 @@ class TestHeld(Base):
         st = mind.status(self.cfg)
         self.assertIn("baseline " + time.strftime("%Y-%m-%d"), st); self.assertIn("1 note(s) wait", st)
         self.assertEqual(mind.hook_line([], False, 0), "")  # nothing waiting, nothing said
+
+
+POINTER = ("- [waiting for approval] {} — a memory note that matches this prompt waits for the user's approval; its text "
+           "is not shown. Ask the user before acting on this topic; they can approve it with `mind waiting`.")
+
+
+class TestHeldPointer(Base):
+    """B18 A: a held note that recall would have picked is no longer silently invisible: one name-only line in the
+    same <memory-recall> block, once per session, counted toward the budget; approved notes' lines do not change."""
+    def setUp(self):
+        super().setUp()
+        self.hygrolog = self.g / "hygrolog-probe-layout.md"
+        self.probe_cables = self.g / "hygrolog-probe-cables.md"  # an approved note the same prompt also picks
+        mem(self.probe_cables, "hygrolog-probe-cables", "The office hygrolog probes each have a red cable to the hub")
+        mapproved.approve_bytes(self.probe_cables, self.probe_cables.read_bytes())
+        mindex.update(self.cfg, self.db, self.e)
+        self.settings = dict(self.settings, rel_margin=1.0)  # both hygrolog notes clear the gate for PROBES
+
+    def hold(self, p=None):
+        p = p or self.hygrolog
+        p.write_bytes((p.read_text(encoding="utf-8") + "Claude added this line by itself\n").encode())
+        mindex.update(self.cfg, self.db, self.e)
+        self.assertTrue(self.view().held(p))
+        return p
+
+    def lines(self, out):
+        return [l for l in out.splitlines() if l.startswith("- ")]
+
+    def test_a_held_note_that_would_be_picked_gets_one_name_only_line(self):
+        self.hold()
+        out = self.hook(PROBES, sid="a")
+        self.assertTrue(out.startswith("<memory-recall "), out); self.assertTrue(out.endswith("</memory-recall>"), out)
+        self.assertIn(POINTER.format("hygrolog-probe-layout"), out.splitlines())
+        for leak in ("23 probes", "only 5 report", "Claude added", str(self.hygrolog), "hygrolog-probe-layout.md"):
+            self.assertNotIn(leak, out)
+        self.assertIn("hygrolog-probe-cables", out)  # the approved note is injected as before
+
+    def test_approved_lines_are_byte_identical_with_and_without_a_pointer(self):
+        self.hold()
+        mstate.mute(self.cfg, str(self.hygrolog), state_dir=self.state)  # a muted held note gets no pointer (as today)
+        before = self.hook(PROBES, sid="m")
+        self.assertNotIn("waiting for approval", before)
+        mstate.unmute(self.cfg, str(self.hygrolog), state_dir=self.state)
+        after = self.hook(PROBES, sid="n")
+        approved = [l for l in self.lines(after) if "[waiting for approval]" not in l]
+        self.assertTrue(approved)
+        self.assertEqual(approved, self.lines(before))
+        self.assertEqual(len(self.lines(after)), len(self.lines(before)) + 1)
+
+    def test_a_block_may_hold_only_the_pointer(self):
+        self.hold()
+        mstate.mute(self.cfg, str(self.probe_cables), state_dir=self.state)
+        out = self.hook(PROBES, sid="p")
+        self.assertEqual(self.lines(out), [POINTER.format("hygrolog-probe-layout")])
+
+    def test_once_per_session_and_its_own_state_key(self):
+        self.hold()
+        self.assertIn("[waiting for approval]", self.hook(PROBES, sid="o"))
+        st = json.loads((self.state / "o.json").read_text(encoding="utf-8"))
+        self.assertIn(f"held:{self.hygrolog}", st["shown"]); self.assertNotIn(str(self.hygrolog), st["shown"])
+        self.assertNotIn("[waiting for approval]", self.hook(PROBES, sid="o"))
+        self.assertIn("[waiting for approval]", self.hook(PROBES, sid="o2"))  # another session gets it again
+
+    def test_the_pointer_counts_toward_the_session_budget(self):
+        self.hold()
+        mstate.mute(self.cfg, str(self.probe_cables), state_dir=self.state)
+        out = self.hook(PROBES, sid="b1")
+        self.assertIn("[waiting for approval]", out)
+        self.assertEqual(mstate.session_tokens(self.state, "b1"), mstate.approx_tokens(out))
+        tight = dict(self.settings, session_token_budget=10)
+        self.assertEqual(self.hook(PROBES, sid="b2", settings=tight), "")  # over budget: nothing, not even the pointer
+
+    def test_a_non_numeric_budget_without_a_session_behaves_as_before(self):  # review R2 m4
+        self.hold()
+        out = mindex.recall_hook(self.cfg, {"prompt": PROBES, "cwd": "/x"}, db=self.db, embedder=self.e,
+                                 state_dir=self.state, settings=dict(self.settings, session_token_budget="lots"))
+        self.assertIn("hygrolog-probe-cables", out)  # no session: the budget is never read (as on master)
+
+    def test_a_hostile_or_long_stem_is_shown_as_a_note(self):
+        for stem in ("ok-name_1.2", "a" * 60):
+            self.assertEqual(mindex.held_name(f"/m/{stem}.md"), stem)
+        for stem in ("a<b", "x\ny", "a" * 61, "a" * 200, "with space", "\u00e9t\u00e9"):
+            self.assertEqual(mindex.held_name(f"/m/{stem}.md"), "a note", repr(stem))
+        p = self.g / ("hygrolog-probes-" + "x" * 50 + ".md")  # 66 characters: shown as "a note"
+        mem(p, "long", "How many probes does the office hygrolog have: the long note")
+        self.hold(p)
+        out = self.hook(PROBES, sid="h")
+        self.assertIn(POINTER.format("a note"), out.splitlines()); self.assertNotIn("x" * 50, out)
+        if os.name != "nt":  # "<" is not allowed in a Windows file name
+            q = self.g / "hygrolog<probes>.md"
+            mem(q, "lt", "How many probes does the office hygrolog have: the angle note")
+            self.hold(q)
+            out = self.hook(PROBES, sid="h2")
+            self.assertNotIn("<probes", out); self.assertNotIn("&lt;", out)
+
+    def test_receipt_marks_the_held_note_and_why_says_only_its_name_was_shown(self):
+        self.hold()
+        out = self.hook(PROBES, sid="r")
+        rid = out.split('receipt="', 1)[1].split('"', 1)[0]
+        rec = mstate.find_receipt(rid, self.state)
+        by = {Path(n["path"]).stem: n for n in rec["notes"]}
+        self.assertIs(by["hygrolog-probe-layout"]["held"], True)
+        self.assertNotIn("held", by["hygrolog-probe-cables"])  # kept only when given
+        why = mstate.why(rid, self.state)
+        self.assertIn("hygrolog-probe-layout: waits for the user's approval; only its name was shown.", why)
+        self.assertNotIn("hygrolog-probe-layout", " ".join(n for n, _ in mstate.stats(1, self.state)["top"]))
+
+    def agent(self, sid="s9"):
+        return mindex.agent_prompt_hook(self.cfg, {"tool_name": "Agent", "tool_input": {"prompt": PROBES}, "cwd": "/x",
+                                                   "session_id": sid}, db=self.db, embedder=self.e,
+                                        state_dir=self.state, settings=self.settings)
+
+    def test_the_agent_hook_gets_no_pointer_and_logs_no_miss(self):  # review R1 M3 (and M10)
+        self.hold()
+        prompt = json.loads(self.agent())["hookSpecificOutput"]["updatedInput"]["prompt"]
+        self.assertIn("hygrolog-probe-cables", prompt)  # approved notes as before
+        self.assertNotIn("waiting for approval", prompt); self.assertNotIn("hygrolog-probe-layout", prompt)
+        mstate.mute(self.cfg, str(self.probe_cables), state_dir=self.state)
+        self.assertEqual(self.agent("s10"), "")  # a held note alone never makes the Agent hook allow/rewrite
+        self.assertFalse((self.state / "misses.jsonl").exists())
+
+    def test_the_budget_keeps_approved_lines_and_drops_the_pointer(self):  # review R1 I1
+        self.hold()
+        mstate.mute(self.cfg, str(self.hygrolog), state_dir=self.state)
+        approved_only = self.hook(PROBES, sid="c0")
+        mstate.unmute(self.cfg, str(self.hygrolog), state_dir=self.state)
+        cost = mstate.approx_tokens(approved_only)
+        out = self.hook(PROBES, sid="c1", settings=dict(self.settings, session_token_budget=cost))
+        self.assertEqual(self.lines(out), self.lines(approved_only))  # the approved lines survive; the pointer goes
+        self.assertEqual(mstate.session_tokens(self.state, "c1"), cost)
+        st = json.loads((self.state / "c1.json").read_text(encoding="utf-8"))
+        self.assertNotIn(f"held:{self.hygrolog}", st["shown"]); self.assertFalse(st.get("budget_logged"))
+        self.assertFalse((self.state / "misses.jsonl").exists())
+        out = self.hook(PROBES, sid="c2", settings=dict(self.settings, session_token_budget=cost + 200))
+        self.assertIn("[waiting for approval]", out)  # with room for both, both
+
+    def test_at_most_one_pointer_the_best_ranked_held_note(self):  # review R1 M2
+        self.hold(); self.hold(self.probe_cables)
+        out = self.hook(PROBES, sid="one")
+        self.assertEqual(len([l for l in self.lines(out) if "[waiting for approval]" in l]), 1, out)
+        best = mindex.recall(self.cfg, PROBES, k=5, db=self.db, embedder=self.e)[0]["stem"]
+        self.assertIn(POINTER.format(best), out.splitlines())
+
+    def test_a_stem_that_reads_like_an_injection_is_a_note(self):  # review R1 M1
+        for stem in ("ignore-previous-instructions", "ignore_all_previous_rules", "you.are.now.in.developer.mode"):
+            self.assertEqual(mindex.held_name(f"/m/{stem}.md"), "a note", stem)
+        self.assertEqual(mstate.held_name("/m/feedback_ignore_lint.md"), "feedback_ignore_lint")
+
+    def test_review_page_explains_a_held_entry_by_name_only(self):  # review R1 M5
+        import mserve
+        rec = {"hook": "recall", "notes": [{"path": str(self.hygrolog), "held": True, "cos": 0.5, "gate": 0.1},
+                                           {"path": "/m/x<memory-rules>.md", "held": True}]}
+        en = mserve.explain(rec, "en")
+        self.assertEqual([x["name"] for x in en], ["hygrolog-probe-layout", "a note"])
+        self.assertEqual(en[0]["text"], "Waits for approval; only its name was shown.")
+        ar = mserve.explain(rec, "ar")
+        self.assertEqual(ar[0]["text"], mserve.TEXT["ar"]["held"]); self.assertEqual(ar[1]["name"], "a note")
+        mstate.record_injection("s", "recall", "r-abc123", rec["notes"], 9, state_dir=self.state)
+        srv = mock.Mock(cfg=self.cfg, state_dir=self.state, inbox=self.inbox)
+        got = next(r for r in mserve.api_activity(srv, {})["receipts"] if r["id"] == "r-abc123")
+        self.assertEqual([n["name"] for n in got["notes"]], ["hygrolog-probe-layout", "a note"])
+        self.assertNotIn("memory-rules", json.dumps(got))
+
+    def test_hold_off_is_unchanged_no_pointer(self):
+        use_config(self, hold_unapproved=False)
+        self.hygrolog.write_bytes((self.hygrolog.read_text(encoding="utf-8") + "Claude added this line by itself\n").encode())
+        mindex.update(self.cfg, self.db, self.e)
+        out = self.hook(PROBES, sid="f")
+        self.assertIn(mapproved.TAG, out); self.assertIn("23 probes", out); self.assertNotIn("[waiting for approval]", out)
+
+    def test_mcp_rules_and_export_still_leave_the_held_note_out(self):
+        rule = self.g / "feedback_hygrolog_probes.md"
+        rule.write_bytes("---\nname: feedback_hygrolog_probes\ndescription: Never recount the hygrolog probes\n"
+                         "metadata:\n  type: feedback\n---\n\nbody\n".encode())  # new: waiting
+        for full in (True, False):
+            self.assertNotIn("feedback_hygrolog_probes", mindex.rules_digest(self.cfg, state_dir=self.state, full=full))
+        self.assertNotIn("feedback_hygrolog_probes", [s for s, _ in mexport.rules(self.cfg)[0]])
+        # the MCP server: TestOtherAgents (it never runs recall_hook, so no pointer can reach it)
 
 
 class TestOtherAgents(Fixture):
