@@ -185,6 +185,9 @@ def handle(payload, cfg=None, state_dir=None):
     proj = at[1] if at else None
     if (cwd and _maintenance(cfg, cwd)) or mstate.paused("recall", proj, sid, state_dir):
         return []
+    import mindex
+    if mindex.auto_memory_off(cwd):
+        return []  # B21: Claude Code's auto memory is off here and keepsake follows it
     dirs = {mapproved.key(d) for d in mind.memory_dirs(cfg)}
     notes = [p for p in cands if mapproved.key(p.parent) in dirs and p.is_file()]
     if not notes:

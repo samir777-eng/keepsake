@@ -5,7 +5,7 @@ from pathlib import Path
 os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
 sys.path.insert(0, str(Path(__file__).parent))
 import mconfig, mind, mindex, mcapture, mmiss, mstate, mversion
-from test_mind import mem, tmpdir, use_config, SLUG
+from test_mind import mem, tmpdir, use_config, auto_memory_env, SLUG
 from test_mindex import FakeEmbedder, Base as IndexBase
 
 
@@ -251,6 +251,143 @@ class TestPause(StateBase):
         mstate.pause("project", "alpha", seconds=3600)
         st = mind.status(self.cfg)
         self.assertIn("paused", st); self.assertIn("alpha", st); self.assertIn("tokens today", st)
+
+
+class TestAutoMemoryFollow(StateBase):
+    """B21: when Claude Code's auto memory is off and auto_memory_off is "follow" (the default), the hooks add and
+    propose no memory notes (recall, agent prompt, subagent rules, capture, miss log); "ignore" keeps them working;
+    nothing set keeps them exactly as before."""
+    Q = "how many probes does the office hygrolog have"
+
+    def setUp(self):
+        super().setUp()
+        p = self.g / "feedback_daily_update.md"
+        mem(p, "feedback-daily-update", "send one status update per day")
+        p.write_bytes(p.read_text(encoding="utf-8").replace("type: project", "type: feedback").encode())
+        mindex.update(self.cfg, self.db, self.e)
+
+    def agent(self):
+        return mindex.agent_prompt_hook(self.cfg, {"tool_name": "Agent", "session_id": "s1", "tool_input": {
+            "prompt": "count how many probes the office hygrolog has"}}, db=self.db, embedder=self.e,
+            state_dir=self.state)
+
+    def capture_spawns(self):
+        t = self.tmp / "t.jsonl"; t.write_bytes("{}\n".encode())
+        calls = []
+        with mock.patch.object(mcapture.subprocess, "Popen", lambda *a, **k: calls.append(a)):
+            mcapture.hook({"transcript_path": str(t), "session_id": "s1", "cwd": "/x"})
+        return calls
+
+    def opened(self, sid):
+        return mmiss.handle({"tool_name": "Read", "tool_input": {"file_path": str(self.g / "hygrolog-probe-layout.md")},
+                             "session_id": sid, "cwd": str(self.tmp)}, cfg=self.cfg, state_dir=self.state)
+
+    def test_follow_silences_every_memory_hook(self):
+        auto_memory_env(self, disable="1")  # mode left out: follow
+        self.assertEqual(self.hook(self.Q), "")
+        self.assertEqual(mindex.rules_digest(self.cfg, session="s1", state_dir=self.state), "")
+        self.assertEqual(self.agent(), "")
+        self.assertEqual(self.capture_spawns(), [])
+        self.assertEqual(self.opened("s1"), [])
+
+    def test_user_settings_false_follow(self):
+        auto_memory_env(self, user={"autoMemoryEnabled": False}, mode="follow")
+        self.assertEqual(self.hook(self.Q), "")
+        self.assertEqual(self.agent(), "")
+
+    def test_ignore_keeps_every_hook_working(self):
+        auto_memory_env(self, disable="1", mode="ignore")
+        self.assertIn("hygrolog", self.hook(self.Q))
+        self.assertIn("feedback_daily_update", mindex.rules_digest(self.cfg, session="s1", state_dir=self.state))
+        self.assertIn("updatedInput", self.agent())
+        self.assertEqual(len(self.capture_spawns()), 1)
+        self.assertEqual(len(self.opened("s2")), 1)
+
+    def test_not_set_keeps_every_hook_working(self):
+        auto_memory_env(self)
+        self.assertIn("hygrolog", self.hook(self.Q))
+        self.assertIn("feedback_daily_update", mindex.rules_digest(self.cfg, session="s1", state_dir=self.state))
+        self.assertIn("updatedInput", self.agent())
+        self.assertEqual(len(self.capture_spawns()), 1)
+        self.assertEqual(len(self.opened("s2")), 1)
+
+    def test_tools_block_still_sent_when_off(self):
+        """SubagentStart: only the memory rules stop; the tools block is not memory and stays."""
+        auto_memory_env(self, disable="1")
+        with mock.patch("mtools.block", lambda **kw: "<tools-available/>"):
+            self.assertEqual(mindex.subagent_context(self.cfg, session="s1", state_dir=self.state), "<tools-available/>")
+
+    def test_project_false_silences_only_that_project(self):
+        auto_memory_env(self, user={"autoMemoryEnabled": True})
+        repo = tmpdir(self) / "repo"
+        for d in (repo / ".git", repo / ".claude", repo / "sub"):
+            d.mkdir(parents=True)
+        (repo / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+        self.assertEqual(self.hook(self.Q, cwd=str(repo / "sub")), "")
+        self.assertIn("hygrolog", self.hook(self.Q, sid="s2", cwd=str(tmpdir(self))))
+
+    def test_miss_log_skips_on_its_own_when_off(self):
+        """R1 M8: the PostToolUse hook checks the switch itself (no recall ran in this session)."""
+        auto_memory_env(self, disable="1")
+        self.assertEqual(self.opened("s9"), [])
+        self.assertEqual(mmiss.misses(state_dir=self.state), [])
+
+    def test_resolver_failure_fails_open(self):
+        """R1 M8: when the resolver raises, every hook keeps today's behaviour and the error is logged."""
+        auto_memory_env(self, disable="1")
+        with mock.patch.object(mconfig, "effective_off", side_effect=RuntimeError("boom")):
+            self.assertIn("hygrolog", self.hook(self.Q))
+            self.assertIn("updatedInput", self.agent())
+            self.assertEqual(len(self.capture_spawns()), 1)
+            self.assertEqual(len(self.opened("s2")), 1)
+        self.assertIn("auto-memory state: RuntimeError", mstate.read_text(self.state / "mind.log", encoding="utf-8"))
+
+    def test_project_card_leaves_out_the_notes_when_off(self):
+        """R1 M7: the session-start card keeps the HANDOFF pointer but names no memory notes while keepsake follows
+        Claude Code's auto memory off."""
+        repo = self.cfg.repos / "alpha"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "HANDOFF.md").write_bytes(b"# alpha\nNext: ship the widget\n")
+        mem(self.cfg.projects / f"{mconfig.slug(self.cfg.repos)}-alpha" / "memory" / "widget.md", "widget", "w")
+        auto_memory_env(self)
+        card = mindex.project_card(self.cfg, str(repo))
+        self.assertIn("HANDOFF", card); self.assertIn("Memory: 1 notes", card)
+        auto_memory_env(self, disable="1")
+        card = mindex.project_card(self.cfg, str(repo))
+        self.assertIn("HANDOFF", card); self.assertIn("Next: ship the widget", card)
+        self.assertNotIn("Memory:", card); self.assertNotIn("widget.md", card)
+
+    def test_session_start_says_it_once(self):
+        auto_memory_env(self, disable="1")
+        lines = mind.session_start_lines(self.cfg, {"cwd": "/x", "session_id": "s1"})
+        want = mconfig.session_off_line({"off": True, "why": "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "scope": "everywhere"})
+        self.assertEqual([l for l in lines if l == want], [want])
+        self.assertIn("(CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)", want); self.assertIn("follow)", want)
+        auto_memory_env(self, disable="1", mode="ignore")
+        self.assertFalse([l for l in mind.session_start_lines(self.cfg, {"cwd": "/x", "session_id": "s1"})
+                          if "auto memory" in l])
+        auto_memory_env(self)
+        self.assertFalse([l for l in mind.session_start_lines(self.cfg, {"cwd": "/x", "session_id": "s1"})
+                          if "auto memory" in l])
+
+    def test_status_and_doctor_name_the_state(self):
+        import io, contextlib
+        auto_memory_env(self)
+        self.assertEqual(mind.status(self.cfg).splitlines()[-1], "auto memory: on (auto_memory_off: follow)")
+        auto_memory_env(self, user={"autoMemoryEnabled": False}, mode="ignore")
+        last = mind.status(self.cfg).splitlines()[-1]
+        self.assertTrue(last.startswith("auto memory: off (autoMemoryEnabled: false in "), last)
+        self.assertTrue(last.endswith("keepsake keeps working (auto_memory_off: ignore)"), last)
+        auto_memory_env(self, disable="1")
+        want = ("auto memory: off (CLAUDE_CODE_DISABLE_AUTO_MEMORY=1), keepsake follows it: no memory notes added or "
+                "proposed here (auto_memory_off: follow)")
+        self.assertEqual(mind.status(self.cfg).splitlines()[-1], want)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.object(mind, "default_config", lambda: self.cfg):
+            mind.main(["doctor"])
+        out = buf.getvalue().splitlines()
+        self.assertRegex(out[-2], r"^\d+ issue\(s\)$")
+        self.assertEqual(out[-1], want)
 
 
 class TestRecallMode(StateBase):
@@ -1883,7 +2020,8 @@ class TestFifoSweep(unittest.TestCase):
     PROMPT2 = "where did ~/Movies/Old go and what does the demo probe parser read"
 
     def env(self):
-        e = {k: v for k, v in os.environ.items() if not k.startswith("MIND_") and k != "CLAUDECODE"}
+        e = {k: v for k, v in os.environ.items() if not k.startswith("MIND_") and k not in (
+            "CLAUDECODE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY")}  # B21: the sandbox's own settings
         e.update(HOME=str(self.sb / "home"), MIND_DATA_DIR=str(self.sb / "data"))
         return e
 
@@ -1906,6 +2044,10 @@ class TestFifoSweep(unittest.TestCase):
         for d in (self.mem, self.pmem, self.demo / ".git", data):
             d.mkdir(parents=True)
         (home / ".claude" / "settings.json").write_bytes(b"{}\n")
+        # B21: the auto-memory settings are read by every hook: the user's local file and a project's own file too
+        (home / ".claude" / "settings.local.json").write_bytes(b"{}\n")
+        (self.demo / ".claude").mkdir()
+        (self.demo / ".claude" / "settings.json").write_bytes(b"{}\n")
         (self.demo / "HANDOFF.md").write_bytes(b"# demo\nState: shipping the probe parser\n")
         cfg = {"user_name": "Tester", "embed_model": None, "journal": None, "project_roots": [str(home / "Projects")],
                # a lenient keyword gate, so recall really injects in this tiny sandbox
@@ -1987,7 +2129,8 @@ class TestFifoSweep(unittest.TestCase):
                 ([str(Path(self.here) / "mmiss.py")], j(home, tool_name="Bash", tool_input={"command": "cat " + self.note}))]
 
     def files(self):
-        out = [self.sb / "home" / ".claude" / "settings.json", self.demo / "HANDOFF.md"]
+        out = [self.sb / "home" / ".claude" / "settings.json", self.demo / "HANDOFF.md",
+               self.sb / "home" / ".claude" / "settings.local.json", self.demo / ".claude" / "settings.json"]
         out += [self.sb / "data" / n for n in self.SIDECARS]  # always, even when SQLite removed them on close
         for r in (self.sb / "data", self.mem, self.pmem):
             for d, dirs, names in os.walk(str(r)):

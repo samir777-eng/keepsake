@@ -66,7 +66,13 @@ def _abs_path(value, cwd=None):
 
 # ------------------------------------------------------------------ config
 
-def build_config(name=None, pronoun=None, roots=(), vault=None, journal=None, backup=None, embed_model=None, cwd=None):
+AUTO_MEMORY_QUESTION = ("Claude Code's auto memory can be turned off (autoMemoryEnabled: false, /memory, "
+                       "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1). When it is off, should keepsake follow it (add and propose "
+                       "no notes there) or keep working? follow / ignore [follow]: ")
+
+
+def build_config(name=None, pronoun=None, roots=(), vault=None, journal=None, backup=None, embed_model=None, cwd=None,
+                 auto_memory_off=None):
     """The config `mind init` writes: every key explicit, so the file means the same under any default set."""
     import mconfig
     name = " ".join((name or "the user").split())
@@ -76,7 +82,10 @@ def build_config(name=None, pronoun=None, roots=(), vault=None, journal=None, ba
     if pronoun not in mconfig.PRONOUNS:
         raise InitError(f"pronoun must be one of {', '.join(mconfig.PRONOUNS)}")
     cfg = {"user_name": name, "pronoun": pronoun, "example_project": "my-app", "memory_root": "~/.claude/projects",
-           "project_roots": [], "vault": None, "journal": None, "backup": None}
+           "project_roots": [], "vault": None, "journal": None, "backup": None,
+           "auto_memory_off": auto_memory_off or "follow"}  # B21: no answer yet = follow
+    if cfg["auto_memory_off"] not in mconfig.AUTO_MEMORY_MODES:
+        raise InitError("auto_memory_off must be follow or ignore")
     for r in roots or ():
         a = _abs_path(r, cwd)
         if a not in cfg["project_roots"]:
@@ -358,6 +367,12 @@ def _wizard(a, ask, out):
                     ("backup", "private local git backup folder for memory (never pushed)")):
         if getattr(a, k) is None and not getattr(a, f"no_{k}"):
             vals[k] = ask(f"{what.capitalize()} (empty = off) []: ").strip() or None
+    if getattr(a, "auto_memory_off", None) is None:  # B21: asked once, after the backup question
+        while True:
+            v = ask(AUTO_MEMORY_QUESTION).strip().lower() or "follow"
+            if v in mconfig.AUTO_MEMORY_MODES:
+                vals["auto_memory_off"] = v; break
+            out("  type follow or ignore")
     return vals
 
 
@@ -390,6 +405,10 @@ def run_init(a, out=print, ask=input, tty=None):
         except (InitError, OSError) as e:
             out(str(e)); return 1
         return 0
+    if getattr(a, "auto_memory_off", None) and not a.dry_run and os.environ.get("CLAUDECODE"):  # B21 R2 N2
+        out(f"refused: `mind init --auto-memory-off {a.auto_memory_off}` is your own choice, so it runs only in your own "
+            "terminal, not from Claude Code. Nothing changed.")
+        return 1
     path = mconfig.config_path()
     if path.exists() and not a.force and not a.dry_run:  # before any question: an existing install stays as it is
         out(f"{_tilde(path)} already exists; nothing changed. `mind init --force` replaces it (the old file is backed "
@@ -401,14 +420,14 @@ def run_init(a, out=print, ask=input, tty=None):
         return 1
     vals = {"name": a.name, "pronoun": a.pronoun, "roots": a.project_root or [],
             "vault": None if a.no_vault else a.vault, "journal": None if a.no_journal else a.journal,
-            "backup": None if a.no_backup else a.backup}
+            "backup": None if a.no_backup else a.backup, "auto_memory_off": getattr(a, "auto_memory_off", None)}
     if interactive:
         vals.update(_wizard(a, ask, out))
     state = ollama_state()
     embed = a.embed_model or (EMBED_MODEL if state == "ok" else None)
     try:
         cfg = build_config(vals["name"], vals["pronoun"], vals["roots"], vals["vault"], vals["journal"], vals["backup"],
-                           embed)
+                           embed, auto_memory_off=vals["auto_memory_off"])
     except InitError as e:
         out(f"mind init: {e}. Nothing written.")
         return 2
@@ -445,6 +464,38 @@ def run_init(a, out=print, ask=input, tty=None):
         out("Remove them with `mind init --adopt-plugin` (backup first; `--dry-run` shows the change), or delete those "
             "entries by hand.")
     return 0
+
+def set_auto_memory_off(mode, out=print):
+    """`mind config --auto-memory-off {follow,ignore}`: change only that key of config.json (backup first, atomic
+    write). Refused inside Claude Code (it is the user's own choice), with no config.json yet (`mind init` writes the
+    first one), for a symlinked config.json and for one that cannot be read as a JSON object (never overwritten).
+    Returns the exit code."""
+    import mconfig, mind
+    if os.environ.get("CLAUDECODE"):
+        out(f"refused: `mind config --auto-memory-off {mode}` is your own choice, so it runs only in your own terminal, "
+            "not from Claude Code. Nothing changed.")
+        return 1
+    path = mconfig.config_path()
+    if path.is_symlink():  # review B21 R1 M6: never replace a link with a regular file
+        out(f"{_tilde(path)} is a symlink; nothing changed. Edit the file it points to: \"auto_memory_off\": \"{mode}\".")
+        return 1
+    if not path.exists():
+        out(f"no keepsake config at {_tilde(path)}: run `mind init` first; nothing changed.")
+        return 1
+    data = mconfig._json_obj(path)
+    if data is None:
+        out(f"{_tilde(path)} is not a readable JSON object; nothing changed (fix it, or `mind init --force`).")
+        return 1
+    data["auto_memory_off"] = mode
+    try:
+        backup = path.with_name(f"{path.name}.bak-{_utc_stamp()}")
+        shutil.copy2(path, backup)
+        mind._atomic_write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    except OSError as e:
+        out(f"not written: {e}"); return 1
+    out(f"auto_memory_off: {mode} (written to {_tilde(path)}; previous file kept as {_tilde(backup)})")
+    return 0
+
 
 # ------------------------------------------------------------------ uninstall
 

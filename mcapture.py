@@ -815,15 +815,23 @@ def _memory_dir(cfg, scope, session_dir=None):
     if not scope or scope == "global":
         return cfg.global_memory
     if _session_match(cfg, session_dir, scope):
-        return Path(cfg.projects) / session_dir / "memory"
+        return _shared_dir(cfg, scope) or Path(cfg.projects) / session_dir / "memory"
     cands = mind.project_folders(cfg, scope)
     if len(cands) == 1:
-        return cands[0]
+        return _shared_dir(cfg, scope) or cands[0]
     if cands:
         raise ScopeUnknown(f"'{_one_line(str(scope), 60)}' matches more than one project folder "
                            f"({', '.join(d.parent.name for d in cands)}); save it as global or rename one project")
     raise ScopeUnknown(f"no memory folder for project '{_one_line(str(scope), 60)}' and no project root contains it; "
                        "type `memory scope N <project|global>` first")
+
+
+def _shared_dir(cfg, scope):
+    """B21: with autoMemoryDirectory set, Claude Code keeps every project's memory in that one folder, so a project
+    note goes there too, stamped `metadata.project: <scope>` (only for a safe project token; else None: the
+    project's own folder, as before)."""
+    am = getattr(cfg, "auto_memory", None)
+    return Path(am) if am and mind.meta_project({"metadata.project": str(scope)}) == str(scope) else None
 
 
 def _one_line(s, n=MAX_CLAIM):
@@ -1049,6 +1057,8 @@ def _apply(cfg, inbox, cid, item, out=None):
     else:
         d = _memory_dir(cfg, item.get("scope"), item.get("session_dir"))
         d.mkdir(parents=True, exist_ok=True)
+        scope = str(item.get("scope") or "")
+        shared = d == _shared_dir(cfg, scope) if scope and scope != "global" else False
         typ = item["type"] if item["type"] in TYPES else "project"
         base = f"{typ}_{_slug(claim)}"
         for k in range(1, 100):
@@ -1062,7 +1072,8 @@ def _apply(cfg, inbox, cid, item, out=None):
             raise SystemExit(f"too many notes named {base}")
         content = ("---\n" f"name: {path.stem.replace('_', '-')}\n" f"description: {mind._yaml_str(claim[:200])}\n" "metadata:\n"
                    f"  type: {typ}\n  source: user\n  created: {today}\n  verified: {today}\n"
-                   + (f"  captured_from: {session}\n" if session else "") + "---\n\n"
+                   + (f"  captured_from: {session}\n" if session else "")
+                   + (f"  project: {scope}\n" if shared else "") + "---\n\n"
                    f"{claim}\n\n**Evidence:** {_who()}, {today}: \"{quote}\"\n")
         with fh:
             fh.write(content)
@@ -1506,7 +1517,9 @@ def list_trash(cfg=None, state_dir=None):
 def _project_of(cfg, p):
     """The project a memory note belongs to, as the review page names it ('global' for the home memory)."""
     p = Path(p)
-    return "global" if p.parent == cfg.global_memory else mind.project_name(p.parent.parent.name, cfg.home_slug, cfg.roots)
+    if p.parent == cfg.global_memory:
+        return mind.shared_project(cfg, p) or "global"  # B21: metadata.project in a shared autoMemoryDirectory
+    return mind.project_name(p.parent.parent.name, cfg.home_slug, cfg.roots)
 
 
 def _read_trash(trash, trash_id):
@@ -2140,6 +2153,8 @@ def hook(payload, spawn=True):
     import mindex, mstate
     if mstate.paused("capture", mindex.cwd_project(mind.default_config(), payload.get("cwd") or ""), sid):
         return
+    if mindex.auto_memory_off(payload.get("cwd")):
+        return  # B21: Claude Code's auto memory is off here and keepsake follows it: nothing proposed
     if spawn:
         import mplatform
         mplatform.spawn_detached([sys.executable, "-I", str(Path(mind.__file__).resolve()), "capture", tp, sid],

@@ -115,6 +115,7 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind doctor` | health check: secrets, broken notes, index state |
 | `mind index` | refresh the search index and the keyword gate's calibration (runs by itself at session start); exits 1 when the refresh was refused or failed, 0 when another run is already in progress |
 | `mind config --show` | every setting and where it came from |
+| `mind config --auto-memory-off follow\|ignore` | what keepsake does when Claude Code's auto memory is off (see below); in your own terminal |
 | `mind init` | first-run setup (or `--force` to redo it) |
 
 In Claude Code: `/keepsake:status`, `/keepsake:recall <question>`, `/keepsake:inbox`, `/keepsake:serve`.
@@ -123,6 +124,31 @@ The review page speaks English or Arabic. It remembers the language you last pic
 browser), and otherwise follows your browser's languages, then English. To fix one language, start it with
 `mind serve --lang en` (or `ar`), or set `"ui_language": "en"` (or `"ar"`) in `config.json`; both win over the switch
 when the page loads.
+
+**When Claude Code's auto memory is off.** Claude Code's auto memory can be turned off (`"autoMemoryEnabled": false`
+in a settings file, the `/memory` toggle, or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). `mind init` asks once what keepsake
+should do then, and stores the answer as `"auto_memory_off"` in `config.json` (`--auto-memory-off follow|ignore` on
+the command line; `--yes` without it, or no answer yet, means `follow`; change it later with
+`mind config --auto-memory-off ...`, in your own terminal, once `mind init` has written `config.json`; both refuse to set it from Claude Code):
+
+- `follow`: where auto memory is off, keepsake adds no memory notes to your prompts or to subagents, proposes no new
+  ones, logs no misses, and its MCP server returns no notes ("Claude Code's auto memory is off here; keepsake follows
+  it"). The session start says so once, and its project card shows the handoff but no memory notes. Commands you type yourself (`mind recall`, `mind search`, `mind serve`, ...)
+  still work.
+- `ignore`: keepsake keeps working as if auto memory were on.
+
+keepsake reads the switch from `CLAUDE_CODE_DISABLE_AUTO_MEMORY` (`1` = off everywhere, `0` = forced on, other values
+ignored), managed settings (`managed-settings.json` and `managed-settings.d/`), your user settings (`CLAUDE_CONFIG_DIR`
+or `~/.claude`) and, to turn it off for one project, that project's own `.claude/settings.json` or
+`.claude/settings.local.json` (in the repository's top folder or below it; outside a repository only in the folder you
+started Claude Code in). A project file that sets `true` is ignored: a repository can switch keepsake off, never
+on. `mind status` and `mind doctor` end with a line that names the state. Limits: settings passed with
+`claude --settings`, MDM profiles, the Windows registry and server-managed settings are not read.
+
+`autoMemoryDirectory` (one memory folder for every project) is read from managed and user settings only, never from a
+project's own settings file (a downloaded repository could point keepsake at notes it ships). A note in that folder
+whose frontmatter has `metadata: project: <name>` belongs to that project; without it, it is global. Notes keepsake
+saves there for a project get that line.
 
 **When a fact changes:** accepting a correction adds a dated line under the note's `## History`. From then on the
 memory pointers Claude sees, `mind recall`, `mind brief`, other agents (the MCP server) and the AGENTS.md export show the

@@ -169,6 +169,38 @@ class TestGuardPy(unittest.TestCase):
         for cmd in MENTIONS:
             self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
 
+    def test_auto_memory_off_choice_denied(self):
+        """B21 R1 M1: `mind config --auto-memory-off` is the user's own choice (it decides whether keepsake follows
+        Claude Code's auto memory off), so a tool call is denied in every form the guard knows; reading the config is not."""
+        for cmd in (f"{M} config --auto-memory-off ignore", f"{M} config --auto-memory-off=ignore",
+                    f"{M} config --auto ignore", f"python3 -I ~/k/{M}.py config --auto-memory-off follow",
+                    f"bash -c '{M} config --auto-memory-off ignore'", f"cd x && {M} config --show --auto-memory-off ignore"):
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+        for cmd in (f"{M} config --show", f"{M} config", f"grep -n '{M} config --auto-memory-off' README.md",
+                    f"{M} status --auto-memory-off"):
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_init_auto_memory_off_denied_with_its_own_reason(self):
+        """B21 R2 N2/N3: `mind init … --auto-memory-off` would set the same choice, so it is denied too; both forms get
+        their own reason (not the memory-decision one)."""
+        for cmd in (f"{M} init --force --yes --auto-memory-off ignore", f"{M} init --yes --auto-memory-off=follow",
+                    f"{M} init --yes --auto ignore", f"CLAUDECODE= {M} init --yes --auto-memory-off ignore",
+                    f"python3 -I ~/k/{M}.py init --auto-memory-off ignore --yes"):
+            self.assertEqual(guard.denied(guard.command(payload(cmd))), "automemory", cmd)
+        self.assertEqual(guard.denied(guard.command(payload(f"{M} config --auto-memory-off ignore"))), "automemory")
+        self.assertFalse(guard.denied(guard.command(payload(f"{M} init --yes --name x"))))
+        d = tmpdir(self)
+        (d / "config.json").write_bytes(json.dumps({"user_name": "Lina", "pronoun": "she"}).encode())
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MIND_")}
+        env["MIND_CONFIG"] = str(d / "config.json")
+        for cmd in (f"{M} config --auto-memory-off ignore", f"{M} init --yes --auto-memory-off ignore"):
+            r = subprocess.run([sys.executable, "-I", str(HERE / "guard.py")], input=payload(cmd), env=env,
+                               capture_output=True, text=True, timeout=30, encoding="utf-8")
+            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"],
+                             "`--auto-memory-off` is Lina's own choice: she runs it in her own terminal.", cmd)
+        self.assertEqual(guard.AUTO_MEMORY_FALLBACK,
+                         "`--auto-memory-off` is the user's own choice: they run it in their own terminal.")
+
     def test_settings_changes_denied(self):
         for cmd in SETTINGS_CHANGES:
             self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)

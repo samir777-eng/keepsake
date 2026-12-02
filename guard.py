@@ -143,7 +143,8 @@ MINSTALL_SETTINGS = ("unregister", "register", "setup")  # they switch the plugi
 
 
 def _decision(args, tool="mind"):
-    """"decision" (a memory decision), "settings" (switches keepsake's hooks off or on) or False."""
+    """"decision" (a memory decision), "settings" (switches keepsake's hooks off or on), "automemory" (B21: the
+    user's choice whether keepsake follows Claude Code's auto memory off) or False."""
     words = [a for a in args if not a.startswith("-")]  # options before or after the subcommand do not hide it
     if not words:
         return False
@@ -152,9 +153,18 @@ def _decision(args, tool="mind"):
     if words[0] in ("forget", "decide", "approve", "rebaseline") or (words[0] == "inbox" and len(words) > 1 and words[1] in ("accept", "reject")) \
             or (words[0] == "tools" and len(words) > 1 and words[1] == "approve"):  # B13: an in-house tool for every session
         return "decision"
+    if words[0] in ("config", "init") and any(_auto_memory_flag(a) for a in args):  # B21: the user's own choice
+        return "automemory"
     if words[0] == "uninstall" or (words[0] == "init" and any(_adopt_flag(a) for a in args)):
         return "settings"
     return False
+
+
+def _auto_memory_flag(o):
+    """--auto-memory-off or an abbreviation argparse accepts for it (--au, …; for `config` also --a: its only option
+    starting --a; for `init` argparse refuses --a as ambiguous with --adopt-plugin, and it is denied either way)."""
+    o = o.split("=", 1)[0]
+    return len(o) >= 3 and o.startswith("--a") and "--auto-memory-off".startswith(o)
 
 
 # --- the approval ledger (review B6c-1 I1): <state>/approved.json, its copy approved.json.bak and the baseline marker
@@ -596,6 +606,21 @@ LEDGER_REASON = ("keepsake's approval ledger (state/approved.json, its copy appr
                  "typing `memory approve N`; tools by `mind tools approve NAME` in their own terminal.")
 
 
+AUTO_MEMORY_FALLBACK = "`--auto-memory-off` is the user's own choice: they run it in their own terminal."
+
+
+def auto_memory_reason():
+    """B21: the reason for a denied `mind config|init --auto-memory-off`, naming the configured user."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import mconfig
+        name, he, his, _types, _clicks, _ex = mconfig.words()
+        runs = "run" if he == "they" else "runs"
+        return f"`--auto-memory-off` is {mconfig.possessive(name)} own choice: {he} {runs} it in {his} own terminal."
+    except Exception:
+        return AUTO_MEMORY_FALLBACK
+
+
 def reason():
     try:  # the reason names the configured user (mconfig refuses quotes, backslashes and control characters)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -658,7 +683,8 @@ def main():
         if kind is None:  # a Bash/PowerShell call
             kind = denied(command(raw), _payload_cwd(raw))
         if kind:
-            why = {"settings": SETTINGS_REASON, "ledger": LEDGER_REASON, "registry": REGISTRY_REASON}.get(kind) or reason()
+            why = {"settings": SETTINGS_REASON, "ledger": LEDGER_REASON, "registry": REGISTRY_REASON}.get(kind) or (
+                auto_memory_reason() if kind == "automemory" else reason())
             out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                           "permissionDecisionReason": why}}
             _write_stdout(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")

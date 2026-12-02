@@ -212,7 +212,9 @@ def _notes(cfg, project, skip):
         name = fm.get("name", f.stem).strip("'\"")
         if not claim or mind.INJECTION.search(f"{name} {claim}"):
             continue
-        out.append({"path": f, "stem": f.stem, "type": mind.note_type(fm) or "note", "scope": str(f.parent),
+        shared = mind.shared_project(cfg, f, text)  # B21: one autoMemoryDirectory, many projects: compare within one
+        out.append({"path": f, "stem": f.stem, "type": mind.note_type(fm) or "note",
+                    "scope": str(f.parent) + (SHARED_SEP + shared if shared else ""),
                     "claim": claim, "facts": facts(claim)})
     return out
 
@@ -233,7 +235,12 @@ def find(cfg, project=None, skip=None, extra=True):
     return sorted(pairs, key=lambda p: (str(p["a"]["path"]), str(p["b"]["path"])))
 
 
+SHARED_SEP = "\n"  # never in a folder path we compare: separates the folder from a note's metadata.project
+
+
 def _scope_label(cfg, scope):
+    if SHARED_SEP in scope:
+        return scope.split(SHARED_SEP, 1)[1]
     d = Path(scope)
     if d == Path(cfg.global_memory):
         return "global"

@@ -616,7 +616,8 @@ class TestInit(InitBase):
         cfg = json.loads(self.cfg_path().read_text(encoding="utf-8"))
         self.assertEqual(cfg, {"user_name": "Lina", "pronoun": "they", "example_project": "my-app",
                                "memory_root": "~/.claude/projects", "project_roots": [str(root)],
-                               "vault": str(self.home / "vault"), "journal": None, "backup": None})
+                               "vault": str(self.home / "vault"), "journal": None, "backup": None,
+                               "auto_memory_off": "follow"})  # B21: --yes without the flag writes follow
         s = mconfig.settings()
         self.assertEqual((s["user_name"], s["project_roots"], s["vault"], s["backup"]), ("Lina", [root], self.home / "vault", None))
 
@@ -672,7 +673,7 @@ class TestInit(InitBase):
 
     def test_wizard_asks_what_no_flag_gave(self):
         root = self.tmp / "work"; root.mkdir()
-        rc = self.init("--no-backup", tty=True, answers=["Lina", "she", str(root), "", "~/V", "", "y"])
+        rc = self.init("--no-backup", tty=True, answers=["Lina", "she", str(root), "", "~/V", "", "", "y"])
         self.assertEqual(rc, 0, self.text())
         cfg = json.loads(self.cfg_path().read_text(encoding="utf-8"))
         self.assertEqual((cfg["user_name"], cfg["pronoun"], cfg["project_roots"], cfg["vault"], cfg["journal"], cfg["backup"]),
@@ -680,10 +681,44 @@ class TestInit(InitBase):
         self.assertNotIn("backup folder", self.text())  # --no-backup: not asked
 
     def test_wizard_reasks_bad_answers_and_can_cancel(self):
-        rc = self.init(tty=True, answers=["<b>", "Lina", "it", "they", "", "", "", "", "n"])
+        rc = self.init(tty=True, answers=["<b>", "Lina", "it", "they", "", "", "", "", "", "n"])
         self.assertEqual(rc, 1)
         self.assertFalse(self.cfg_path().exists())
         self.assertIn("not allowed", self.text()); self.assertIn("type he, she or they", self.text())
+
+    def test_auto_memory_question_flag_and_default(self):
+        """B21: the wizard asks once (after the backup question), re-asks a bad answer, Enter keeps follow; the flag
+        skips the question; --yes without the flag writes follow."""
+        rc = self.init("--name", "Lina", "--pronoun", "she", "--project-root", str(self.tmp), "--no-vault",
+                       "--no-journal", "--no-backup", tty=True, answers=["maybe", "ignore", "y"])
+        self.assertEqual(rc, 0, self.text())
+        self.assertEqual(json.loads(self.cfg_path().read_text(encoding="utf-8"))["auto_memory_off"], "ignore")
+        self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", self.text()); self.assertIn("follow / ignore [follow]", self.text())
+        self.assertIn("type follow or ignore", self.text())
+        self.out.clear()
+        rc = self.init("--name", "Lina", "--pronoun", "she", "--project-root", str(self.tmp), "--no-vault",
+                       "--no-journal", "--no-backup", "--force", tty=True, answers=["", "y"])
+        self.assertEqual(rc, 0, self.text())
+        self.assertEqual(json.loads(self.cfg_path().read_text(encoding="utf-8"))["auto_memory_off"], "follow")
+        self.out.clear()
+        rc = self.init("--name", "Lina", "--pronoun", "she", "--project-root", str(self.tmp), "--no-vault",
+                       "--no-journal", "--no-backup", "--force", "--auto-memory-off", "ignore", tty=True, answers=["y"])
+        self.assertEqual(rc, 0, self.text())
+        self.assertNotIn("follow / ignore", self.text())
+        self.assertEqual(json.loads(self.cfg_path().read_text(encoding="utf-8"))["auto_memory_off"], "ignore")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            init_args("--auto-memory-off", "sometimes")
+
+    def test_auto_memory_flag_refused_inside_claude_code(self):
+        """B21 R2 N2: `mind init --auto-memory-off` sets the user's own choice, so it is refused from Claude Code
+        (an empty CLAUDECODE counts as unset, as everywhere else)."""
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            self.assertEqual(self.init("--yes", "--auto-memory-off", "ignore"), 1)
+        self.assertFalse(self.cfg_path().exists())
+        self.assertIn("own terminal", self.text())
+        with mock.patch.dict(os.environ, {"CLAUDECODE": ""}):
+            self.assertEqual(self.init("--yes", "--auto-memory-off", "ignore"), 0, self.text())
+        self.assertEqual(json.loads(self.cfg_path().read_text(encoding="utf-8"))["auto_memory_off"], "ignore")
 
     def test_ollama_missing_prints_the_steps_and_installs_nothing(self):
         for plat, want in (("darwin", "https://ollama.com/download"), ("linux", "curl -fsSL https://ollama.com/install.sh | sh"),
@@ -738,6 +773,71 @@ class TestInit(InitBase):
         self.assertIn("Found 8 keepsake/mind hook(s)", t); self.assertIn("run twice", t)
         self.assertIn("mind init --adopt-plugin", t); self.assertIn("settings.local.json", t)
         self.assertEqual((self.home / ".claude/settings.json").read_bytes(), before)  # init itself changes nothing there
+
+
+class TestConfigAutoMemoryOff(InitBase):
+    """B21: `mind config --auto-memory-off {follow,ignore}` changes only that key (atomic write, backup first);
+    refused inside Claude Code and for a config file it cannot read."""
+    def cfg_path(self):
+        return self.home / ".claude/keepsake/config.json"
+
+    def run_cfg(self, *argv):
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                mind.main(["config", *argv])
+            rc = 0
+        except SystemExit as e:
+            rc = e.code
+        return rc, buf.getvalue()
+
+    def test_changes_only_that_key_with_a_backup(self):
+        p = self.cfg_path(); p.parent.mkdir(parents=True)
+        p.write_bytes(b'{"user_name": "Lina", "auto_memory_off": "follow", "recall": {"max_notes": 3}}')
+        rc, out = self.run_cfg("--auto-memory-off", "ignore")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8")),
+                         {"user_name": "Lina", "auto_memory_off": "ignore", "recall": {"max_notes": 3}})
+        baks = list(p.parent.glob("config.json.bak-*"))
+        self.assertEqual(len(baks), 1)
+        self.assertEqual(json.loads(baks[0].read_text(encoding="utf-8"))["auto_memory_off"], "follow")
+        self.assertIn("auto_memory_off: ignore", out)
+        self.assertEqual(mconfig.auto_memory_mode(), "ignore")
+
+    def test_no_config_file_yet_is_refused(self):
+        """R1 M6: no one-key config file is created; `mind init` writes the first one."""
+        rc, out = self.run_cfg("--auto-memory-off", "follow")
+        self.assertEqual(rc, 1, out); self.assertIn("run `mind init` first; nothing changed", out)
+        self.assertFalse(self.cfg_path().exists()); self.assertFalse(self.cfg_path().parent.exists())
+
+    def test_symlinked_config_is_refused(self):
+        """R1 M6: a symlinked config.json is never replaced by a regular file."""
+        real = self.tmp / "elsewhere.json"; real.write_bytes(b'{"user_name": "Lina"}')
+        p = self.cfg_path(); p.parent.mkdir(parents=True); os.symlink(real, p)
+        rc, out = self.run_cfg("--auto-memory-off", "ignore")
+        self.assertEqual(rc, 1, out); self.assertIn("symlink", out)
+        self.assertTrue(p.is_symlink()); self.assertEqual(real.read_bytes(), b'{"user_name": "Lina"}')
+
+    def test_refused_inside_claude_code(self):
+        p = self.cfg_path(); p.parent.mkdir(parents=True); p.write_bytes(b'{"user_name": "Lina"}')
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            rc, out = self.run_cfg("--auto-memory-off", "ignore")
+        self.assertEqual(rc, 1); self.assertIn("refused", out); self.assertIn("own terminal", out)
+        self.assertEqual(p.read_text(encoding="utf-8"), '{"user_name": "Lina"}')
+        self.assertEqual(list(p.parent.glob("config.json.bak-*")), [])
+
+    def test_unreadable_config_is_left_alone(self):
+        p = self.cfg_path(); p.parent.mkdir(parents=True); p.write_bytes(b"{not json")
+        rc, out = self.run_cfg("--auto-memory-off", "ignore")
+        self.assertEqual(rc, 1); self.assertIn("nothing changed", out)
+        self.assertEqual(p.read_bytes(), b"{not json")
+
+    def test_bad_value_and_show_unchanged(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            mind.main(["config", "--auto-memory-off", "sometimes"])
+        rc, out = self.run_cfg()
+        self.assertEqual(rc, 0); self.assertEqual(json.loads(out)["auto_memory_off"], "follow")
+        self.assertFalse(self.cfg_path().exists())
 
 
 class TestAdoptPlugin(InitBase):

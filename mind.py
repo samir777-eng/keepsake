@@ -204,6 +204,37 @@ def memory_dirs(cfg):
     return dirs
 
 
+META_PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # never a leading "-": "-..." names mean global
+
+
+def meta_project(fm):
+    """B21: a note's `metadata.project` when it is a safe token ([A-Za-z0-9._-], 1-64, starting with a letter or
+    digit), else None."""
+    v = str(fm.get("metadata.project", "")).strip().strip("'\"")
+    return v if META_PROJECT.fullmatch(v) else None
+
+
+def shared_project(cfg, f, text=None):
+    """B21: the project of note `f` when it lies in a set autoMemoryDirectory (one folder for every project) and its
+    frontmatter names one (`metadata.project`); None otherwise (a note there without it stays global)."""
+    am = getattr(cfg, "auto_memory", None)
+    if not am or Path(f).parent != Path(am):
+        return None
+    if text is None:
+        import mstate
+        try:
+            text = mstate.read_text(f, encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+    return meta_project(frontmatter_all(text))
+
+
+def note_project(cfg, f, text=None):
+    """The project name of memory note `f` for repo lookups and labels: its `metadata.project` in a shared
+    autoMemoryDirectory (B21), else the name of its folder under the memory root (as before)."""
+    return shared_project(cfg, f, text) or project_name(Path(f).parent.parent.name, cfg.home_slug, cfg.roots)
+
+
 def project_name(dirname, slug, roots=()):
     """Project name of a Claude Code folder under the memory root: the part after a project root's slug (the longest
     matching root first), else after the home slug (e.g. 'Documents-foo'), else the folder name itself."""
@@ -806,7 +837,8 @@ def project_notes(cfg, name):
     if cfg.global_memory.is_dir():
         w = _word_re(name)
         notes += sorted(f for f in cfg.global_memory.glob("*.md")
-                        if f.name != "MEMORY.md" and w.search(_norm(f.stem)) and _not_special(f))
+                        if f.name != "MEMORY.md" and _not_special(f) and (w.search(_norm(f.stem)) or (
+                            cfg.auto_memory and _norm(shared_project(cfg, f) or "") == _norm(name))))
     return notes
 
 
@@ -817,6 +849,12 @@ def projects(cfg):
         if any(d.glob("*.md")):
             n = project_name(d.parent.name, cfg.home_slug, cfg.roots)
             names.setdefault(_norm(n), n)
+    if cfg.auto_memory and Path(cfg.auto_memory).is_dir():  # B21: projects known only by metadata.project
+        for f in Path(cfg.auto_memory).glob("*.md"):
+            if f.name != "MEMORY.md" and _not_special(f):
+                n = shared_project(cfg, f)
+                if n:
+                    names.setdefault(_norm(n), n)
     for proj, _, _ in handoffs(cfg):
         names[_norm(proj)] = proj  # the repo's real spelling wins
     return sorted(names.values(), key=str.lower)
@@ -1090,9 +1128,13 @@ def session_start_lines(cfg, payload):
                              len(mapproved.waiting_list(cfg)), broken, mmiss.week_count()))
     except Exception as err:
         mstate.log_error("session-start line", err)
+    off = mindex.auto_memory_off(payload.get("cwd") or _cwd())
+    if off:  # B21: said once per session, at its start
+        import mconfig
+        out.append(mconfig.session_off_line(off))
     mstate.trim_hooks_err()
     out.append(mstate.health_line())
-    out.append(mindex.project_card(cfg, payload.get("cwd") or os.getcwd()))
+    out.append(mindex.project_card(cfg, payload.get("cwd") or _cwd() or ""))
     try:  # B13: the approved in-house tools (empty when there are none)
         import mtools
         out.append(mtools.block(session=payload.get("session_id"),
@@ -1453,7 +1495,7 @@ def _content_checks(cfg, cleaned=None):
             age = _days_since(verified)
             if age is not None and age > limit:
                 issues.append(("info", f"{fname} last verified {verified.strip(chr(39) + chr(34))} ({age} days); re-check it, then `mind verify {fstem}`"))
-        gone = missing_cited(cfg, f, text, project_name(f.parent.parent.name, cfg.home_slug, cfg.roots), limit=3,
+        gone = missing_cited(cfg, f, text, note_project(cfg, f, text), limit=3,
                              deadline=run, offload=offload)
         if gone and label:  # B19 R2: a waiting note's path text (from its body) is not repeated
             issues.append(("info", f"{label} mentions a missing path; update or `mind verify` it"))
@@ -2193,6 +2235,8 @@ def main(argv=None):
     sub.add_parser("agent-prompt", help="PreToolUse(Agent) hook: relevant memory appended to the subagent prompt")
     cf = sub.add_parser("config", help="show the resolved configuration (config file, paths, user name)")
     cf.add_argument("--show", action="store_true", help="print every resolved value as JSON (the default)")
+    cf.add_argument("--auto-memory-off", choices=["follow", "ignore"], help="change only this key: when Claude Code's "
+                    "auto memory is off, follow it or keep working (your own terminal)")
     sv = sub.add_parser("serve", help="local review page in English or Arabic (127.0.0.1 only): inbox, memories, activity")
     sv.add_argument("--port", type=int, default=8767, help="default 8767; a free port is used when it is busy")
     sv.add_argument("--no-open", action="store_true", help="print the link without opening the browser")
@@ -2208,6 +2252,8 @@ def main(argv=None):
         g.add_argument(f"--{k}", metavar="PATH", help=f"{what} (default: off)")
         g.add_argument(f"--no-{k}", action="store_true", help=f"no {what}")
     it.add_argument("--embed-model", metavar="NAME", help="Ollama embedding model (default: embeddinggemma when Ollama has it)")
+    it.add_argument("--auto-memory-off", choices=["follow", "ignore"], help="when Claude Code's auto memory is off: "
+                    "follow it (add and propose no notes there) or ignore it (default: asked; follow with --yes)")
     it.add_argument("--yes", action="store_true", help="no questions: use the flags and defaults")
     it.add_argument("--force", action="store_true", help="replace an existing config.json (backed up first); with "
                                                          "--adopt-plugin, also when the plugin is not enabled")
@@ -2282,6 +2328,12 @@ def main(argv=None):
         return
     if os.environ.get("MIND_CAPTURE") == "1" and (getattr(a, "hook", False) or a.cmd in ("subagent-start", "agent-prompt")):
         return  # inside the headless capture call: every hook stays silent (no recursion)
+    if a.cmd == "config" and a.auto_memory_off:
+        import minit
+        rc = minit.set_auto_memory_off(a.auto_memory_off)
+        if rc:
+            raise SystemExit(rc)
+        return
     if a.cmd == "config":
         import json, mconfig
         print(json.dumps(mconfig.show(), indent=1, ensure_ascii=False))
@@ -2333,6 +2385,7 @@ def main(argv=None):
         for level, msg in issues:
             print(f"[{level}] {msg}")
         print(f"{len(issues)} issue(s)")
+        print(_auto_memory_line())
     elif a.cmd == "search":
         import mapproved
         approval, said = mapproved.View(cfg), set()
@@ -2594,7 +2647,25 @@ def status(cfg):
     except Exception as err:
         out.append(f"missed notes: unknown ({type(err).__name__})")
     out.append(mstate.health_line() or "health: no hook errors or degradations in the last 24 h")
+    out.append(_auto_memory_line())
     return "\n".join(out)
+
+
+def _cwd():
+    """os.getcwd(), or None when the folder is gone (B21 R1 M5: never a crash)."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def _auto_memory_line():
+    """B21: `mind status` / `mind doctor`: Claude Code's auto memory here (on / off and why) and auto_memory_off."""
+    import mconfig
+    try:
+        return mconfig.auto_memory_line(_cwd())
+    except Exception as err:
+        return f"auto memory: unknown ({type(err).__name__})"
 
 
 def tools_cmd(a):

@@ -214,6 +214,9 @@ _CHECKS = {
     "capture_daily_max": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
     "recall": lambda v: isinstance(v, dict),
     "ui_language": lambda v: isinstance(v, str) and v in ("en", "ar"),  # `mind serve` page; absent = the page decides
+    # B21: when Claude Code's auto memory is off, "follow" = keepsake adds and proposes no memory notes there; "ignore"
+    # = keepsake keeps working. Absent or invalid = "follow"
+    "auto_memory_off": lambda v: isinstance(v, str) and v in ("follow", "ignore"),
 }
 
 
@@ -271,22 +274,168 @@ def problems():
     return bad
 
 
-def auto_memory_dir(home=None):
-    """Claude Code's `autoMemoryDirectory` from the user settings (~/.claude/settings.json, then settings.local.json,
-    which wins), or None. Per the Claude Code docs it is the auto-memory directory itself (MEMORY.md + one file per
-    memory), must be absolute or start with "~/", and replaces the per-project ~/.claude/projects/<slug>/memory dir.
-    Set at user level it applies to every session, so mind treats it as the global memory directory. Project-level
-    settings files are not read here (they need workspace trust in Claude Code)."""
-    home = Path(home or Path.home())
-    found = None
-    for f in (home / ".claude/settings.json", home / ".claude/settings.local.json"):
-        try:
-            v = json.loads(_read_regular(f)).get("autoMemoryDirectory")  # B19: never waits on a FIFO
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(v, str) and (v.startswith("/") or v.startswith("~/")):
-            found = Path(os.path.expanduser(v)) if v.startswith("~/") else Path(v)
+# ------------------------------------------------------------------ Claude Code's auto-memory settings (B21)
+# Read from: managed settings (managed-settings.json + managed-settings.d/*.json), the user settings
+# ($CLAUDE_CONFIG_DIR or ~/.claude: settings.local.json over settings.json) and, for autoMemoryEnabled: false only, a
+# project's own .claude/settings.local.json / settings.json (cwd up to its repo root, else cwd only). Not read: `--settings` on the
+# command line (hooks cannot see it), MDM plists, the Windows registry and server-managed settings.
+DISABLE_ENV = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+AUTO_MEMORY_MODES = ("follow", "ignore")
+
+
+def managed_dir():
+    """The folder of Claude Code's managed-settings.json on this platform (tests replace this function)."""
+    import sys
+    if sys.platform == "darwin":
+        return Path("/Library/Application Support/ClaudeCode")
+    if os.name == "nt":
+        return Path(r"C:\Program Files\ClaudeCode")
+    return Path("/etc/claude-code")
+
+
+def _json_obj(path):
+    """A settings file as a dict; None when it is missing, unreadable, a FIFO (B19) or not a JSON object."""
+    try:
+        data = json.loads(_read_regular(path))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _managed_files(mdir=None):
+    """managed-settings.json, then every managed-settings.d/*.json (not hidden) in alphabetical order: later wins."""
+    d = Path(mdir) if mdir is not None else managed_dir()
+    out = [d / "managed-settings.json"]
+    try:
+        out += sorted((f for f in (d / "managed-settings.d").iterdir()
+                       if f.name.endswith(".json") and not f.name.startswith(".")), key=lambda f: f.name)
+    except OSError:
+        pass
+    return out
+
+
+def _user_files(env=None, home=None):
+    """The user settings, lowest first: settings.json, then settings.local.json (in $CLAUDE_CONFIG_DIR, else
+    <home>/.claude)."""
+    env = os.environ if env is None else env
+    base = _expand(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else Path(home or Path.home()) / ".claude"
+    return [base / "settings.json", base / "settings.local.json"]
+
+
+def _last(files, key, ok):
+    """(value, file) of the last file in `files` whose `key` passes `ok`; (None, None) when none does."""
+    found = (None, None)
+    for f in files:
+        data = _json_obj(f)
+        if data is not None and key in data and ok(data[key]):
+            found = (data[key], f)
     return found
+
+
+def _tilde_str(p):
+    home, s = str(Path.home()), str(p)
+    return "~" + s[len(home):] if s.startswith(home + os.sep) else s
+
+
+def auto_memory_state(cwd=None, env=None, home=None, mdir=None):
+    """Is Claude Code's auto memory off here? {"off": bool, "why": str, "scope": "everywhere"|"project"|None}.
+    Order: CLAUDE_CODE_DISABLE_AUTO_MEMORY "0" forces it on and "1" turns it off everywhere (any other value is
+    ignored); else a bool autoMemoryEnabled in managed settings decides, then a user `false` turns it off everywhere;
+    then a project's own .claude/settings*.json (cwd up to its repo root, else cwd only) with `false` turns it off for that project.
+    A project `true` is ignored: a repository file may switch keepsake off, never on. Unreadable files = not set."""
+    env = os.environ if env is None else env
+    v = env.get(DISABLE_ENV)
+    if v == "0":
+        return {"off": False, "why": f"forced on by {DISABLE_ENV}=0", "scope": None}
+    if v == "1":
+        return {"off": True, "why": f"{DISABLE_ENV}=1", "scope": "everywhere"}
+    is_bool = lambda x: isinstance(x, bool)
+    for kind, files in (("managed", _managed_files(mdir)), ("user", _user_files(env, home))):
+        val, f = _last(files, "autoMemoryEnabled", is_bool)
+        if val is False:
+            return {"off": True, "why": f"autoMemoryEnabled: false in {_tilde_str(f)}", "scope": "everywhere"}
+        if val is True and kind == "managed":
+            return {"off": False, "why": f"autoMemoryEnabled: true in {_tilde_str(f)}", "scope": None}
+    for f in _project_files(cwd):
+        data = _json_obj(f)
+        if data is not None and data.get("autoMemoryEnabled") is False:
+            return {"off": True, "why": f"autoMemoryEnabled: false in {_tilde_str(f)}", "scope": "project"}
+    return {"off": False, "why": "", "scope": None}
+
+
+def _project_files(cwd):
+    """A project's own settings files, nearest folder first (settings.local.json before settings.json), from cwd up to
+    the first folder holding .git (as Claude Code finds the project root). Without a repository above cwd, only cwd's
+    own .claude/ counts (Claude Code then uses cwd as the project root): an ancestor's .claude/ (~/.claude, /tmp/.claude)
+    is never read as project settings (review B21 R1 I1)."""
+    if not cwd:
+        return []
+    try:
+        here = Path(cwd).resolve()
+        own = lambda d: [d / ".claude/settings.local.json", d / ".claude/settings.json"]
+        out = []
+        for d in [here, *here.parents]:
+            out += own(d)
+            if (d / ".git").exists():
+                return out
+        return own(here)
+    except (OSError, RuntimeError, ValueError):
+        return []
+
+
+def auto_memory_mode(raw=None):
+    """config auto_memory_off: "follow" (default; also for an invalid value) or "ignore"."""
+    v = clean(read_file() if raw is None else raw).get("auto_memory_off")
+    return v if v in AUTO_MEMORY_MODES else "follow"
+
+
+def effective_off(cwd=None, raw=None, env=None, home=None, mdir=None):
+    """The auto-memory state when keepsake must add and propose no memory notes here (off and mode "follow"), else
+    None. The mode is read first: with "ignore" no Claude Code settings file is read at all."""
+    if auto_memory_mode(raw) != "follow":
+        return None
+    st = auto_memory_state(cwd, env, home, mdir)
+    return st if st["off"] else None
+
+
+def auto_memory_line(cwd=None, raw=None):
+    """`mind status` / `mind doctor`: one line naming the state and the mode."""
+    mode, st = auto_memory_mode(raw), auto_memory_state(cwd)
+    tail = f"(auto_memory_off: {mode})"
+    if not st["off"]:
+        return f"auto memory: on, {st['why']} {tail}" if st["why"].startswith("forced") else f"auto memory: on {tail}"
+    what = "keepsake follows it: no memory notes added or proposed here" if mode == "follow" else "keepsake keeps working"
+    return f"auto memory: off ({st['why']}), {what} {tail}"
+
+
+def session_off_line(st):
+    """The session-start line when keepsake follows Claude Code's auto memory off."""
+    return (f"keepsake: Claude Code's auto memory is off ({st['why']}), so keepsake adds no memory notes here "
+            "(auto_memory_off: follow)")
+
+
+def _memory_dir_value(v):
+    return isinstance(v, str) and (v.startswith("/") or v.startswith("~/"))
+
+
+def _auto_memory_found(home=None, env=None, mdir=None):
+    """(path, "managed" | "user") of autoMemoryDirectory, or (None, None)."""
+    for kind, files in (("managed", _managed_files(mdir)), ("user", _user_files(env, home))):
+        v, _ = _last(files, "autoMemoryDirectory", _memory_dir_value)
+        if v:
+            return (Path(os.path.expanduser(v)) if v.startswith("~/") else Path(v)), kind
+    return None, None
+
+
+def auto_memory_dir(home=None, env=None, mdir=None):
+    """Claude Code's `autoMemoryDirectory`, or None: from managed settings (file + managed-settings.d, which win),
+    else the user settings ($CLAUDE_CONFIG_DIR or ~/.claude: settings.local.json over settings.json). Per the Claude
+    Code docs it is the auto-memory directory itself (MEMORY.md + one file per memory), must be absolute or start with
+    "~/", and replaces the per-project ~/.claude/projects/<slug>/memory dir. Set there it applies to every session, so
+    mind treats it as the global memory directory (a note in it with `metadata.project` belongs to that project).
+    Never read from a project's own .claude/settings*.json: a cloned repository could point recall at notes it ships,
+    and keepsake cannot see Claude Code's workspace trust."""
+    return _auto_memory_found(home, env, mdir)[0]
 
 
 def slug(path):
@@ -324,7 +473,8 @@ def show(defaults=None):
     for k, v in s.items():
         out[k] = [str(x) for x in v] if isinstance(v, list) else (str(v) if isinstance(v, Path) else v)
     src = {k: ("default (file value invalid)" if k in bad else "file" if k in raw else "default") for k in KEYS}
-    for k in ("embed_model", "capture", "capture_daily_max", "hold_unapproved", "recall", "ui_language"):
+    out["auto_memory_off"] = auto_memory_mode(raw)
+    for k in ("embed_model", "capture", "capture_daily_max", "hold_unapproved", "recall", "ui_language", "auto_memory_off"):
         src[k] = "default (file value invalid)" if k in bad else "file" if k in raw else "default"
     out["invalid"] = bad
     src["data_dir"] = ("env MIND_DATA_DIR" if os.environ.get("MIND_DATA_DIR") else
@@ -332,7 +482,9 @@ def show(defaults=None):
                        "file" if os.environ.get("MIND_CONFIG") and raw.get("data_dir") else
                        "default (existing ~/.claude/mind data)" if legacy_in_use() else
                        "default (new install: ~/.claude/keepsake)")
-    src["auto_memory"] = "Claude Code settings (autoMemoryDirectory)" if s["auto_memory"] else "not set"
+    kind = _auto_memory_found()[1]
+    src["auto_memory"] = ("managed settings (autoMemoryDirectory)" if kind == "managed" else
+                          "Claude Code settings (autoMemoryDirectory)" if kind else "not set")
     out["state_dir"] = str(state_dir())
     out["sources"] = src
     return out

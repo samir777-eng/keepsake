@@ -1634,5 +1634,46 @@ class TestVerifyAtRead(Fixture):
         self.assertEqual(opened, [])
 
 
+class TestAutoMemoryOff(Fixture):
+    """B21: with Claude Code's auto memory off (here CLAUDE_CODE_DISABLE_AUTO_MEMORY=1) and auto_memory_off "follow"
+    (the default), every memory-note method answers one line and no note content; "ignore" changes nothing; the
+    tools registry is not memory and keeps answering."""
+    index = False
+    OFF = "Claude Code's auto memory is off here; keepsake follows it"
+
+    def setUp(self):
+        super().setUp()
+        self.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.home / ".claude")
+
+    def set_mode(self, mode):
+        p = self.data / "config.json"
+        cfg = json.loads(p.read_text(encoding="utf-8")); cfg["auto_memory_off"] = mode
+        p.write_bytes(json.dumps(cfg).encode())
+
+    def run1(self, method, params=None):
+        r = self.session([INIT, req(1, method, dict(params or {}))])
+        return next(m for m in r if m.get("id") == 1)
+
+    def test_follow_returns_no_note_content(self):
+        for name, args in (("recall", {"query": "indentation tabs"}), ("search", {"terms": ["indentation"]}),
+                           ("brief", {"project": "alpha"}), ("conflicts", {}), ("timeline", {})):
+            res, text = self.call(name, args)
+            self.assertFalse(res["isError"], text)
+            self.assertIn(self.OFF, text, name)
+            self.assertNotIn("Tabs for indentation", text, name); self.assertNotIn("Alpha tests first", text, name)
+        self.assertEqual(self.run1("resources/list")["result"]["resources"], [])
+        text = self.run1("prompts/get", {"name": "rules"})["result"]["messages"][0]["content"]["text"]
+        self.assertIn(self.OFF, text); self.assertNotIn("Use tabs for indentation", text)
+        res, text = self.call("tools", {})
+        self.assertNotIn(self.OFF, text)
+
+    def test_ignore_changes_nothing(self):
+        self.set_mode("ignore")
+        res, text = self.call("search", {"terms": ["indentation"]})
+        self.assertNotIn(self.OFF, text); self.assertIn("indentation", text)
+        self.assertTrue(self.run1("resources/list")["result"]["resources"])
+
+
 if __name__ == "__main__":
     unittest.main()

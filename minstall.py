@@ -476,11 +476,11 @@ def read_answers(path):
 
 def init_namespace(vals):
     """The arguments `mind init` gets from the wizard: always --yes; journal and backup off; a vault only when given;
-    pronoun they unless chosen (never guessed)."""
+    pronoun they unless chosen (never guessed); auto_memory_off unanswered, so `follow` (B21)."""
     return argparse.Namespace(
         name=vals.get("name") or None, pronoun=vals.get("pronoun") or "they", project_root=list(vals.get("roots") or []),
         vault=vals.get("vault") or None, no_vault=not vals.get("vault"), journal=None, no_journal=True, backup=None,
-        no_backup=True, embed_model=None, yes=True, force=False, adopt_plugin=False, dry_run=False)
+        no_backup=True, embed_model=None, auto_memory_off=None, yes=True, force=False, adopt_plugin=False, dry_run=False)
 
 
 def run_init(vals, report=print):

@@ -86,7 +86,9 @@ def _doc(cfg, f):
     aliases = " ".join(re.findall(r"[\"']([^\"']+)[\"']", fm.get("aliases", "")))
     title = " ".join([name, f.stem.replace("_", " ").replace("-", " "), aliases])
     if getattr(cfg, "auto_memory", None) and f.parent == Path(cfg.auto_memory):
-        project = cfg.home_slug  # autoMemoryDirectory is the global memory (a "-..." project name means global)
+        # autoMemoryDirectory is the global memory (a "-..." project name means global), unless the note names its
+        # project (B21: one shared folder for every project)
+        project = mind.shared_project(cfg, f, text) or cfg.home_slug
     else:
         project = mind.project_name(f.parent.parent.name, cfg.home_slug, cfg.roots)
     return {"stem": f.stem, "name": name, "title": title, "description": unq(fm.get("description", "")),
@@ -118,19 +120,35 @@ def update(cfg, db, embedder=None):
     stats = {"added": 0, "updated": 0, "removed": 0, "embedded": 0}
     seen, changed = set(), []
     known = {p: (m, s) for p, m, s in db.execute("SELECT path, mtime_ns, size FROM docs")}
+    old_project = {}
+    # B21 R1 M2: rows are reused by mtime and size, so notes in autoMemoryDirectory indexed before B21 keep the global
+    # project even when they carry metadata.project: that folder's notes are parsed again, once per folder
+    am = getattr(cfg, "auto_memory", None)
+    reparse_key = f"shared-project:{Path(am)}" if am else None
+    reparse = bool(reparse_key) and not db.execute("SELECT 1 FROM meta WHERE k=?", (reparse_key,)).fetchone()
+    if reparse:
+        old_project = {p: proj for p, proj in db.execute("SELECT path, project FROM docs")}
     for f in mind.memory_files(cfg):
         p = str(f)
         seen.add(p)
         try:
             st = f.stat()
-            if known.get(p) == (st.st_mtime_ns, st.st_size):
+            if known.get(p) == (st.st_mtime_ns, st.st_size) and not (reparse and f.parent == Path(am)):
                 continue
             changed.append((p, st, _doc(cfg, f)))
         except FileNotFoundError:
             seen.discard(p)
     gone = set(known) - seen
-    if changed or gone:
-        with db:
+    if changed or gone or reparse:
+        with db:  # the re-parse mark commits with the rows it covers, never before them
+            if reparse:
+                db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (reparse_key, str(time.time())))
+                moved = [p for p, st, d in changed if p in old_project and old_project[p] != d["project"]]
+                for p in moved:  # R2 N1: the vector text and the gates were computed for the old project
+                    db.execute("UPDATE vec SET doc_mtime=-1 WHERE path=?", (p,))  # re-embedded by the next run
+                    db.execute("DELETE FROM gate WHERE path=?", (p,))
+                if moved:  # R3: the keyword fingerprint covers paths only, so drop it to make calibration due now
+                    db.execute("DELETE FROM meta WHERE k=?", (f"fingerprint:{BM25}",))
             for p, st, d in changed:
                 db.execute("DELETE FROM fts WHERE path=?", (p,))
                 db.execute("INSERT INTO fts(path, title, description, body) VALUES (?,?,?,?)",
@@ -717,6 +735,16 @@ def cwd_project(cfg, cwd):
     return hit[1] if hit else None
 
 
+def auto_memory_off(cwd):
+    """B21: the auto-memory state when Claude Code's auto memory is off for `cwd` and keepsake follows it
+    (auto_memory_off: follow), else None. Never raises (a failure reads as "not off": today's behaviour)."""
+    try:
+        return mconfig.effective_off(cwd or None)
+    except Exception as err:
+        mstate.log_error("auto-memory state", err)
+        return None
+
+
 def prune_state(state_dir, days=30):
     """Drop stale per-session files (top-level state/*.json, capture/*.lock). Never the durable files (the data-version
     marker, mutes, pauses); backups/ is not matched (pruned by mversion)."""
@@ -777,6 +805,8 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         plain = prompt.strip().lower()
         if len(plain.split()) < s["min_prompt_words"] or plain.startswith(HARNESS_PREFIXES):
             return ""
+        if auto_memory_off(payload.get("cwd")):
+            return ""  # B21: Claude Code's auto memory is off here and keepsake follows it
         db = db or default_db(cfg, busy_ms=150)
         try:
             st = update(cfg, db) if mversion.index_current(db) else {}  # an older/newer index is read, never written
@@ -942,6 +972,9 @@ def project_card(cfg, cwd):
                 lines.append(f"{label}: {esc(f)} (updated {time.strftime('%Y-%m-%d', time.localtime(st.st_mtime))}, {mind._age(f)}d ago)")
                 if label == "HANDOFF":
                     lines.append(f"Opening line: {esc(mind._clean(mind._summary_line(f)))}")
+        if auto_memory_off(cwd):  # B21 R1 M7: the HANDOFF pointer stays; no memory note is counted or named
+            lines.append("</project-card>")
+            return "\n".join(lines[:11] + lines[-1:])
         notes = mind.project_notes(cfg, name)
         view = mapproved.View(cfg)  # B19 R3 M1: matched by path; a waiting note by held_name's rule (the hook's output)
         due = [esc(mstate.held_name(f) if view.waiting(f) else f.name) for f in mind.due_notes(cfg, notes)]
@@ -1040,8 +1073,8 @@ def rule_notes(cfg, state_dir=None):
         except OSError:
             continue
         fm = mind.frontmatter_all(text)
-        if mind.note_type(fm) not in ("feedback", "user"):
-            continue
+        if mind.note_type(fm) not in ("feedback", "user") or mind.shared_project(cfg, f, text):
+            continue  # B21: a project's rule in a shared autoMemoryDirectory is not a standing rule
         name = fm.get("name", f.stem).strip("'\"")
         desc = mind.shown_description(fm.get("description", "").strip("'\""), text)  # a superseded rule: current claim
         if mind.INJECTION.search(f"{name} {desc}"):
@@ -1067,8 +1100,8 @@ def rules_digest(cfg, limit=None, session=None, state_dir=None, cwd=None, settin
     """SubagentStart: an index of the user's standing rules (title + note name, one line each); the full text of the
     rules that match a task is added to its prompt by agent_prompt_hook. When that hook cannot run, the old digest
     (name + description) is sent instead. A rule cut by the size cap is logged as degraded, never dropped silently."""
-    if mstate.paused("recall", cwd_project(cfg, cwd or ""), session, state_dir):
-        return ""
+    if mstate.paused("recall", cwd_project(cfg, cwd or ""), session, state_dir) or auto_memory_off(cwd):
+        return ""  # B21: no rules from memory notes while Claude Code's auto memory is off here (follow)
     esc = lambda x: html.escape(str(x), quote=False)
     rid = mstate.new_receipt()
     rules = [r for r in rule_notes(cfg, state_dir) if r["path"] not in set(exclude)]
@@ -1192,6 +1225,8 @@ def agent_prompt_hook(cfg, payload, db=None, embedder=None, state_dir=None, sett
         if payload.get("tool_name") != "Agent" or not isinstance(prompt, str):
             return ""
         s, cwd, sid = _settings(cfg, settings), payload.get("cwd"), payload.get("session_id")
+        if auto_memory_off(cwd):
+            return ""  # B21: Claude Code's auto memory is off here and keepsake follows it
         if s.get("agent_prompt_memory") is False or _agent_rule_exists(cwd):
             return ""  # updatedInput needs permissionDecision "allow": never override a user's ask/deny rule for Agent
         db = db or default_db(cfg, busy_ms=150)

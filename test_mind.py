@@ -22,6 +22,37 @@ def use_config(test, **values):
     test.addCleanup(lambda: os.environ.pop("MIND_CONFIG", None) if saved is None else os.environ.__setitem__("MIND_CONFIG", saved))
 
 
+def auto_memory_env(test, disable=None, user=None, local=None, managed=None, managed_d=None, mode=None, config=True):
+    """B21: for one test, Claude Code's auto-memory settings live in throwaway folders: CLAUDE_CONFIG_DIR (user
+    settings.json / settings.local.json from `user` / `local`), mconfig.managed_dir() (managed-settings.json from
+    `managed`, managed-settings.d/<name> from `managed_d` {name: dict}), CLAUDE_CODE_DISABLE_AUTO_MEMORY (`disable`,
+    None = unset) and, with `config`, a config file holding only `auto_memory_off: mode` (None = the key left out).
+    Returns (user dir, managed dir)."""
+    d = tmpdir(test)
+    udir, mdir = d / "claude", d / "managed"
+    udir.mkdir(); mdir.mkdir()
+    for f, v in (("settings.json", user), ("settings.local.json", local)):
+        if v is not None:
+            (udir / f).write_bytes(json.dumps(v).encode())
+    if managed is not None:
+        (mdir / "managed-settings.json").write_bytes(json.dumps(managed).encode())
+    if managed_d:
+        (mdir / "managed-settings.d").mkdir()
+        for name, v in managed_d.items():
+            (mdir / "managed-settings.d" / name).write_bytes(json.dumps(v).encode() if isinstance(v, dict) else v)
+    env = {"CLAUDE_CONFIG_DIR": str(udir)}
+    if disable is not None:
+        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = disable
+    p = mock.patch.dict(os.environ, env); p.start(); test.addCleanup(p.stop)
+    if disable is None and "CLAUDE_CODE_DISABLE_AUTO_MEMORY" in os.environ:
+        saved = os.environ.pop("CLAUDE_CODE_DISABLE_AUTO_MEMORY")
+        test.addCleanup(os.environ.__setitem__, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", saved)
+    m = mock.patch.object(mconfig, "managed_dir", lambda: mdir, create=True); m.start(); test.addCleanup(m.stop)
+    if config:
+        use_config(test, **({} if mode is None else {"auto_memory_off": mode}))
+    return udir, mdir
+
+
 def mem(path, name, desc="d", aliases=None):
     fm = "---\n" + (f'aliases: ["{aliases}"]\n' if aliases else "") + f"name: {name}\ndescription: {desc}\nmetadata:\n  type: project\n---\n\nbody [[other]]\n"
     path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(fm.encode())

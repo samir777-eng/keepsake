@@ -129,7 +129,7 @@ def _id_if_note(srv, path):
 
 
 def _project(cfg, f):
-    return "global" if f.parent == cfg.global_memory else mind.project_name(f.parent.parent.name, cfg.home_slug, cfg.roots)
+    return mcapture._project_of(cfg, f)
 
 
 def _unq(s):
@@ -239,7 +239,7 @@ def api_memories(srv, q):
                       "project": _project(cfg, f), "description": _unq(fm.get("description")),
                       "verified": _unq(fm.get("metadata.verified")), "created": _unq(fm.get("metadata.created")),
                       "source": _unq(fm.get("metadata.source")), "missing": mind.missing_cited(  # B12: B11's cited-path rule, offload-aware
-                          cfg, f, text, mind.project_name(f.parent.parent.name, cfg.home_slug, cfg.roots), limit=5,
+                          cfg, f, text, mind.note_project(cfg, f, text), limit=5,
                           deadline=run, offload=offload), "muted": str(f) in muted,
                       "waiting": approval.waiting(f)})
     return {"notes": notes, "projects": sorted({n["project"] for n in notes}, key=lambda p: (p != "global", p.lower())),
@@ -349,8 +349,20 @@ def api_trash(srv, q):
         days = int((time.time() - float(t.get("deleted_ts", 0))) // 86400)
         items.append({"id": t["id"], "name": _unq(t.get("name")) or p.stem, "description": _unq(t.get("description")),
                       "deleted": t.get("deleted"), "days_left": max(0, mcapture.TRASH_DAYS - days),
-                      "project": "global" if p.parent == srv.cfg.global_memory else mind.project_name(p.parent.parent.name, srv.cfg.home_slug, srv.cfg.roots)})
+                      "project": _trash_project(srv, t, p)})
     return {"items": items}
+
+
+def _trash_project(srv, t, p):
+    """A trashed note's project: its folder, or (B21) the `metadata.project` of the trashed copy when it lay in a
+    shared autoMemoryDirectory."""
+    if p.parent != srv.cfg.global_memory:
+        return mind.project_name(p.parent.parent.name, srv.cfg.home_slug, srv.cfg.roots)
+    try:
+        text = (mcapture._trash(srv.state_dir) / f"{t['id']}.md").read_text(encoding="utf-8", errors="replace")
+    except (OSError, KeyError):
+        return "global"
+    return mind.shared_project(srv.cfg, p, text) or "global"
 
 
 def api_restore(srv, b):

@@ -1,6 +1,7 @@
 """Tests for the configurable core (Phase B1): one loader, data dir, optional modules, user name, project roots."""
 import atexit, contextlib, io, json, os, shutil, sys, tempfile, time, unittest
 from pathlib import Path
+from unittest import mock
 os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
 sys.path.insert(0, str(Path(__file__).parent))
 import mconfig, mind, mindex, mcapture, mstate
@@ -312,6 +313,298 @@ class TestAutoMemory(Env):
         self.assertEqual([r["stem"] for r in mindex.rule_notes(cfg)], ["feedback_rule"])
         self.assertTrue(mindex._is_global(mindex._doc(cfg, am / "feedback_rule.md")["project"]))
         self.assertFalse([i for i in mind.doctor(cfg, health=False) if i[0] == "error"])
+
+
+class TestAutoMemoryState(Env):
+    """B21: mconfig.auto_memory_state, the one resolver of Claude Code's auto-memory switch (env, managed, user,
+    project), and the auto_memory_off config key."""
+    def state(self, cwd=None, **kw):
+        from test_mind import auto_memory_env
+        auto_memory_env(self, **kw)
+        return mconfig.auto_memory_state(cwd=cwd)
+
+    def test_nothing_set_is_on(self):
+        self.assertEqual(self.state(), {"off": False, "why": "", "scope": None})
+
+    def test_env_one_is_off_everywhere_and_zero_forces_on(self):
+        self.assertEqual(self.state(disable="1"), {"off": True, "why": "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+                                                   "scope": "everywhere"})
+        st = self.state(disable="0", user={"autoMemoryEnabled": False}, managed={"autoMemoryEnabled": False})
+        self.assertEqual(st, {"off": False, "why": "forced on by CLAUDE_CODE_DISABLE_AUTO_MEMORY=0", "scope": None})
+        for other in ("", "true", "yes", "2", " 1"):
+            self.assertFalse(self.state(disable=other)["off"], other)
+
+    def test_user_false_true_and_local_over_shared(self):
+        st = self.state(user={"autoMemoryEnabled": False})
+        self.assertTrue(st["off"]); self.assertEqual(st["scope"], "everywhere")
+        self.assertIn("autoMemoryEnabled: false in ", st["why"]); self.assertIn("settings.json", st["why"])
+        self.assertFalse(self.state(user={"autoMemoryEnabled": True})["off"])
+        self.assertFalse(self.state(user={"autoMemoryEnabled": False}, local={"autoMemoryEnabled": True})["off"])
+        st = self.state(user={"autoMemoryEnabled": True}, local={"autoMemoryEnabled": False})
+        self.assertTrue(st["off"]); self.assertIn("settings.local.json", st["why"])
+        self.assertFalse(self.state(user={"autoMemoryEnabled": "false"})["off"])  # not a bool: not set
+
+    def test_managed_over_user_and_d_order(self):
+        st = self.state(managed={"autoMemoryEnabled": False}, user={"autoMemoryEnabled": True})
+        self.assertTrue(st["off"]); self.assertIn("managed-settings.json", st["why"])
+        self.assertFalse(self.state(managed={"autoMemoryEnabled": True}, user={"autoMemoryEnabled": False})["off"])
+        st = self.state(managed={"autoMemoryEnabled": True},
+                        managed_d={"10-a.json": {"autoMemoryEnabled": False}, "20-b.json": {"other": 1}})
+        self.assertTrue(st["off"]); self.assertIn("10-a.json", st["why"])
+        st = self.state(managed_d={"20-b.json": {"autoMemoryEnabled": True}, "10-a.json": {"autoMemoryEnabled": False}})
+        self.assertFalse(st["off"])  # alphabetical: 20-b comes after 10-a and wins
+        st = self.state(managed_d={".hidden.json": {"autoMemoryEnabled": False}, "x.txt": {"autoMemoryEnabled": False}})
+        self.assertFalse(st["off"])  # hidden and non-.json files are not read
+
+    def test_project_false_turns_off_that_project_only_and_true_is_ignored(self):
+        repo = self.tmp / "repo"
+        for d in (repo / ".git", repo / ".claude", repo / "a" / "b"):
+            d.mkdir(parents=True)
+        (repo / ".claude/settings.local.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+        st = self.state(cwd=str(repo / "a" / "b"))
+        self.assertEqual((st["off"], st["scope"]), (True, "project")); self.assertIn("settings.local.json", st["why"])
+        self.assertFalse(self.state(cwd=str(self.tmp))["off"])
+        (repo / ".claude/settings.local.json").write_bytes(json.dumps({"autoMemoryEnabled": True}).encode())
+        self.assertTrue(self.state(cwd=str(repo), user={"autoMemoryEnabled": False})["off"])  # a repo never turns it on
+        self.assertTrue(self.state(cwd=str(repo), disable="1")["off"])
+        (repo / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+        self.assertFalse(self.state(cwd=str(repo), managed={"autoMemoryEnabled": True})["off"])  # managed is highest
+        outer = self.tmp / "outer"; (outer / ".claude").mkdir(parents=True)
+        (outer / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+        (outer / "inner" / ".git").mkdir(parents=True)
+        self.assertFalse(self.state(cwd=str(outer / "inner"))["off"])  # the walk stops at the git root
+
+    def test_without_a_repo_only_the_cwds_own_settings_count(self):
+        """R1 I1: with no .git above cwd, an ancestor's .claude/settings*.json (such as ~/.claude/settings.json while
+        CLAUDE_CONFIG_DIR points elsewhere, or /tmp/.claude) is not a project file; cwd's own .claude/ still is."""
+        parent = self.tmp / "parent"
+        (parent / ".claude").mkdir(parents=True)
+        (parent / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+        (parent / "work").mkdir()
+        self.assertFalse(self.state(cwd=str(parent / "work"))["off"])
+        st = self.state(cwd=str(parent))
+        self.assertEqual((st["off"], st["scope"]), (True, "project"))
+
+    def test_unreadable_files_are_not_set(self):
+        udir, mdir = (None, None)
+        from test_mind import auto_memory_env
+        udir, mdir = auto_memory_env(self)
+        (udir / "settings.json").write_bytes(b"{not json")
+        (mdir / "managed-settings.json").write_bytes(b"[1, 2]")
+        self.assertFalse(mconfig.auto_memory_state()["off"])
+        if os.name != "nt":
+            (udir / "settings.json").unlink()
+            os.mkfifo(str(udir / "settings.json"))  # B19: a FIFO is read as missing, never waited on
+            self.assertFalse(mconfig.auto_memory_state()["off"])
+
+    def test_claude_config_dir_moves_the_user_settings(self):
+        from test_mind import auto_memory_env
+        home = self.tmp / "home"; (home / ".claude").mkdir(parents=True)
+        (home / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+        udir, _ = auto_memory_env(self)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertFalse(mconfig.auto_memory_state()["off"])  # CLAUDE_CONFIG_DIR points elsewhere
+            (udir / "settings.json").write_bytes(json.dumps({"autoMemoryEnabled": False}).encode())
+            self.assertTrue(mconfig.auto_memory_state()["off"])
+
+    def test_mode_key_and_effective_off(self):
+        from test_mind import auto_memory_env
+        auto_memory_env(self, disable="1")
+        self.assertEqual(mconfig.auto_memory_mode(), "follow")
+        self.assertTrue(mconfig.effective_off()["off"])
+        auto_memory_env(self, disable="1", mode="ignore")
+        self.assertEqual(mconfig.auto_memory_mode(), "ignore")
+        self.assertIsNone(mconfig.effective_off())
+        auto_memory_env(self, disable="1", mode="sometimes")
+        self.assertEqual(mconfig.auto_memory_mode(), "follow")  # invalid: the default, and reported
+        self.assertIn("auto_memory_off", mconfig.problems())
+        auto_memory_env(self, mode="follow")
+        self.assertIsNone(mconfig.effective_off())
+
+    def test_config_show_names_the_key_and_its_source(self):
+        from test_mind import auto_memory_env
+        for mode, want, src in ((None, "follow", "default"), ("ignore", "ignore", "file"),
+                                (3, "follow", "default (file value invalid)")):
+            auto_memory_env(self, mode=mode)
+            out = mconfig.show()
+            self.assertEqual((out["auto_memory_off"], out["sources"]["auto_memory_off"]), (want, src), mode)
+
+
+class TestAutoMemoryDirectoryB21(Env):
+    """B21: autoMemoryDirectory from managed settings too (managed wins), never from a project's own settings file;
+    a note in it with metadata.project belongs to that project."""
+    def test_managed_wins_and_project_files_are_never_read(self):
+        from test_mind import auto_memory_env
+        udir, mdir = auto_memory_env(self, user={"autoMemoryDirectory": "/abs/user-mem"})
+        self.assertEqual(mconfig.auto_memory_dir(), Path("/abs/user-mem"))
+        (mdir / "managed-settings.json").write_bytes(json.dumps({"autoMemoryDirectory": "/abs/managed-mem"}).encode())
+        self.assertEqual(mconfig.auto_memory_dir(), Path("/abs/managed-mem"))
+        (mdir / "managed-settings.d").mkdir()
+        (mdir / "managed-settings.d/50.json").write_bytes(json.dumps({"autoMemoryDirectory": "/abs/d-mem"}).encode())
+        self.assertEqual(mconfig.auto_memory_dir(), Path("/abs/d-mem"))
+        self.assertEqual(mconfig.show()["sources"]["auto_memory"], "managed settings (autoMemoryDirectory)")
+        repo = self.tmp / "repo"; (repo / ".claude").mkdir(parents=True); (repo / ".git").mkdir()
+        (repo / ".claude/settings.json").write_bytes(json.dumps({"autoMemoryDirectory": "/abs/repo-mem"}).encode())
+        with mock.patch("os.getcwd", return_value=str(repo)):
+            self.assertEqual(mconfig.auto_memory_dir(), Path("/abs/d-mem"))
+        import inspect
+        self.assertNotIn("cwd", inspect.signature(mconfig.auto_memory_dir).parameters)
+
+    def test_metadata_project_in_a_shared_directory(self):
+        am = self.tmp / "automem"; am.mkdir()
+        body = "---\nname: {0}\ndescription: d\nmetadata:\n  type: {1}\n{2}---\nbody\n"
+        (am / "a.md").write_bytes(body.format("a", "project", "  project: alpha\n").encode())
+        (am / "b.md").write_bytes(body.format("b", "project", "").encode())
+        (am / "c.md").write_bytes(body.format("c", "project", "  project: ../evil\n").encode())
+        (am / "r.md").write_bytes(body.format("r", "feedback", "  project: alpha\n").encode())
+        cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
+                          auto_memory=am, data_dir=self.tmp / "data")
+        self.assertEqual(mindex._doc(cfg, am / "a.md")["project"], "alpha")
+        self.assertTrue(mindex._is_global(mindex._doc(cfg, am / "b.md")["project"]))
+        self.assertTrue(mindex._is_global(mindex._doc(cfg, am / "c.md")["project"]))  # not a safe token: global
+        self.assertEqual(mcapture._project_of(cfg, am / "a.md"), "alpha")
+        self.assertEqual(mcapture._project_of(cfg, am / "b.md"), "global")
+        import mserve
+        self.assertEqual(mserve._project(cfg, am / "a.md"), "alpha")
+        self.assertNotIn("r", [r["stem"] for r in mindex.rule_notes(cfg)])  # a project's rule is not a standing rule
+        self.assertIn(am / "a.md", mind.project_notes(cfg, "alpha"))
+
+    def shared(self):
+        am = self.tmp / "automem"; am.mkdir()
+        body = "---\nname: {0}\ndescription: {1}\nmetadata:\n  type: project\n  project: {2}\n---\nbody\n"
+        (am / "a.md").write_bytes(body.format("a", "the alpha app runs on port 4100", "alpha").encode())
+        (am / "b.md").write_bytes(body.format("b", "the alpha app runs on port 4200", "alpha").encode())
+        cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
+                          auto_memory=am, data_dir=self.tmp / "data")
+        return am, cfg
+
+    def test_index_rows_from_before_b21_are_parsed_again_once(self):
+        """R1 M2: rows are reused by mtime and size, so a note in autoMemoryDirectory indexed before B21 kept
+        project=<home slug>; the next update parses that folder's notes again, once."""
+        am, cfg = self.shared()
+        db = mindex.connect(self.tmp / "index.db")
+        mindex.update(cfg, db)
+        with db:  # an index written before B21: the global project, and no record of the re-parse
+            db.execute("UPDATE docs SET project=?", (cfg.home_slug,))
+            db.execute("DELETE FROM meta")
+        st = mindex.update(cfg, db)
+        self.assertEqual(st["updated"], 2)
+        self.assertEqual({p for (p,) in db.execute("SELECT project FROM docs")}, {"alpha"})
+        self.assertEqual(mindex.update(cfg, db)["updated"], 0)  # once
+
+    def test_reparsed_rows_whose_project_changed_get_a_fresh_vector_and_gate(self):
+        """R2 N1: the re-parse keeps mtime_ns, so the vector (doc_mtime == mtime_ns) and the gates computed for the
+        global project would stay: they are invalidated for the rows whose project changed, and only for those."""
+        am, cfg = self.shared()
+        (am / "g.md").write_bytes(b"---\nname: g\ndescription: a global note\nmetadata:\n  type: project\n---\nbody\n")
+        db = mindex.connect(self.tmp / "index.db")
+        mindex.update(cfg, db)
+        with db:  # an index written before B21, with vectors and gates for every note
+            for p, m in db.execute("SELECT path, mtime_ns FROM docs").fetchall():
+                db.execute("INSERT OR REPLACE INTO vec VALUES (?,?,?,?,?)", (p, "fake", 1, b"\0\0\0\0", m))
+                for model in ("fake", "bm25"):
+                    db.execute("INSERT OR REPLACE INTO gate VALUES (?,?,?)", (p, model, 0.5))
+            db.execute("UPDATE docs SET project=?", (cfg.home_slug,))
+            db.execute("DELETE FROM meta")
+        mindex.update(cfg, db)
+        fresh = {p for (p,) in db.execute("SELECT v.path FROM vec v JOIN docs d ON d.path=v.path "
+                                          "WHERE v.doc_mtime=d.mtime_ns")}
+        gated = {p for (p,) in db.execute("SELECT DISTINCT path FROM gate")}
+        self.assertEqual(fresh, {str(am / "g.md")})
+        self.assertEqual(gated, {str(am / "g.md")})
+
+    def calibrated(self, db, pct=90):
+        """A keyword gate that is calibrated and current: gate rows, a fresh age and a matching fingerprint."""
+        with db:
+            for (p,) in db.execute("SELECT path FROM docs").fetchall():
+                db.execute("INSERT OR REPLACE INTO gate VALUES (?,?,?)", (p, mindex.BM25, 0.5))
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"calibrated:{mindex.BM25}", str(time.time())))
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
+                       (f"fingerprint:{mindex.BM25}", mindex._doc_fingerprint(db, pct)))
+        self.assertFalse(mindex.bm25_calibration_due(db, pct))
+
+    def test_reparse_that_changes_a_project_makes_keyword_calibration_due(self):
+        """R3: the gate rows deleted for re-parsed notes are recomputed now, not after up to 7 days on the fallback:
+        the fingerprint compares paths only, so it is dropped when any row's project changed."""
+        am, cfg = self.shared()  # g keeps its (global) project, so one gate row survives the re-parse
+        (am / "g.md").write_bytes(b"---\nname: g\ndescription: a global note\nmetadata:\n  type: project\n---\nbody\n")
+        db = mindex.connect(self.tmp / "index.db")
+        mindex.update(cfg, db)
+        with db:  # an index written before B21
+            db.execute("UPDATE docs SET project=?", (cfg.home_slug,))
+            db.execute("DELETE FROM meta")
+        self.calibrated(db)
+        mindex.update(cfg, db)
+        self.assertTrue(mindex.bm25_calibration_due(db, 90))
+
+    def test_reparse_that_changes_nothing_keeps_calibration_current(self):
+        am, cfg = self.shared()
+        db = mindex.connect(self.tmp / "index.db")
+        mindex.update(cfg, db)
+        with db:  # the re-parse runs again, but every project is already right
+            db.execute("DELETE FROM meta WHERE k LIKE 'shared-project:%'")
+        self.calibrated(db)
+        mindex.update(cfg, db)
+        self.assertFalse(mindex.bm25_calibration_due(db, 90))
+        import dataclasses  # autoMemoryDirectory unset: no re-parse, the calibration stays current
+        mem = self.tmp / "projects" / f"{mconfig.slug(self.tmp)}-beta" / "memory"; mem.mkdir(parents=True)
+        (mem / "n.md").write_bytes(b"---\nname: n\ndescription: d\nmetadata:\n  type: project\n---\nbody\n")
+        plain = dataclasses.replace(cfg, auto_memory=None)
+        db2 = mindex.connect(self.tmp / "index2.db")
+        mindex.update(plain, db2)
+        self.assertTrue(db2.execute("SELECT 1 FROM docs").fetchone())
+        self.calibrated(db2)
+        mindex.update(plain, db2)
+        self.assertFalse(mindex.bm25_calibration_due(db2, 90))
+
+    def test_every_project_label_honours_metadata_project(self):
+        """R1 M3: the projects list, conflicts and the review page's trash name a shared note's project."""
+        am, cfg = self.shared()
+        self.assertIn("alpha", mind.projects(cfg))
+        import mconflicts, mserve
+        self.assertTrue(mconflicts.known_project(cfg, "alpha"))
+        pairs = mconflicts.find(cfg)
+        self.assertTrue(pairs)
+        self.assertIn("alpha]", mconflicts.render(cfg, pairs, 5))
+        self.assertEqual(mind.note_project(cfg, am / "a.md"), "alpha")
+        self.assertEqual(mind.note_project(cfg, self.tmp / "projects" / f"{mconfig.slug(self.tmp)}-beta" / "memory" / "n.md"),
+                         mind.project_name(f"{mconfig.slug(self.tmp)}-beta", cfg.home_slug, cfg.roots))
+
+    def test_metadata_project_must_start_alphanumeric(self):
+        """R1 M4: a leading '-' would read as a global name ("-..." means global)."""
+        for bad in ("-alpha", ".alpha", "_alpha", "..", "a" * 65, "a/b"):
+            self.assertIsNone(mind.meta_project({"metadata.project": bad}), bad)
+        for good in ("alpha", "a", "9-lives", "web.app_v2"):
+            self.assertEqual(mind.meta_project({"metadata.project": good}), good)
+
+    def test_a_deleted_cwd_never_crashes(self):
+        """R1 M5: the MCP server and the session-start line read the cwd inside their guards."""
+        import mcp_server
+        from test_mind import auto_memory_env
+        auto_memory_env(self, disable="1")
+        cfg = mind.Config(vault=None, projects=self.tmp / "projects", repos=None, remember=None, home_slug="-Users-x",
+                          data_dir=self.tmp / "data")
+        with mock.patch("os.getcwd", side_effect=FileNotFoundError(2, "gone")):
+            self.assertIn(mcp_server._stopped(), (None, mcp_server.OFF))
+            self.assertIsInstance(mind.session_start_lines(cfg, {"session_id": "s1"}), list)
+
+    def test_capture_into_a_shared_directory_stamps_metadata_project(self):
+        am = self.tmp / "automem"; am.mkdir()
+        projects = self.tmp / "projects"
+        (projects / f"{mconfig.slug(self.tmp / 'repos')}-alpha" / "memory").mkdir(parents=True)
+        cfg = mind.Config(vault=None, projects=projects, repos=self.tmp / "repos", remember=None, home_slug="-Users-x",
+                          auto_memory=am, data_dir=self.tmp / "data")
+        os.environ["MIND_DATA_DIR"] = str(self.tmp / "data")
+        self.assertEqual(mcapture._memory_dir(cfg, "alpha"), am)
+        box = mcapture.Inbox(self.tmp / "inbox.json")
+        item = {"op": "ADD", "type": "project", "scope": "alpha", "source": "user", "claim": "Alpha ships on Fridays",
+                "evidence": {"line": 1, "quote": "alpha ships on fridays"}, "message": "alpha ships on fridays"}
+        cid = box.add(dict(item))
+        p = mcapture._apply(cfg, box, cid, item)
+        self.assertEqual(p.parent, am)
+        text = p.read_text(encoding="utf-8")
+        self.assertIn("  project: alpha\n", text)
+        self.assertEqual(mindex._doc(cfg, p)["project"], "alpha")
 
 
 class TestOptionalModules(Env):
