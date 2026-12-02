@@ -531,11 +531,33 @@ def release(fh):
     # POSIX: flock is released when the file is closed
 
 
+def regular_source(path, flags):
+    """B19: what to hand to open() for `path` only when it is a regular file. POSIX: a descriptor from os.open(path,
+    flags | O_NONBLOCK | O_NOCTTY) that fstat says is a regular file, else it is closed and OSError is raised (a FIFO
+    put in place of a state file, a lock file or a note would otherwise block the open until its other end appears;
+    a device or a folder is refused too). Windows: the path itself, for a plain open (its file system has no FIFOs).
+    The caller passes the descriptor straight to open() with a constant mode and encoding; open() then owns it (it is
+    never closed twice)."""
+    if os.name == "nt":
+        return str(path)
+    import stat
+    fd = os.open(str(path), flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0), 0o666)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            import errno
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 @contextlib.contextmanager
 def lock(path, blocking=True, timeout=None):
     """Lock a sidecar file: yields True when held; False when non-blocking (or still held after `timeout`
-    seconds). Blocking with no timeout waits as long as it takes."""
-    fh = open(path, "w", encoding="utf-8", newline="")
+    seconds). Blocking with no timeout waits as long as it takes. The lock file must be a regular file (or not exist
+    yet): anything else, such as a FIFO, raises OSError at once (B19)."""
+    fh = open(regular_source(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "w", encoding="utf-8", newline="")
     try:
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:

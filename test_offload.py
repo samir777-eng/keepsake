@@ -568,6 +568,7 @@ ConvertTo-Json -Depth 4 -InputObject @($out)
 
     # I4: a path with spaces in a note is not "missing" when it is offloaded
     def test_missing_paths_with_spaces(self):
+        p = mock.patch.object(mind, "_is_mac", return_value=True); p.start(); self.addCleanup(p.stop)  # B19: a Mac path
         dest = self.tar("Fairlight-Sound-Library")
         self.add("~/Movies/Fairlight Sound Library", dest, tar_root="~")
         text = "Sounds in ~/Movies/Fairlight Sound Library/drums and /Users/nobody-here/gone/x."

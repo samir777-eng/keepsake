@@ -53,6 +53,10 @@ def connect(path, busy_ms=2000):
     is (`mind migrate` upgrades it, with a backup); a newer or unreadable one is opened without any schema write."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mstate.sqlite_files_ok(path)  # B19: never wait on a FIFO in the index's place or beside it
+    except OSError:
+        raise sqlite3.OperationalError(f"{path.name} or a file beside it is not a regular file") from None
     db = sqlite3.connect(str(path), timeout=busy_ms / 1000)
     db.executescript("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;")
     try:
@@ -73,7 +77,7 @@ def default_db(cfg, busy_ms=2000):
 
 
 def _doc(cfg, f):
-    text = f.read_text(errors="replace", encoding="utf-8")
+    text = mstate.read_text(f, encoding="utf-8", errors="replace")
     fm = mind.frontmatter_all(text)
     b = mind._fm_bounds(text)
     body = text[b[1]:].split("\n", 1)[-1] if b else text
@@ -806,7 +810,7 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
             for h in keep:
                 if h["path"] not in texts:
                     try:
-                        texts[h["path"]] = Path(h["path"]).read_text(errors="replace", encoding="utf-8")
+                        texts[h["path"]] = mstate.read_text(h["path"], encoding="utf-8", errors="replace")
                     except OSError:
                         texts[h["path"]] = None
             return [h for h in keep if not mind.INJECTION.search(f"{h['name']} {summary(h)}")]
@@ -817,7 +821,7 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         shown, used, spent_logged = set(), 0, False
         if state_file:
             try:
-                st = json.loads(state_file.read_text(encoding="utf-8"))
+                st = json.loads(mstate.read_text(state_file, encoding="utf-8"))  # B19: never blocks on a FIFO
                 st = {"shown": st} if isinstance(st, list) else st  # older state files: a plain list of paths
                 shown, used = set(st.get("shown", [])), int(st.get("tokens", 0))
                 spent_logged = bool(st.get("budget_logged"))
@@ -939,7 +943,8 @@ def project_card(cfg, cwd):
                 if label == "HANDOFF":
                     lines.append(f"Opening line: {esc(mind._clean(mind._summary_line(f)))}")
         notes = mind.project_notes(cfg, name)
-        due = [m.split()[0] for lv, m in mind._content_checks(cfg) if "last verified" in m and any(m.startswith(n.name) for n in notes)]
+        view = mapproved.View(cfg)  # B19 R3 M1: matched by path; a waiting note by held_name's rule (the hook's output)
+        due = [esc(mstate.held_name(f) if view.waiting(f) else f.name) for f in mind.due_notes(cfg, notes)]
         lines.append(f"Memory: {len(notes)} notes" + (f"; due for re-verify: {', '.join(due[:4])}" if due else "") +
                      f". Full context: `mind brief {esc(name)}`")
         lines.append("</project-card>")
@@ -962,7 +967,12 @@ def recall_status(cfg, timeout=1.0):
     model = mconfig.read_clean().get("embed_model")
     nvec = n_kw = age = tried = None
     p = mind.index_path(cfg)
-    if p.exists():
+    try:
+        mstate.sqlite_files_ok(p)  # B19: a FIFO there or beside it: no counts, never a wait
+        ok = p.exists()
+    except OSError:
+        ok = False
+    if ok:
         try:
             db = sqlite3.connect(f"file:{urllib.parse.quote(str(p))}?mode=ro", uri=True, timeout=1)
             try:
@@ -1023,10 +1033,10 @@ def rule_notes(cfg, state_dir=None):
     mute, out = mstate.muted(state_dir), []
     approval = mapproved.View(cfg, state_dir)
     for f in sorted(cfg.global_memory.glob("*.md")):
-        if f.name == "MEMORY.md" or str(f) in mute or approval.held(f):  # held: written outside keepsake (B6c)
+        if f.name == "MEMORY.md" or str(f) in mute or not mind._not_special(f) or approval.held(f):  # held: B6c
             continue
         try:
-            text = f.read_text(errors="replace", encoding="utf-8")
+            text = mstate.read_text(f, encoding="utf-8", errors="replace")  # B19: a FIFO raises instead of blocking
         except OSError:
             continue
         fm = mind.frontmatter_all(text)
@@ -1114,7 +1124,7 @@ def _agent_rule_exists(cwd):
             pass
     for f in files:
         try:
-            perms = json.loads(f.read_text(encoding="utf-8")).get("permissions", {})
+            perms = json.loads(mstate.read_text(f, encoding="utf-8")).get("permissions", {})  # B19: never a FIFO
         except (OSError, ValueError, AttributeError):
             continue
         for kind in ("ask", "deny"):

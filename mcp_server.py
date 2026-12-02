@@ -282,6 +282,10 @@ def open_index(cfg):
     p = mind.index_path(cfg)
     if not Path(p).is_file():
         raise ToolError(f"no memory index yet at {mind._tilde(p)}: run `mind index` once")
+    try:
+        mstate.sqlite_files_ok(p)  # B19: never wait on a FIFO beside the index
+    except OSError:
+        raise ToolError("a file beside the memory index is not a regular file; see `mind doctor`") from None
     db = sqlite3.connect(index_uri(p), uri=True, timeout=1)
     try:
         db.execute("PRAGMA query_only=ON")

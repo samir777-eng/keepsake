@@ -656,6 +656,30 @@ class TestVerifyAtRead(Base):  # B11: verify-at-read against the files a note ci
             with mock.patch.object(mind, "_is_linux", return_value=True):
                 self.assertEqual(mind.check_cited("/home/u/b17-gone/x.txt", since=0, offload=[])[0]["state"], "missing")
 
+    def test_mac_roots_are_checked_only_on_macos(self):  # B19: a Mac path in a note read on Linux/Windows
+        t = "/Users/u/b19-nobody/gone.txt, ~/b19-nobody-gone.txt, /Library/b19-nobody/x.plist and /Applications/B19Nope.app"
+        off = mind.check_cited(t, since=0, mac=False, offload=[])
+        self.assertEqual([(c["path"], c["state"]) for c in off],
+                         [("/Users/u/b19-nobody/gone.txt", "unchecked"), ("~/b19-nobody-gone.txt", "missing"),
+                          ("/Library/b19-nobody/x.plist", "unchecked"), ("/Applications/B19Nope.app", "unchecked")])
+        on = mind.check_cited(t, since=0, mac=True, offload=[])
+        self.assertEqual([(c["path"], c["state"]) for c in on],
+                         [("/Users/u/b19-nobody/gone.txt", "missing"), ("~/b19-nobody-gone.txt", "missing"),
+                          ("/Library/b19-nobody/x.plist", "missing"), ("/Applications/B19Nope.app", "missing")])
+        self.assertEqual(mind.check_cited("/Volumes/b19-no-such-drive/a.txt", since=0, mac=False, offload=[])[0]["state"],
+                         "unchecked")
+        items = [{"orig": "/Users/u/b19-nobody", "dest": "/Volumes/b19-no-such-drive/A.tar", "kind": "tar", "volume": None}]
+        self.assertEqual(mind.check_cited("/Users/u/b19-nobody/gone.txt", since=0, mac=False, offload=items)[0]["state"],
+                         "unchecked")  # off macOS a Mac path is never looked up, not even in the offload registry
+        with mock.patch.object(mind, "_is_mac", return_value=False):  # the default follows the platform
+            self.assertEqual(mind.check_cited("/Users/u/b19-nobody/gone.txt", since=0, offload=[])[0]["state"], "unchecked")
+        with mock.patch.object(mind, "_is_mac", return_value=True):
+            self.assertEqual(mind.check_cited("/Users/u/b19-nobody/gone.txt", since=0, offload=[])[0]["state"], "missing")
+        self.assertEqual(mind._is_mac(), sys.platform == "darwin")
+        self.assertEqual(mind._PATH_LINUX.pattern,  # extraction (slots) is unchanged, byte for byte
+                         r"(?<![\w/.~-])(~/[^\s`'\"()<>\[\]{},;|*$…]+|/(?:Users|Volumes|Library|Applications)/"
+                         r"[^\s`'\"()<>\[\]{},;|*$…]+|(?<!:)/home/[^\s`'\"()<>\[\]{},;|*$…]+)")
+
     def test_at_most_five_per_note(self):
         t = " ".join(f"`src/f{i}.py`" for i in range(8))
         self.assertEqual([p for _, p in mind.cited_files(t)], [f"src/f{i}.py" for i in range(5)])

@@ -23,6 +23,8 @@ import hashlib, json, os, tempfile, time
 from contextlib import contextmanager
 from pathlib import Path
 
+import mstate  # B19: its FIFO-safe readers
+
 CURRENT = 1
 FILE = "approved.json"
 LABEL = "waiting for your approval"  # CLI label (the owner reads it)
@@ -48,7 +50,7 @@ def baseline_marker(state_dir=None):
     bak = path(state_dir).with_name(FILE + ".bak")
     if bak.exists():
         try:
-            return _parse(bak.read_text(encoding="utf-8")).baseline or "an earlier day (approved.json.bak exists)"
+            return _parse(mstate.read_text(bak, encoding="utf-8")).baseline or "an earlier day (approved.json.bak exists)"
         except (OSError, UnicodeDecodeError):
             return "an earlier day (approved.json.bak exists)"
     return None
@@ -67,7 +69,7 @@ def heal_marker(state_dir=None):
 
 def _schema_marker(state_dir=None):
     try:
-        data = json.loads((path(state_dir).with_name("schema.json")).read_text(encoding="utf-8"))
+        data = json.loads(mstate.read_text(path(state_dir).with_name("schema.json"), encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         return None
     v = data.get(MARKER_KEY) if isinstance(data, dict) else None
@@ -78,7 +80,7 @@ def _set_marker(day, state_dir=None):
     import mstate
     m = path(state_dir).with_name("schema.json")
     try:
-        data = json.loads(m.read_text(encoding="utf-8"))
+        data = json.loads(mstate.read_text(m, encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         data = {}
     if not isinstance(data, dict):
@@ -144,7 +146,7 @@ def load(state_dir=None):
     led = _load(state_dir)
     if led.status in BROKEN:
         try:
-            bak = _parse(path(state_dir).with_name(FILE + ".bak").read_text(encoding="utf-8"))
+            bak = _parse(mstate.read_text(path(state_dir).with_name(FILE + ".bak"), encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             bak = None
         if bak is not None and bak.status == "ok":
@@ -155,7 +157,7 @@ def load(state_dir=None):
 def _load(state_dir=None):
     p = path(state_dir)
     try:
-        raw = p.read_text(encoding="utf-8")
+        raw = mstate.read_text(p, encoding="utf-8")
     except FileNotFoundError:
         day = baseline_marker(state_dir)
         if day:
@@ -168,7 +170,7 @@ def _load(state_dir=None):
 
 def _read(p):
     try:
-        return Path(p).read_bytes()
+        return mstate.read_bytes(p)
     except OSError:
         return None
 
@@ -448,7 +450,9 @@ def previous_text(cfg, p, want, limit=40):
     return None
 
 
-def doctor_issues(cfg, state_dir=None):
+def doctor_issues(cfg, state_dir=None, cleaned=None):
+    """`cleaned` (None: inside Claude Code, mind._in_claude_code): waiting notes named by held_name's rule; else by
+    their raw file stems, as before (the owner's own terminal)."""
     v = View(cfg, state_dir)
     led = v.ledger
     if led.status == "fallback":
@@ -465,6 +469,10 @@ def doctor_issues(cfg, state_dir=None):
     w = waiting_list(cfg, view=v)
     if not w:
         return []
-    names = ", ".join(Path(x["path"]).stem for x in w[:5]) + (f" +{len(w) - 5} more" if len(w) > 5 else "")
+    if cleaned is None:
+        import mind
+        cleaned = mind._in_claude_code()
+    shown = mstate.held_name if cleaned else (lambda p: Path(p).stem)
+    names = ", ".join(shown(x["path"]) for x in w[:5]) + (f" +{len(w) - 5} more" if len(w) > 5 else "")
     return [("info", f"{len(w)} note(s) wait for your approval (written outside keepsake): {names}; "
                      "approve on the review page (`mind serve`) or type `memory approve N`")]

@@ -133,7 +133,8 @@ def inbox_writable_version(path, data):
 
 def _read_json(path):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        import mstate
+        return json.loads(mstate.read_text(path, encoding="utf-8"))  # B19: a FIFO is unreadable, never waited on
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -296,6 +297,11 @@ def _version_of(store, path, state_dir=None):
         if not path.exists():
             return None
         try:
+            import mstate
+            mstate.sqlite_files_ok(path)  # B19: sqlite's open would block on a FIFO there or beside it
+        except OSError:
+            raise Unreadable("not a regular file") from None
+        try:
             db = sqlite3.connect(f"file:{urllib.parse.quote(str(path))}?mode=ro", uri=True, timeout=2)
             try:
                 return index_version(db)
@@ -357,6 +363,8 @@ def _run_steps(store, db, v):
 
 
 def _migrate_index(path, dry_run, state_dir):
+    import mstate
+    mstate.sqlite_files_ok(path)  # B19: OSError (a failed row) rather than a wait on a FIFO beside the index
     db = sqlite3.connect(str(path), timeout=5, isolation_level=None)
     try:
         v = index_version(db)
@@ -512,8 +520,13 @@ def migrate(cfg=None, dry_run=False, state_dir=None):
                 row["action"] = "newer"; out.append(row); continue
             if before == CURRENT[store]:
                 if store == "approved" and not dry_run:
-                    import mapproved
-                    mapproved.heal_marker(state_dir)  # its date back into schema.json (review B6c-2 I1-bis)
+                    try:
+                        import mapproved
+                        mapproved.heal_marker(state_dir)  # its date back into schema.json (review B6c-2 I1-bis)
+                    except Exception as err:  # as a failing step below: a failed row, the other stores still run
+                        row.update(action="failed", error=f"{type(err).__name__}: {err}")
+                        mstate.log_event("error", f"migrate {store}: marker heal failed: {type(err).__name__}", state_dir)
+                        out.append(row); continue
                 row["action"] = "current"; out.append(row); continue
             if before is None and store not in ("state", "approved"):
                 row["action"] = "missing"; out.append(row); continue
@@ -566,7 +579,7 @@ def _restore_advice(store, path, found):
     found = [p for p in found if "-vx-" not in Path(p).name]
     b = found[-1] if found else None  # never recommend a copy of an unreadable file (vx)
     if store == "index":  # derived data: rebuilding is always safe
-        out = f"delete {path} (and its -wal/-shm files); `mind index` rebuilds it"
+        out = f"delete {path} (and its -wal/-shm/-journal files); `mind index` rebuilds it"
         return out + (f" (or restore {b} after deleting those)" if b else "")
     if store == "inbox":
         if not b:

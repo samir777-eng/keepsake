@@ -952,6 +952,67 @@ class TestWiring(InboxBase):
         self.assertIn("no controlling terminal", r.stdout + r.stderr)
         self.assertEqual(mcapture.Inbox(self.inbox.path).get(cid)["status"], "pending")
 
+    def help_text(self, platform, *argv):  # B19: CLI help, whitespace-normalised (argparse wraps it)
+        import mind
+        out = io.StringIO()
+        with mock.patch("mplatform.sys.platform", platform), mock.patch("sys.stdout", out), \
+                mock.patch.dict(os.environ, {"COLUMNS": "200"}):
+            with self.assertRaises(SystemExit):
+                mind.main(list(argv) + ["--help"])
+        return " ".join(out.getvalue().split())
+
+    MAC_HELP = ("approve every current note again (your own terminal, after a Mac dialog)",
+                "approve waiting note N (`mind waiting`) after a Mac dialog",
+                "delete a memory note (Mac dialog; undo for 30 days)")
+
+    def test_cli_help_says_dialog_off_macos_and_is_unchanged_on_macos(self):  # B19 item 4
+        mac, linux, win = (self.help_text(p) for p in ("darwin", "linux", "win32"))
+        for h in self.MAC_HELP:
+            self.assertIn(h, mac)
+        for off in (linux, win):
+            self.assertNotIn("Mac", off)
+            self.assertIn("approve every current note again (your own terminal, after a dialog)", off)
+            self.assertIn("approve waiting note N (`mind waiting`) after a dialog", off)
+            self.assertIn("delete a memory note (dialog; undo for 30 days)", off)
+        self.assertIn("approve a tool after a Mac dialog that shows its exact text (your own terminal)",
+                      self.help_text("darwin", "tools"))
+        self.assertIn("approve a tool after a dialog that shows its exact text (your own terminal)",
+                      self.help_text("linux", "tools"))
+
+    def test_serve_says_this_computer_off_macos(self):  # B19 item 4
+        import mserve
+        class Srv:
+            def url(self): return "http://127.0.0.1:9/#t=x"
+            def serve_forever(self): raise KeyboardInterrupt
+            def server_close(self): pass
+        said = {}
+        for platform in ("darwin", "linux", "win32"):
+            out = io.StringIO()
+            with mock.patch("mserve.make_server", lambda cfg, port, **kw: Srv()), \
+                    mock.patch("mserve.server_lang", lambda lang=None: lang), mock.patch("mplatform.sys.platform", platform), \
+                    mock.patch("sys.stdout", out):
+                mserve.main(None, 9, open_browser=False)
+            said[platform] = out.getvalue()
+        self.assertIn("\n(only this Mac can open it; the link works until you stop the server with Ctrl+C)", said["darwin"])
+        for p in ("linux", "win32"):
+            self.assertIn("\n(only this computer can open it; the link works until you stop the server with Ctrl+C)",
+                          said[p])
+
+    def test_edit_cancel_names_the_dialog_by_platform(self):  # B19 item 4
+        note = self.g / "b19-edit.md"
+        old = "---\nname: b19-edit\ndescription: a note to edit\nmetadata:\n  type: project\n---\n\nbody\n"
+        note.write_bytes(old.encode())
+        msgs = {}
+        for platform in ("darwin", "linux"):
+            with mock.patch("mplatform.sys.platform", platform), self.assertRaises(mcapture.NeedsUser) as e:
+                mcapture.edit_note(self.cfg, note, old + "more\n", mcapture.sha(old), confirm=lambda info: False,
+                                   state_dir=self.state)
+            msgs[platform] = str(e.exception)
+        self.assertTrue(msgs["darwin"].endswith("did not click Save in the Mac dialog"), msgs["darwin"])
+        self.assertTrue(msgs["linux"].endswith("did not click Save in the dialog"), msgs["linux"])
+        self.assertNotIn("Mac", msgs["linux"])
+        self.assertEqual(note.read_text(encoding="utf-8"), old)
+
     def test_secret_advice_names_the_os_store(self):
         import mind
         secret = "token: ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"

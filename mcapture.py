@@ -486,7 +486,8 @@ class Inbox:
 
     def _raw(self):
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
+            import mstate
+            return json.loads(mstate.read_text(self.path, encoding="utf-8"))  # B19: never waits on a FIFO
         except (OSError, ValueError, RecursionError):
             return None
 
@@ -615,7 +616,8 @@ def render(cfg, inbox):
 
 def _load_state(p):
     try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
+        import mstate
+        return json.loads(mstate.read_text(p, encoding="utf-8"))  # B19: never waits on a FIFO
     except (OSError, ValueError):
         return {}
 
@@ -1228,13 +1230,13 @@ def approve(cfg, path, confirm=None, base=None, state_dir=None, lock_timeout=Non
     import mapproved, mstate
     p = Path(path)
     if not is_memory_note(cfg, p) or p.is_symlink() or not p.is_file():
-        raise ValueError(f"{p.name} is not a memory note")
+        raise ValueError(f"{p.name if mstate.held_name(p) == p.stem else 'a note'} is not a memory note")  # B19 R4
     view = mapproved.View(cfg, state_dir)
     if view.ledger.status != "ok":
         raise ValueError(f"the approval ledger is {view.ledger.error or 'not created yet'}; nothing approved (`mind doctor`)")
-    data = p.read_bytes()
+    data = mstate.read_bytes(p)  # B19: never waits on a FIFO swapped in after the check above
     if not view.waiting(p):
-        raise ValueError(f"{p.stem} does not wait for approval")
+        raise ValueError(f"{mstate.held_name(p)} does not wait for approval")  # B19 R2: hook output, plain names only
     if base is not None and not hmac.compare_digest(mapproved.digest(data), str(base)):
         raise ValueError("the note changed since the page showed it; reload and look again")
     kind = "changed" if mapproved.key(p) in view.ledger.notes else "new"
@@ -1245,13 +1247,13 @@ def approve(cfg, path, confirm=None, base=None, state_dir=None, lock_timeout=Non
             raise Busy("another approval dialog is open")
         title = "Approve " + (re.sub(r"[^A-Za-z0-9._-]", "_", p.stem)[:50] or "memory note")  # M7b: names the note
         if not (confirm(info) if confirm else mac_confirm(info, msg, "Approve", title=title)):
-            raise NeedsUser(f"{p.stem} not approved: {_who()} did not click Approve in the {_dialog()}{_why()}")
+            raise NeedsUser(f"{mstate.held_name(p)} not approved: {_who()} did not click Approve in the {_dialog()}{_why()}")
         try:
-            now = p.read_bytes()
+            now = mstate.read_bytes(p)  # B19: a FIFO swapped in while the dialog was open is "changed", never waited on
         except OSError:
             now = None
         if now != data:
-            raise ValueError(f"{p.stem} changed while the dialog was open; not approved (look again first)")
+            raise ValueError(f"{mstate.held_name(p)} changed while the dialog was open; not approved (look again first)")
         if not mapproved.approve_bytes(p, data, state_dir):
             raise ValueError("the approval ledger could not be written; nothing approved (`mind doctor`)")
     _record("approve", [{"path": str(p), "sha": mapproved.digest(data), "kind": kind}], state_dir)
@@ -1359,9 +1361,12 @@ def prompt_approve(cfg, prompt, confirm=None):
         return "mind memory: another approval dialog is open; nothing done, try again in a minute"
     except NeedsUser as err:
         return f"mind memory: #{n} not approved ({err})"
-    except (ValueError, SystemExit, OSError) as err:
+    except OSError as err:  # its text names the note's full path: the hook output names only the error's type
+        return f"mind memory: #{n} not approved: {type(err).__name__}"
+    except (ValueError, SystemExit) as err:
         return f"mind memory: #{n} not approved: {err}"
-    return f"mind memory ({_whos()} typed decision): #{n} {p.stem} approved; keepsake uses it again"
+    import mstate
+    return f"mind memory ({_whos()} typed decision): #{n} {mstate.held_name(p)} approved; keepsake uses it again"
 
 
 # ------------------------------------------------------------------ forgetting (human-only delete, 30-day undo)
@@ -1724,7 +1729,8 @@ def edit_diff(old, new, limit=DIALOG_MAX - 120):
 
 def _verified(path):
     try:
-        return mind.frontmatter_all(Path(path).read_text(errors="replace", encoding="utf-8")).get("metadata.verified") or None
+        import mstate  # B19: a FIFO is unreadable (None), never waited on
+        return mind.frontmatter_all(mstate.read_text(path, encoding="utf-8", errors="replace")).get("metadata.verified") or None
     except OSError:
         return None
 
@@ -1761,7 +1767,8 @@ def _prune_messages(f, now=None):
     cutoff = (now or time.time()) - UNDO_DAYS * 86400
     for path in (f, f.with_name(f.name + ".1")):
         try:
-            lines = path.read_text(errors="replace", encoding="utf-8").splitlines()
+            import mstate
+            lines = mstate.read_text(path, encoding="utf-8", errors="replace").splitlines()  # B19: never a FIFO
         except OSError:
             continue
         out, changed = [], False
@@ -1799,7 +1806,8 @@ def decisions(state_dir=None, days=UNDO_DAYS):
     recs = []
     for name in (f.name + ".1", f.name):
         try:
-            lines = (f.parent / name).read_text(errors="replace", encoding="utf-8").splitlines()
+            import mstate
+            lines = mstate.read_text(f.parent / name, encoding="utf-8", errors="replace").splitlines()  # B19
         except OSError:
             continue
         for line in lines:
@@ -2061,7 +2069,7 @@ def edit_note(cfg, path, text, base, confirm=None, state_dir=None):
     info = {"path": str(p), "name": p.stem, "diff": diff}
     msg = f"Save your edit to the memory note {p.stem} ({_project_of(cfg, p)})?\n\n{diff}"
     if not (confirm(info) if confirm else mac_confirm(info, msg, "Save")):
-        raise NeedsUser(f"{p.name} not changed: {_who()} did not click Save in the Mac dialog")
+        raise NeedsUser(f"{p.name} not changed: {_who()} did not click Save in the {_dialog()}")
     if getattr(cfg, "backup", None):
         try:
             mind.commit_backup(cfg, [])  # the version being replaced is committed to the private backup first

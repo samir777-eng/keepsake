@@ -27,15 +27,61 @@ def _append(path, line, cap=LOG_MAX):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         _rotate(path, cap)
-        with open(path, "a", encoding="utf-8", newline="") as f:
+        with open_append(path) as f:
             f.write(line.rstrip("\n") + "\n")
     except OSError:
         pass
 
 
+def read_bytes(path):
+    """Path.read_bytes for a regular file only (B19: never blocks on a FIFO; OSError for anything else)."""
+    import mplatform
+    with open(mplatform.regular_source(path, os.O_RDONLY), "rb") as f:
+        return f.read()
+
+
+def read_text(path, encoding="utf-8", errors=None):
+    """Path.read_text(encoding, errors) for a regular file only (same newline handling; B19: never blocks on a FIFO).
+    The encoding is looked up before the file is opened, so open() cannot fail on it after taking the descriptor."""
+    import codecs, mplatform
+    codecs.lookup(encoding)
+    with open(mplatform.regular_source(path, os.O_RDONLY), "r", encoding=encoding, errors=errors) as f:
+        return f.read()
+
+
+def not_special(path):
+    """B19: raise OSError when `path` exists and is not a regular file (a FIFO, device or folder), before a library that
+    opens it itself (sqlite) could block on it. Nothing when it is missing or regular; Windows: nothing (no FIFOs)."""
+    if os.name == "nt":
+        return
+    import stat
+    try:
+        mode = os.stat(str(path)).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise OSError(22, "not a regular file", str(path))
+
+
+def sqlite_files_ok(path):
+    """B19 R5: raise OSError when the SQLite file `path` or one of the files SQLite opens beside it (-wal, -shm,
+    -journal) exists and is not a regular file, before sqlite3.connect could block on a FIFO there."""
+    for base in dict.fromkeys((str(path), os.path.realpath(str(path)))):  # R6: SQLite opens them beside a link's target
+        for p in (base, base + "-wal", base + "-shm", base + "-journal"):
+            not_special(p)
+
+
+def open_append(path, errors=None):
+    """open(path, "a", encoding="utf-8", newline="") for a regular file only (created when missing): a FIFO, device
+    or folder raises OSError at once instead of blocking the hook (B19)."""
+    import mplatform
+    return open(mplatform.regular_source(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT), "a", encoding="utf-8",
+                errors=errors, newline="")
+
+
 def _read_json(path, default):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(read_text(path, encoding="utf-8"))
     except (OSError, ValueError):
         return default
 
@@ -89,7 +135,7 @@ def recent_events(hours=24, state_dir=None):
     out = []
     for name in ("mind.log.1", "mind.log"):
         try:
-            lines = (root(state_dir) / name).read_text(errors="replace", encoding="utf-8").splitlines()
+            lines = read_text(root(state_dir) / name, encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -105,7 +151,7 @@ def hooks_err(state_dir=None, hours=24):
     try:
         if p.stat().st_size == 0 or time.time() - p.stat().st_mtime > hours * 3600:
             return []
-        return [l for l in p.read_text(errors="replace", encoding="utf-8").splitlines() if l.strip()][-5:]
+        return [l for l in read_text(p, encoding="utf-8", errors="replace").splitlines() if l.strip()][-5:]
     except OSError:
         return []
 
@@ -114,7 +160,7 @@ def trim_hooks_err(state_dir=None, cap=LOG_MAX, keep=200_000):
     p = root(state_dir) / "hooks.err"
     try:
         if p.stat().st_size > cap:
-            data = p.read_bytes()[-keep:]
+            data = read_bytes(p)[-keep:]
             p.write_bytes(data[data.find(b"\n") + 1:])
     except OSError:
         pass
@@ -182,7 +228,7 @@ def injections(days=None, state_dir=None):
     out = []
     for name in ("injections.jsonl.1", "injections.jsonl"):
         try:
-            lines = (root(state_dir) / name).read_text(errors="replace", encoding="utf-8").splitlines()
+            lines = read_text(root(state_dir) / name, encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -218,13 +264,21 @@ def held_name(path):
     return "a note" if mind.INJECTION.search(re.sub(r"[._-]+", " ", stem)) else stem
 
 
+def tool_shown(path):
+    """B19 R1 M3: a tools receipt's "tool:<name>" as the tool's name when it passes the tools registry's name rule,
+    else "a tool"."""
+    import mtools
+    name = str(path or "").split(":", 1)[-1]
+    return name if mtools.NAME_RE.fullmatch(name) else "a tool"
+
+
 def explain(rec):
     """One plain sentence per note of a receipt."""
     out = []
     for n in rec.get("notes", []):
-        name = Path(n.get("path", "")).stem
+        name = held_name(n.get("path"))  # B19: a plain, harmless stem, else "a note" (tools/offload: their own wording)
         if rec.get("hook") == "tools":  # B13: the path is "tool:<name>"
-            out.append(f"{str(n.get('path', '')).split(':', 1)[-1]}: an in-house tool the user approved (tools "
+            out.append(f"{tool_shown(n.get('path'))}: an in-house tool the user approved (tools "
                        "registry, `mind tools list`); every session and subagent gets the list.")
             continue
         if rec.get("hook") == "offload":  # B16: the path is "offload:<original>"
@@ -388,7 +442,7 @@ def _pauses(state_dir=None, log=True):
     if not f.exists():
         return []
     try:
-        items = json.loads(f.read_text(encoding="utf-8"))
+        items = json.loads(read_text(f, encoding="utf-8"))
     except (OSError, ValueError):
         items = None
     if not (isinstance(items, list) and all(isinstance(p, dict) and p.get("scope") in PAUSE_SCOPES

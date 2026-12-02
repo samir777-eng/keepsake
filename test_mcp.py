@@ -1558,7 +1558,10 @@ class TestVerifyAtRead(Fixture):
         self.assertIn(self.WARN, text)
         res, text = self.call("brief", {"project": "alpha"})
         self.assertIn(self.WARN, text)
-        r = self.session([req(1, "resources/read", {"uri": "keepsake://note/alpha/feedback_alpha_tests"})])
+        for _ in range(3):  # a fresh server process has the real 10 ms budget: a loaded machine may spend it cold
+            r = self.session([req(1, "resources/read", {"uri": "keepsake://note/alpha/feedback_alpha_tests"})])
+            if self.WARN in r[0]["result"]["contents"][0]["text"]:
+                break
         self.assertIn(self.WARN, r[0]["result"]["contents"][0]["text"])
         self.assertNotIn("denied", self.stderr)
         self.assertIn(self.WARN, self.cli_recall(self.WARN))

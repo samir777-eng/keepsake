@@ -911,6 +911,7 @@ class TestServerMemories(ServerBase):
         self.assertEqual(self.notes()["hygrolog-probe-layout"]["missing"], ["~/no-such-dir-b12/cam.conf"])
 
     def test_list_has_ids_flags_and_no_outside_paths(self):
+        p = mock.patch.object(mind, "_is_mac", return_value=True); p.start(); self.addCleanup(p.stop)  # B19: a Mac path
         p = self.g / "hygrolog-probe-layout.md"
         p.write_bytes((p.read_text(encoding="utf-8") + "\nConfig in /Users/nobody-here/rig.conf\n").encode())
         mstate.mute(self.cfg, "rota-clock-convention")

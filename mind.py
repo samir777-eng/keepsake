@@ -545,7 +545,10 @@ def set_meta(path, kv):
     if path.is_symlink():
         return False
     st = path.stat()
-    data = path.read_bytes()
+    if not stat.S_ISREG(st.st_mode):  # B19: a FIFO, device or folder is an odd file: skipped, never waited on
+        return False
+    import mstate
+    data = mstate.read_bytes(path)
     if not data.startswith(b"---\n"):
         return False
     try:
@@ -605,10 +608,19 @@ def carry_approval(path, old, new):
         mstate.log_error("approval carry", err)
 
 
+def _not_special(f):
+    """B19: False for a FIFO, device or folder named *.md (reading it could block a hook); a regular file, a link to
+    one, and a dangling link (reported as before) pass."""
+    try:
+        return stat.S_ISREG(os.stat(f).st_mode)
+    except (OSError, ValueError):
+        return True
+
+
 def memory_files(cfg):
     for d in memory_dirs(cfg):
         for f in sorted(d.glob("*.md")):
-            if f.name != "MEMORY.md":
+            if f.name != "MEMORY.md" and _not_special(f):
                 yield f
 
 
@@ -743,8 +755,9 @@ def _read_strict(path):
     if not path.exists():
         return "", None
     st = path.stat()
+    import mstate
     try:
-        return path.read_bytes().decode("utf-8"), (st.st_mtime_ns, st.st_size)
+        return mstate.read_bytes(path).decode("utf-8"), (st.st_mtime_ns, st.st_size)  # B19: OSError for a FIFO
     except UnicodeDecodeError:
         return None, None
 
@@ -789,11 +802,11 @@ def project_notes(cfg, name):
     """Memory notes about a project: its own memory dir + global notes whose filename names it."""
     pdir = next((d for d in project_memory_dirs(cfg)
                  if _norm(project_name(d.parent.name, cfg.home_slug, cfg.roots)) == _norm(name)), None)
-    notes = sorted(f for f in pdir.glob("*.md") if f.name != "MEMORY.md") if pdir else []
+    notes = sorted(f for f in pdir.glob("*.md") if f.name != "MEMORY.md" and _not_special(f)) if pdir else []
     if cfg.global_memory.is_dir():
         w = _word_re(name)
         notes += sorted(f for f in cfg.global_memory.glob("*.md")
-                        if f.name != "MEMORY.md" and w.search(_norm(f.stem)))
+                        if f.name != "MEMORY.md" and w.search(_norm(f.stem)) and _not_special(f))
     return notes
 
 
@@ -1073,7 +1086,7 @@ def session_start_lines(cfg, payload):
             ": notes written outside keepsake are not held")) \
             if led.status in mapproved.BROKEN + ("fallback",) else ""
         import mmiss
-        out.append(hook_line(doctor(cfg, health=False), review_due(cfg), len(box.pending()),
+        out.append(hook_line(doctor(cfg, health=False, cleaned=True), review_due(cfg), len(box.pending()),
                              len(mapproved.waiting_list(cfg)), broken, mmiss.week_count()))
     except Exception as err:
         mstate.log_error("session-start line", err)
@@ -1110,18 +1123,21 @@ def commit_backup(cfg, changes):
     for d in memory_dirs(cfg):
         folder = d.parent.name if d.parent.parent == cfg.projects else "autoMemoryDirectory"
         for f in d.glob("*.md"):
-            want[Path("memory") / folder / f.name] = f
+            if _not_special(f):  # B19: a FIFO named *.md is never read
+                want[Path("memory") / folder / f.name] = f
     j = journal_dir(cfg)
     if j:
         for f in j.glob("*.md"):
-            want[Path("remember") / f.name] = f
+            if _not_special(f):
+                want[Path("remember") / f.name] = f
     lock = b / ".git/index.lock"
     if lock.exists() and time.time() - lock.stat().st_mtime > 60:
         lock.unlink()  # left by a killed run; git would refuse forever otherwise
     for rel, src in want.items():
         dst = b / rel
         try:
-            data = src.read_bytes()
+            import mstate
+            data = mstate.read_bytes(src)  # B19: a regular file only (a FIFO raises instead of blocking)
         except FileNotFoundError:
             continue  # deleted mid-run; next sync mirrors the deletion
         if not dst.exists() or dst.read_bytes() != data:
@@ -1148,7 +1164,8 @@ def commit_backup(cfg, changes):
 def _log(cfg, msg):
     try:
         cfg.home_dir.mkdir(parents=True, exist_ok=True)
-        with open(cfg.home_dir / LOG, "a", encoding="utf-8", newline="") as f:
+        import mstate
+        with mstate.open_append(cfg.home_dir / LOG) as f:  # B19: a FIFO raises instead of blocking
             f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {msg}\n")
     except OSError:
         pass
@@ -1222,7 +1239,7 @@ def _sync_locked(cfg, quiet, changes, v):
     return changes
 
 
-def doctor(cfg, health=True):
+def doctor(cfg, health=True, cleaned=None):
     import mconfig
     issues = [("warn", f"config: '{k}' in {mconfig.config_path()} is invalid; the default is used (`mind config --show`)")
               for k in mconfig.problems()]
@@ -1230,7 +1247,7 @@ def doctor(cfg, health=True):
     issues += mversion.doctor_issues(cfg)
     try:
         import mapproved
-        issues += mapproved.doctor_issues(cfg)
+        issues += mapproved.doctor_issues(cfg, cleaned=cleaned)
     except Exception as err:
         issues.append(("warn", f"approval ledger check failed ({type(err).__name__})"))
     try:
@@ -1245,7 +1262,11 @@ def doctor(cfg, health=True):
             issues.append(("info", "recall runs on keywords only (no embedding model configured); that works well. "
                                    "`mind init` shows how to add recall by meaning with Ollama"))
     idx = cfg.global_memory / "MEMORY.md"
-    index_text = idx.read_text(errors="ignore", encoding="utf-8") if idx.exists() else ""
+    import mstate
+    try:
+        index_text = mstate.read_text(idx, encoding="utf-8", errors="ignore") if idx.exists() else ""
+    except OSError:  # B19: a FIFO (or a folder) is read as missing, never waited on
+        index_text = ""
     lines = index_text.splitlines()
     if len(lines) > INDEX_MAX_LINES * 0.75 or len(index_text.encode()) > INDEX_MAX_BYTES * 0.8:
         issues.append(("warn", f"MEMORY.md is {len(lines)} lines / {len(index_text.encode())} bytes; load cap is {INDEX_MAX_LINES} lines / {INDEX_MAX_BYTES} bytes, trim it"))
@@ -1256,32 +1277,37 @@ def doctor(cfg, health=True):
     for target in sorted(linked):
         if not (cfg.global_memory / target).exists():
             issues.append(("error", f"MEMORY.md links {target}, which does not exist"))
+    waiting = _waiting_namer(cfg, cleaned)  # B19 R3 I3: inside Claude Code a waiting note is named, never by its path
     for f in memory_files(cfg):
-        fm = _frontmatter(f.read_text(errors="ignore", encoding="utf-8"))
+        fm = _frontmatter(mstate.read_text(f, encoding="utf-8", errors="ignore"))
         if not fm.get("name") or not fm.get("description"):
-            issues.append(("error", f"{f} has no name/description frontmatter"))
+            issues.append(("error", f"{waiting(f) or f} has no name/description frontmatter"))
         if f.parent == cfg.global_memory and f.name not in linked:
-            issues.append(("warn", f"{f.name} not indexed in MEMORY.md"))
+            issues.append(("warn", f"{waiting(f) or f.name} not indexed in MEMORY.md"))
     log = cfg.home_dir / LOG
-    if log.exists():
+    try:
+        log_text = mstate.read_text(log, encoding="utf-8", errors="replace") if log.exists() else ""
+    except OSError:  # B19: a FIFO is read as missing, never waited on
+        log_text = ""
+    if log_text:
         cutoff = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 86400))
-        recent = [l for l in log.read_text(errors="replace", encoding="utf-8").splitlines() if l[:16] >= cutoff][-5:]
+        recent = [l for l in log_text.splitlines() if l[:16] >= cutoff][-5:]
         if recent:
             issues.append(("warn", f"sync errors in {log} (clear it once fixed); latest: " + " | ".join(recent)))
     if cfg.vault and not mplatform.symlinks_supported(cfg.vault):
         issues.append(("warn", "vault: " + mplatform.SYMLINK_HELP))
     skipped = skipped_files(cfg)
     for f, why in skipped[:5]:
-        issues.append(("info", f"skipped by search and brief (and the MCP server's recall): {_tilde(f)} ({why})"))
+        issues.append(("info", f"skipped by search and brief (and the MCP server's recall): {waiting(f) or _tilde(f)} ({why})"))
     if len(skipped) > 5:
         issues.append(("info", f"skipped by search and brief (and the MCP server's recall): +{len(skipped) - 5} more"))
-    issues += _content_checks(cfg)
+    issues += _content_checks(cfg, cleaned)
     try:
         import moffload
         issues += moffload.doctor_issues(cfg)
     except Exception as err:
         issues.append(("warn", f"offload registry check failed ({type(err).__name__})"))
-    issues += _index_drift(cfg)
+    issues += _index_drift(cfg, waiting, _in_claude_code() if cleaned is None else cleaned)
     pages = (list((cfg.vault / HUBS).glob("*.md")) + [cfg.vault / "04 - Work/Status Board.md", cfg.vault / "04 - Work/Work Map.md"]
              if cfg.vault else [])
     for page in pages:
@@ -1302,11 +1328,18 @@ def doctor(cfg, health=True):
     return issues
 
 
-def _index_drift(cfg):
-    """Index rows whose file is gone, and memory files the index has never seen (read-only; no index = no check)."""
+def _index_drift(cfg, waiting=None, cleaned=False):
+    """Index rows whose file is gone, and memory files the index has never seen (read-only; no index = no check).
+    `waiting` (_waiting_namer): the shown name of a note waiting for approval (None: its stem, as before); `cleaned`:
+    a gone row's stem by held_name's rule (inside Claude Code)."""
     import sqlite3, urllib.parse
     p = index_path(cfg)
     if not p.exists():
+        return []
+    try:
+        import mstate
+        mstate.sqlite_files_ok(p)  # B19: sqlite's open would block on a FIFO there or beside it
+    except OSError:
         return []
     try:
         db = sqlite3.connect(f"file:{urllib.parse.quote(str(p))}?mode=ro", uri=True, timeout=1)
@@ -1320,9 +1353,12 @@ def _index_drift(cfg):
     out = []
     gone, new = sorted(rows - files), sorted(files - rows)
     if gone:
-        out.append(("warn", f"{len(gone)} index row(s) for notes that no longer exist ({', '.join(Path(x).stem for x in gone[:5])}); run `mind index`"))
+        import mstate
+        names = [mstate.held_name(x) if cleaned else Path(x).stem for x in gone[:5]]
+        out.append(("warn", f"{len(gone)} index row(s) for notes that no longer exist ({', '.join(names)}); run `mind index`"))
     if new:
-        out.append(("warn", f"{len(new)} memory file(s) missing from the index ({', '.join(Path(x).stem for x in new[:5])}); run `mind index`"))
+        names = [(waiting(Path(x)) if waiting else None) or Path(x).stem for x in new[:5]]
+        out.append(("warn", f"{len(new)} memory file(s) missing from the index ({', '.join(names)}); run `mind index`"))
     return out
 
 
@@ -1337,31 +1373,78 @@ def _days_since(date_str):
         return None
 
 
-def _content_checks(cfg):
-    import moffload
+def _waiting_namer(cfg, cleaned=None):
+    """B19: f -> the name to show for a memory note waiting for approval when `cleaned` (None: inside Claude Code,
+    _in_claude_code), by held_name's rule ("a note waiting for approval" for an unsafe stem); None for an approved note,
+    and always None in the owner's own terminal (every line stays exactly as before)."""
+    cleaned = _in_claude_code() if cleaned is None else cleaned
+    if not cleaned:
+        return lambda f: None
+    import mapproved, mstate
+    view = mapproved.View(cfg)
+
+    def name(f):
+        if not view.waiting(f):
+            return None
+        shown = mstate.held_name(f)
+        return "a note waiting for approval" if shown == "a note" else shown
+    return name
+
+
+def due_notes(cfg, files):
+    """B19 R3 M1: the notes among `files` whose metadata.verified is older than VERIFY_DAYS for their type, as paths in
+    memory_files order (the rule of _content_checks' "last verified" line)."""
+    import mstate
+    want, out = {Path(f) for f in files}, []
+    for f in memory_files(cfg):
+        if f not in want:
+            continue
+        try:
+            fm = frontmatter_all(mstate.read_text(f, encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        limit, verified = VERIFY_DAYS.get(note_type(fm)), fm.get("metadata.verified")
+        age = _days_since(verified) if limit and verified else None
+        if age is not None and age > limit:
+            out.append(f)
+    return out
+
+
+def _content_checks(cfg, cleaned=None):
+    """`cleaned` (None: inside Claude Code, _in_claude_code; the SessionStart project card passes True): a note waiting
+    for approval is named by held_name's rule, never by its path, and its missing-path text is left out; otherwise
+    (the owner's own terminal) every line is exactly as before."""
+    import moffload, mstate
     issues, unsourced, offload = [], 0, moffload.load(cfg)
+    waiting_label = _waiting_namer(cfg, cleaned)  # B19 R2 I2-b
     run = time.perf_counter() + 3600  # doctor has no budget; one deadline per run: one listing per folder per run
     scan = list(memory_files(cfg)) + _index_files(cfg)
     for f in scan + [x for _, _, x in handoffs(cfg)] + (sorted(journal_dir(cfg).glob("*.md")) if journal_dir(cfg) else []):
         try:
-            lines = f.read_text(errors="replace", encoding="utf-8").splitlines()
+            lines = mstate.read_text(f, encoding="utf-8", errors="replace").splitlines()  # B19: never a FIFO
         except OSError:
             continue
         is_memory = f in scan
+        where = (waiting_label(f) if is_memory else None) or f
         if is_memory:
             for n, key in yaml_problems("\n".join(lines)):
-                issues.append(("warn", f"{f}:{n} invalid YAML in '{key}' (Obsidian ignores the note's properties); `mind sync` quotes it"))
+                issues.append(("warn", f"{where}:{n} invalid YAML in '{key}' (Obsidian ignores the note's properties); `mind sync` quotes it"))
         for n, line in enumerate(lines, 1):
             kind = secret_kind(line)
             if kind:
                 issues.append(("error" if is_memory else "warn",
-                               f"{f}:{n} has a secret-looking {kind} value; move it to {mplatform.secret_store()} and keep a pointer"))
+                               f"{where}:{n} has a secret-looking {kind} value; move it to {mplatform.secret_store()} and keep a pointer"))
             if is_memory and INJECTION.search(line):
-                issues.append(("warn", f"{f}:{n} looks like an injected instruction; check who wrote it before trusting it"))
+                issues.append(("warn", f"{where}:{n} looks like an injected instruction; check who wrote it before trusting it"))
     for f in memory_files(cfg):
-        text = f.read_text(errors="replace", encoding="utf-8")
+        try:
+            text = mstate.read_text(f, encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # gone or unreadable since the scan above (which skips it the same way)
         fm = frontmatter_all(text)
         kind = note_type(fm)
+        label = waiting_label(f)
+        fname, fstem = (label, label) if label else (f.name, f.stem)
         if not fm.get("metadata.source"):
             unsourced += 1
         limit = VERIFY_DAYS.get(kind)
@@ -1369,14 +1452,16 @@ def _content_checks(cfg):
         if limit and verified:
             age = _days_since(verified)
             if age is not None and age > limit:
-                issues.append(("info", f"{f.name} last verified {verified.strip(chr(39) + chr(34))} ({age} days); re-check it, then `mind verify {f.stem}`"))
+                issues.append(("info", f"{fname} last verified {verified.strip(chr(39) + chr(34))} ({age} days); re-check it, then `mind verify {fstem}`"))
         gone = missing_cited(cfg, f, text, project_name(f.parent.parent.name, cfg.home_slug, cfg.roots), limit=3,
                              deadline=run, offload=offload)
-        if gone:  # B12: B11's cited-path rule (completed paths, patterns and unmounted volumes skipped), no time budget
+        if gone and label:  # B19 R2: a waiting note's path text (from its body) is not repeated
+            issues.append(("info", f"{label} mentions a missing path; update or `mind verify` it"))
+        elif gone:  # B12: B11's cited-path rule (completed paths, patterns and unmounted volumes skipped), no time budget
             issues.append(("info", f"{f.name} mentions a missing path: {', '.join(gone)}; update or `mind verify` it"))
         body_lines = text.count("\n")
         if kind == "project" and (body_lines > 60 or re.search(r"(?m)^#+.*\bSession \d", text)):
-            issues.append(("info", f"{f.name} reads like a session log ({body_lines} lines); move status to the project's HANDOFF, keep decisions only"))
+            issues.append(("info", f"{fname} reads like a session log ({body_lines} lines); move status to the project's HANDOFF, keep decisions only"))
     if unsourced:
         issues.append(("info", f"{unsourced} memory note(s) have no metadata.source (user|observed|inferred|external)"))
     return issues
@@ -1392,6 +1477,14 @@ _PATH_LINUX = re.compile(r"(?<![\w/.~-])(~/" + _PATH_CHARS + r"|/(?:Users|Volume
 def _is_linux():
     """B17: /home/... is cited-path material only on Linux; elsewhere it is not even extracted (no slot taken)."""
     return sys.platform.startswith("linux")
+
+
+_MAC_ROOT = re.compile(r"/(?:Users|Volumes|Library|Applications)/")
+
+
+def _is_mac():
+    """B19: /Users, /Volumes, /Library and /Applications paths are checked only on macOS (still extracted elsewhere)."""
+    return sys.platform == "darwin"
 
 
 # B11 verify-at-read: the files a note cites are checked (stat only) whenever the note is shown
@@ -1531,21 +1624,25 @@ def cited_since(text, path=None):
 
 
 def check_cited(text, repo=None, since=None, deadline=None, windows=None, limit=CITED_MAX, roots=(), offload=None,
-                linux=None):
+                linux=None, mac=None):
     """[{path, kind, state}] per cited file: 'ok', 'missing', 'changed' (a regular file modified after `since`; never a
     folder or a file that changes every day), 'unchecked' (a repo-relative path with no repo, a Windows path off
     Windows) or 'offloaded' (gone from here, but it is or is inside an offloaded original, `mind offload`; + "offload":
     present | detached | gone and "volume"). `offload`: the registry's items (None: the default data dir's, read only
     when a path is missing). Stat only: the cited file is never opened or read. Stops, returning what it has, at `deadline`
-    (time.perf_counter()). `linux`: whether /home/... paths are cited (None: this platform, _is_linux)."""
+    (time.perf_counter()). `linux`: whether /home/... paths are cited (None: this platform, _is_linux). `mac`: whether
+    /Users, /Volumes, /Library and /Applications paths are checked (None: this platform, _is_mac); off macOS they are
+    'unchecked', like a Windows path off Windows (B19)."""
     windows = os.name == "nt" if windows is None else windows
+    mac = _is_mac() if mac is None else mac
     deadline = time.perf_counter() + VERIFY_BUDGET if deadline is None else deadline
     out = []
     for kind, p, tail in _cited(text, limit, linux):
         p0 = p
         if time.perf_counter() > deadline:
             break
-        if (kind == "rel" and repo is None) or (kind == "win" and not windows):
+        if (kind == "rel" and repo is None) or (kind == "win" and not windows) or (
+                kind == "abs" and not mac and _MAC_ROOT.match(p)):
             out.append({"path": p, "kind": kind, "state": "unchecked"})
             continue
         if kind == "abs" and p.startswith("/Volumes/") and p.split("/")[2] not in _listing("/Volumes", deadline, False):
@@ -1774,12 +1871,13 @@ def review(cfg):
     out = ["# mind review (proposals only; nothing was changed)", ""]
     notes = [(f, frontmatter_all(f.read_text(errors="replace", encoding="utf-8"))) for f in memory_files(cfg)]
     words = {f: set(w for w in re.findall(r"[a-z0-9]{4,}", fm.get("description", "").lower())) for f, fm in notes}
-    dups = []
+    dups, waiting = [], _waiting_namer(cfg)  # B19 R3 I3: inside Claude Code an unsafe waiting stem is not shown
+    shown = lambda f: f.name if waiting(f) in (None, f.stem) else waiting(f)
     for i, (a, _) in enumerate(notes):
         for b, _ in notes[i + 1:]:
             wa, wb = words[a], words[b]
             if len(wa) >= 3 and len(wb) >= 3 and len(wa & wb) / len(wa | wb) >= 0.6:
-                dups.append(f"- {a.name} ~ {b.name} ({a.parent.parent.name})")
+                dups.append(f"- {shown(a)} ~ {shown(b)} ({a.parent.parent.name})")
     out += ["## Possible duplicates (merge or supersede one)"] + (dups or ["- none"])
     checks = _content_checks(cfg)
     out += ["", "## Re-verify or slim down"] + ([f"- {m}" for lv, m in checks if lv == "info"] or ["- none"])
@@ -2002,7 +2100,7 @@ def _offload_hook_lines(cfg, payload):
         st = {}
         if state_file:
             try:
-                st = json.loads(state_file.read_text(encoding="utf-8"))
+                st = json.loads(mstate.read_text(state_file, encoding="utf-8"))  # B19: never waits on a FIFO
                 st = {"shown": st} if isinstance(st, list) else st if isinstance(st, dict) else {}
             except (OSError, ValueError):
                 st = {}
@@ -2053,13 +2151,15 @@ def main(argv=None):
     q = sub.add_parser("search"); q.add_argument("terms", nargs="+"); q.add_argument("-n", type=int, default=20)
     sub.add_parser("waiting", help="notes written outside keepsake that wait for your approval (numbered for "
                                    "`memory approve N`)")
+    import mplatform  # main imports it locally further down too, so the name is local here
+    dlg = mplatform.dialog_name()  # B19: "Mac dialog" on macOS, "dialog" elsewhere
     sub.add_parser("rebaseline", help="after a lost or corrupt approval ledger: approve every current note again "
-                                      "(your own terminal, after a Mac dialog)")
-    ap_ = sub.add_parser("approve", help="approve waiting note N (`mind waiting`) after a Mac dialog")
+                                      f"(your own terminal, after a {dlg})")
+    ap_ = sub.add_parser("approve", help=f"approve waiting note N (`mind waiting`) after a {dlg}")
     ap_.add_argument("n", type=int)
     b = sub.add_parser("brief"); b.add_argument("project")
     v = sub.add_parser("verify", help="stamp metadata.verified=today on a memory note"); v.add_argument("note")
-    fg = sub.add_parser("forget", help="delete a memory note (Mac dialog; undo for 30 days)"); fg.add_argument("note")
+    fg = sub.add_parser("forget", help=f"delete a memory note ({dlg}; undo for 30 days)"); fg.add_argument("note")
     r = sub.add_parser("review", help="weekly read-only proposals"); r.add_argument("--done", action="store_true")
     rc = sub.add_parser("recall", help="best memory notes for a question (hybrid BM25 + embeddings)")
     rc.add_argument("query", nargs="*"); rc.add_argument("--hook", action="store_true", help="UserPromptSubmit mode (stdin JSON)")
@@ -2140,7 +2240,7 @@ def main(argv=None):
         tw.add_argument("--status", choices=["ready", "beta", "retired"], default="ready" if verb == "add" else None)
         tw.add_argument("--repo", help="optional path of its repository")
     ts.add_parser("remove", help="remove a tool (no approval needed)").add_argument("name")
-    ts.add_parser("approve", help="approve a tool after a Mac dialog that shows its exact text (your own "
+    ts.add_parser("approve", help=f"approve a tool after a {dlg} that shows its exact text (your own "
                                   "terminal)").add_argument("name")
     ex = sub.add_parser("export", help="export the standing rules for other agents")
     ex.add_argument("what", choices=["agents-md"])
@@ -2311,7 +2411,11 @@ def main(argv=None):
         ddir = Path(cfg.data_dir or Path(__file__).resolve().parent)
         ddir.mkdir(parents=True, exist_ok=True)
         import mplatform
-        lock = open(ddir / ".index.lock", "w", encoding="utf-8", newline="")  # held until this process exits
+        try:  # held until this process exits; B19: a FIFO (or folder) in its place is refused, never waited on
+            lock = open(mplatform.regular_source(ddir / ".index.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "w",
+                        encoding="utf-8", newline="")
+        except OSError as err:
+            print(f"index not run: {ddir / '.index.lock'} is not usable as a lock file ({type(err).__name__})"); return
         if not mplatform.acquire(lock, blocking=False):
             print("another index run is in progress"); return
         import mstate
@@ -2319,7 +2423,10 @@ def main(argv=None):
         import mcapture
         mcapture.purge_trash()
         import mversion
-        mversion.migrate(cfg)  # failures are logged; a still-older index is not written (see below)
+        try:
+            mversion.migrate(cfg)  # failures are logged; a still-older index is not written (see below)
+        except OSError as err:  # B19: a lock file that is a FIFO (or folder) is refused, never waited on
+            _log(cfg, f"index: migration skipped ({type(err).__name__})")
         e = mindex.embedder_from_config()
         try:
             db = mindex.default_db(cfg, busy_ms=5000)
@@ -2455,7 +2562,8 @@ def status(cfg):
         out = [f"recall: mode unknown ({type(err).__name__})"]
     out += [mstate.describe_pause(p) for p in mstate.active_pauses()] or ["nothing paused"]
     m = mstate.muted()
-    out.append(f"{len(m)} muted note(s)" + (": " + ", ".join(Path(x).stem for x in sorted(m)[:8]) if m else ""))
+    out.append(f"{len(m)} muted note(s)" + (": " + ", ".join(mstate.held_name(x) if _in_claude_code() else Path(x).stem
+                                                         for x in sorted(m)[:8]) if m else ""))
     st = mstate.stats(1)
     out.append(f"{st['today']} injected memory tokens today (approx chars/4; `mind stats` for 7 days)")
     try:
@@ -2522,12 +2630,18 @@ def waiting_text(cfg):
     for x in rows:
         f = Path(x["path"])
         try:
-            fm = frontmatter_all(f.read_text(errors="replace", encoding="utf-8"))
+            import mstate
+            fm = frontmatter_all(mstate.read_text(f, encoding="utf-8", errors="replace"))
         except OSError:
             continue
         what = "new note" if x["kind"] == "new" else "changed since you approved it"
         desc = HIDDEN if _in_claude_code() else _clean(safe_cut(fm.get('description', '').strip(chr(39) + chr(34)), 160))
-        out.append(f"#{x['n']} {f.stem} ({what}) [{mapproved.LABEL}]\n     {desc}\n     {f}")
+        name, where = f.stem, f
+        if _in_claude_code():  # B19 R1 I2: a name or path that is not plain and harmless stays out of the model's context
+            import mstate
+            name = mstate.held_name(f)
+            where = f if name != "a note" and _shown_ok(str(f)) else "(path withheld; see the review page)"
+        out.append(f"#{x['n']} {name} ({what}) [{mapproved.LABEL}]\n     {desc}\n     {where}")
     if not rows:
         return "no note waits for your approval"
     hold = "" if v.hold else " (hold_unapproved is off: they are injected with a label)"
@@ -2541,7 +2655,8 @@ def format_stats(st):
     for s in st["sessions"][:15]:
         out.append(f"{s['session'][:40]:40} {s['main']:6} {s['sub']:10} {s['blocks']:7}  {s['last'][:16]}")
     if st["top"]:
-        out += ["", "Most recalled notes:"] + [f"{n:4}  {Path(p).stem}" for p, n in st["top"]]
+        import mstate
+        out += ["", "Most recalled notes:"] + [f"{n:4}  {mstate.held_name(p)}" for p, n in st["top"]]  # B19
     return "\n".join(out)
 
 
@@ -2555,7 +2670,8 @@ def _hook_stderr():
         import mconfig
         d = mconfig.state_dir()
         d.mkdir(parents=True, exist_ok=True)
-        f = open(d / "hooks.err", "a", encoding="utf-8", errors="replace", newline="")
+        import mstate
+        f = mstate.open_append(d / "hooks.err", errors="replace")  # B19: a FIFO there raises instead of blocking
     except Exception:
         try:
             f = open(os.devnull, "w", encoding="utf-8", newline="")

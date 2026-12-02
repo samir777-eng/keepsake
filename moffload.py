@@ -74,7 +74,8 @@ def _ok(s):
 def _read(path):
     """(data or None when missing, error text or None)."""
     try:
-        raw = path.read_text(encoding="utf-8")
+        import mstate
+        raw = mstate.read_text(path, encoding="utf-8")  # B19: a FIFO is unreadable, never waited on
     except FileNotFoundError:
         return None, None
     except (OSError, UnicodeDecodeError) as err:

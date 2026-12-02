@@ -1,5 +1,5 @@
 """Phase A (round 8): health, receipts/why/mute/budget, pause, inbox cap, freshness, forget, unknown scope."""
-import atexit, json, os, shutil, subprocess, sys, tempfile, time, unittest
+import atexit, json, os, shutil, stat, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 from pathlib import Path
 os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
@@ -376,6 +376,7 @@ class TestInboxCap(InboxBase):
 
 class TestFreshness(StateBase):
     def test_missing_paths(self):
+        p = mock.patch.object(mind, "_is_mac", return_value=True); p.start(); self.addCleanup(p.stop)  # B19: a Mac path
         real = self.tmp / "exists.txt"; real.write_bytes("x".encode())
         text = f"see {real} and /Users/nobody-here/gone.py, also ~/definitely-missing-dir-xyz/a.md. API /api/users is fine"
         got = mind.missing_cited(self.cfg, None, text, limit=5, offload=[])  # B12: missing_paths retired
@@ -407,6 +408,7 @@ class TestFreshness(StateBase):
         from unittest import mock
         p = mock.patch.object(mind, "VERIFY_BUDGET", 1.0)  # B11: a slow first run must not skip the warning
         p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(mind, "_is_mac", return_value=True); p.start(); self.addCleanup(p.stop)  # B19: a Mac path
         p = self.g / "hygrolog-probe-layout.md"
         p.write_bytes((p.read_text(encoding="utf-8") + "\nConfig lives in /Users/nobody-here/rig.conf\n").encode())
         mindex.update(self.cfg, self.db, self.e)
@@ -1490,6 +1492,524 @@ class TestMissReplay(StateBase):
                                                    json.dumps(self.miss("b")) + "\n").encode())
         self.assertEqual([r["session"] for r in self.m.read_misses(self.state, 30)], ["b"])
         self.assertEqual(len(self.m.read_misses(self.state)), 2)
+
+
+class _Hang(BaseException):
+    """Raised by the test's timer inside a reader blocked on a FIFO (a BaseException, so no `except OSError` hides it)."""
+
+
+class _Quick:
+    def quick(self, fn):
+        import signal
+        def hang(*_):
+            raise _Hang("blocked on a FIFO")
+        old = signal.signal(signal.SIGALRM, hang)
+        signal.setitimer(signal.ITIMER_REAL, 3)
+        t = time.monotonic()
+        try:
+            got = fn()
+        except _Hang:
+            self.fail("blocked on a FIFO")
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0); signal.signal(signal.SIGALRM, old)
+        self.assertLess(time.monotonic() - t, 2)
+        return got
+
+
+@unittest.skipIf(os.name == "nt" or not hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+class TestFifoSafeWriters(_Quick, StateBase):
+    """B19 R1 I1: a FIFO in place of a log, the hooks' stderr file, a lock file or a memory note never blocks a hook."""
+    def fifo(self, p):
+        os.mkfifo(str(p))
+        return p
+
+    def test_log_appends_skip_a_fifo(self):
+        import mplatform
+        self.state.mkdir(parents=True, exist_ok=True)
+        for name in ("mind.log", "injections.jsonl", mmiss.FILE):
+            self.fifo(self.state / name)
+        self.quick(lambda: mstate.log_event("info", "x", self.state))
+        self.quick(lambda: mstate.record_injection("s", "recall", "r-000001", [], 1, state_dir=self.state))
+        self.quick(lambda: mstate._append(self.state / mmiss.FILE, "{}"))
+        f = self.quick(lambda: mstate.open_append(self.state / "ok.log"))  # a regular file: appended to as before
+        with f:
+            f.write("a\n")
+        with self.quick(lambda: mstate.open_append(self.state / "ok.log")) as f:
+            f.write("b\n")
+        self.assertEqual((self.state / "ok.log").read_bytes(), b"a\nb\n")
+        with self.assertRaises(OSError):
+            self.quick(lambda: mstate.open_append(self.state / mmiss.FILE))
+
+    def test_lock_files_refuse_a_fifo(self):
+        import mapproved, mplatform
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.fifo(self.state / ".state.lock")
+        def take():
+            with mplatform.lock(self.state / ".state.lock"):
+                pass
+        with self.assertRaises(OSError):
+            self.quick(take)
+        with self.assertRaises(OSError):
+            self.quick(lambda: mstate.update_muted(add=["/x.md"], state_dir=self.state))
+        with mplatform.lock(self.state / "plain.lock") as held:  # a regular lock file: as before
+            self.assertTrue(held)
+        self.assertEqual((self.state / "plain.lock").read_bytes(), b"")
+
+    def test_hook_stderr_skips_a_fifo(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.fifo(self.state / "hooks.err")
+        saved_fd, saved = os.dup(2), sys.stderr
+        try:
+            self.quick(mind._hook_stderr)
+            self.assertNotEqual(getattr(sys.stderr, "name", None), str(self.state / "hooks.err"))
+        finally:
+            sys.stderr.flush(); os.dup2(saved_fd, 2); os.close(saved_fd)
+            if sys.stderr is not saved:
+                sys.stderr.close()
+            sys.stderr = saved
+
+    def test_a_fifo_note_is_skipped(self):
+        f = self.fifo(self.g / "hygrolog-fifo.md")
+        self.assertNotIn(f, list(mind.memory_files(self.cfg)))
+        self.assertNotIn(f, mind.project_notes(self.cfg, "hygrolog"))
+        self.quick(lambda: mind.doctor(self.cfg))
+        self.quick(lambda: mind.session_start_lines(self.cfg, {"cwd": str(self.tmp)}))
+        rules = self.quick(lambda: mindex.rule_notes(self.cfg, self.state))  # R2 I1-b: SubagentStart / Agent hooks
+        self.assertNotIn(str(f), [r["path"] for r in rules])
+        self.quick(lambda: mindex.rules_digest(self.cfg, state_dir=self.state, full=True))
+
+    def test_review_r3_known_sites(self):  # R3: reads the sweep's payloads do not reach
+        import mcapture, moffload
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.assertEqual(self.quick(lambda: mcapture._load_state(self.fifo(self.tmp / "cap-state.json"))), {})
+        self.fifo(self.state / "decisions.jsonl")
+        self.assertEqual(self.quick(lambda: mcapture.decisions(self.state)), [])
+        repo = self.tmp / "r3repo"; (repo / ".claude").mkdir(parents=True); (repo / ".git").mkdir()
+        self.fifo(repo / ".claude" / "settings.json")
+        self.assertFalse(self.quick(lambda: mindex._agent_rule_exists(str(repo))))
+        self.cfg.data_dir = self.tmp / "r3-data"; self.cfg.data_dir.mkdir()
+        dest = self.tmp / "ssd" / "Old"; dest.mkdir(parents=True)
+        moffload.add(self.cfg, "~/Movies/R3Old", str(dest))
+        self.fifo(self.state / "r3.json")
+        self.quick(lambda: mind._offload_hook_lines(self.cfg, {"prompt": "where did ~/Movies/R3Old/a.mov go, please tell me",
+                                                               "session_id": "r3", "cwd": str(self.tmp)}))
+
+    def test_recall_hook_with_a_fifo_session_file(self):  # R2 I1-a
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.fifo(self.state / "f1.json")
+        self.quick(lambda: self.hook("how many probes does the office hygrolog have", sid="f1"))
+
+    def test_sync_backup_and_its_log_skip_a_fifo(self):  # R2 I1-c
+        self.fifo(self.g / "hygrolog-fifo.md")
+        self.cfg.home_dir.mkdir(parents=True, exist_ok=True)
+        self.fifo(self.cfg.home_dir / mind.LOG)
+        self.quick(lambda: mind._log(self.cfg, "x"))
+        if mind.GIT:
+            self.cfg.backup = self.tmp / "bk"
+            self.quick(lambda: mind.commit_backup(self.cfg, []))
+            self.assertFalse((self.tmp / "bk" / "memory").exists() and
+                             any(x.name == "hygrolog-fifo.md" for x in (self.tmp / "bk" / "memory").rglob("*.md")))
+        self.quick(lambda: mind.sync(self.cfg, quiet=True))
+
+    def test_tool_offload_and_config_reads_skip_a_fifo(self):  # R2 I1-d: each keeps its failure value
+        import mconfig, moffload, mtools
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.fifo(self.state / mtools.RECORDS)
+        self.assertEqual(self.quick(lambda: mtools.approval_records(self.state)), set())
+        d = self.tmp / "fifo-data"; d.mkdir()
+        self.fifo(mtools.path(d))
+        self.assertEqual(self.quick(lambda: mtools.load(d)).status, "corrupt")
+        self.assertEqual(mtools.load(self.tmp / "no-such-data").status, "missing")
+        self.assertEqual(self.quick(lambda: moffload._read(self.fifo(self.tmp / "offload.json"))),
+                         (None, "unreadable (OSError)"))
+        self.assertEqual(moffload._read(self.tmp / "none.json"), (None, None))
+        self.assertEqual(self.quick(lambda: mconfig.read_file(self.fifo(self.tmp / "config.json"))), {})
+
+    def test_doctor_skips_fifo_journal_and_handoff_files(self):  # R2 minor: read-after-check windows
+        j = self.tmp / "remember"; j.mkdir(exist_ok=True)
+        self.cfg.remember = j
+        self.fifo(j / "today-2026-12-02.md")
+        self.quick(lambda: mind.doctor(self.cfg))
+        self.cfg.global_memory.mkdir(parents=True, exist_ok=True)
+        idx = self.cfg.global_memory / "MEMORY.md"
+        if idx.exists():
+            idx.unlink()
+        self.fifo(idx)  # R3: MEMORY.md and the sync log as FIFOs read as missing
+        self.cfg.home_dir.mkdir(parents=True, exist_ok=True)
+        log = self.cfg.home_dir / mind.LOG
+        if log.exists():
+            log.unlink()
+        self.fifo(log)
+        issues = self.quick(lambda: mind.doctor(self.cfg))
+        self.assertFalse(any("sync errors" in m or "MEMORY.md is" in m for _, m in issues), issues)
+        f = self.fifo(self.tmp / "x.md")
+        with self.assertRaises(OSError):  # unreadable, as an unreadable file is today (the caller decides)
+            self.quick(lambda: mindex._doc(self.cfg, f))
+
+
+@unittest.skipIf(os.name == "nt" or not hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+class TestFifoSafeReaders(_Quick, unittest.TestCase):
+    """B19 item 2: a FIFO in place of a state file, the ledger, its .bak, schema.json, misses.jsonl or a note being hashed
+    never blocks a reader: each returns its usual failure value at once (a timer breaks a regression after 3 s)."""
+    def setUp(self):
+        self.state = tmpdir(self)
+
+    def fifo(self, name):
+        p = self.state / name
+        os.mkfifo(str(p))
+        return p
+
+    def test_sqlite_sidecar_fifo_is_refused_before_sqlite_opens_the_index(self):  # review R5 C1
+        import sqlite3
+        db = self.state / "index.db"
+        mindex.connect(db).close()
+        for side in ("-wal", "-shm", "-journal"):
+            f = self.state / ("index.db" + side)
+            if f.exists():
+                f.unlink()
+            os.mkfifo(str(f))
+            with self.assertRaises(OSError):
+                mstate.sqlite_files_ok(db)
+            with self.assertRaises(sqlite3.OperationalError):  # what its callers already handle
+                self.quick(lambda: mindex.connect(db))
+            with self.assertRaises(mversion.Unreadable):
+                self.quick(lambda: mversion._version_of("index", db))
+            f.unlink()
+        mstate.sqlite_files_ok(db)  # regular (or missing) sidecars: nothing raised
+
+    def test_sqlite_sidecar_fifo_beside_a_symlinked_index_is_refused(self):  # review R6 m1
+        real = self.state / "real"; real.mkdir()
+        mindex.connect(real / "real.db").close()
+        link = self.state / "index.db"
+        os.symlink(str(real / "real.db"), str(link))
+        for side in ("-wal", "-shm", "-journal"):
+            f = real / ("real.db" + side)
+            if f.exists():
+                f.unlink()
+            os.mkfifo(str(f))
+            with self.assertRaises(OSError):  # SQLite opens the sidecars beside the link's target
+                mstate.sqlite_files_ok(link)
+            f.unlink()
+        mstate.sqlite_files_ok(link)
+
+    def test_typed_decision_reads_never_wait_on_a_fifo_target(self):  # review R4 I3
+        import mcapture
+        env = mock.patch.dict(os.environ, {"MIND_STATE_DIR": str(self.state / "st")})  # set_meta's ledger carry
+        env.start(); self.addCleanup(env.stop)
+        f = self.fifo("note.md")
+        self.assertIsNone(self.quick(lambda: mcapture._verified(f)))  # unreadable: None, as before
+        with self.assertRaises(OSError):  # unreadable, as an unreadable note is today (the caller decides)
+            self.quick(lambda: mind._read_strict(f))
+        self.assertFalse(self.quick(lambda: mind.set_meta(f, {"verified": "2026-12-02"})))  # an odd file: skipped
+        g = self.state / "plain.md"
+        g.write_bytes(b"---\nname: plain\nmetadata:\n  verified: '2020-01-01'\n---\n\nbody\n")
+        self.assertEqual(mcapture._verified(g), "'2020-01-01'")
+        self.assertEqual(mind._read_strict(g)[0], g.read_text(encoding="utf-8"))
+        self.assertTrue(mind.set_meta(g, {"verified": "2026-12-02"}))
+        self.assertIn("verified: 2026-12-02\n", g.read_text(encoding="utf-8"))
+
+    def test_the_helper_refuses_a_fifo_and_reads_a_regular_file_as_before(self):
+        f = self.fifo("x.json")
+        with self.assertRaises(OSError):
+            self.quick(lambda: mstate.read_bytes(f))
+        with self.assertRaises(OSError):
+            self.quick(lambda: mstate.read_text(f))
+        with self.assertRaises(FileNotFoundError):
+            mstate.read_text(self.state / "none.json")
+        with self.assertRaises(OSError):
+            mstate.read_text(self.state)  # a folder is not a regular file either
+        g = self.state / "g.txt"; g.write_bytes(b"a\r\nb\xff\n")
+        self.assertEqual(mstate.read_bytes(g), g.read_bytes())
+        self.assertEqual(mstate.read_text(g, errors="replace"), g.read_text(encoding="utf-8", errors="replace"))
+        with self.assertRaises(UnicodeDecodeError):
+            mstate.read_text(g)
+
+    def test_mstate_readers(self):
+        self.fifo("s1.json"); self.fifo("muted.json"); self.fifo("mind.log"); self.fifo("injections.jsonl")
+        self.fifo("hooks.err")
+        self.assertEqual(self.quick(lambda: mstate.session_tokens(self.state, "s1")), 0)
+        self.assertEqual(self.quick(lambda: mstate.muted(self.state)), set())
+        self.assertEqual(self.quick(lambda: mstate.recent_events(24, self.state)), [])
+        self.assertEqual(self.quick(lambda: mstate.injections(state_dir=self.state)), [])
+        self.assertEqual(self.quick(lambda: mstate.hooks_err(self.state)), [])
+        self.quick(lambda: mstate.trim_hooks_err(self.state, cap=-1))
+        self.fifo("pause.json")  # unreadable: fails closed, as before
+        self.assertTrue(self.quick(lambda: mstate.paused("recall", state_dir=self.state, log=False)))
+
+    def test_ledger_bak_and_schema_readers(self):
+        import mapproved
+        self.fifo("approved.json")
+        self.assertEqual(self.quick(lambda: mapproved.load(self.state)).status, "corrupt")
+        self.fifo("approved.json.bak")
+        self.assertEqual(self.quick(lambda: mapproved.load(self.state)).status, "corrupt")
+        os.unlink(str(self.state / "approved.json"))
+        self.assertEqual(self.quick(lambda: mapproved.baseline_marker(self.state)), "an earlier day (approved.json.bak exists)")
+        self.assertEqual(self.quick(lambda: mapproved.load(self.state)).status, "lost")
+        self.fifo("schema.json")
+        self.assertIsNone(self.quick(lambda: mapproved._schema_marker(self.state)))
+        self.quick(lambda: mapproved._set_marker("2026-12-02", self.state))  # read as {}, then written as a file
+        self.assertEqual(mapproved._schema_marker(self.state), "2026-12-02")
+
+    def test_note_hash_read(self):
+        import mapproved
+        f = self.fifo("note.md")
+        self.assertIsNone(self.quick(lambda: mapproved._read(f)))
+
+    def test_miss_readers(self):
+        self.fifo("s1.json"); self.fifo(mmiss.FILE)
+        self.assertEqual(self.quick(lambda: mmiss._seen(self.state, "s1")), set())
+        self.assertEqual(self.quick(lambda: mmiss.misses(state_dir=self.state)), [])
+
+
+_SWEEP_SETUP = r"""
+import json, os, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import mconfig, mind, mcapture, mstate, moffload, mtools, mapproved
+sb = Path(sys.argv[2])
+cfg = mind.load_config()
+cand = {"op": "ADD", "type": "project", "scope": "global", "source": "user", "claim": "Staging server is on port 4100",
+        "evidence": {"line": 1, "quote": "the staging server moved to port 4100"}, "message": "the staging server moved to port 4100"}
+mcapture.inbox_for(cfg).add(cand)
+mtools.add("sweep-tool", "A tool for the sweep test", "run sweep-tool")
+(sb / "ssd").mkdir(exist_ok=True)
+moffload.add(cfg, "~/Movies/Old", str(sb / "ssd"))
+mcapture._record("accept", [{"cid": 1, "claim": "c", "kind": "add", "result": "saved"}])
+mstate.update_muted(add=[str(sb / "nothing.md")])
+mind._log(cfg, "sweep setup")
+led = mapproved.path()
+led.with_name(led.name + ".bak").write_bytes(led.read_bytes())
+mstate.log_event("info", "sweep setup")
+import mindex
+db = mindex.default_db(cfg)
+bg = ["write a haiku about autumn leaves", "tell me a joke about cats", "what is the capital of australia",
+      "refactor this loop please", "explain how tcp handshakes work", "draft an email to the landlord"]
+mindex.calibrate_bm25(cfg, db, [(q + f" number {i}", f"other{i % 3}") for i in range(10) for q in bg])
+db.close()
+"""
+
+_SWEEP_NOTE = "---\nname: {0}\ndescription: {1}\nmetadata:\n  type: {2}\n  source: user\n{3}---\n\n{1}.\n"
+
+
+@unittest.skipIf(os.name == "nt" or not hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+class TestFifoSweep(unittest.TestCase):
+    """B19 review R3/R4: a populated sandbox (HOME, data dir, index, inbox, tools, offload registry, approval ledger
+    and its .bak, schema.json, decisions, logs, session state, locks, notes, a project with a HANDOFF and a due note,
+    settings.json). Every regular file in the data dir, the state dir, the memory folders, the HANDOFF and
+    ~/.claude/settings.json is replaced by a FIFO in turn, and the real entry points (the hooks with their stdin
+    payloads, and `mind index` first and alone) run as subprocesses: each must exit 0 within LIMIT seconds of its own
+    start, and no background `mind index` that `sync --hook` starts may be left running."""
+    # seconds per process, from its own start (the hooks' own timeouts are 5-60 s); slow CI: KEEPSAKE_SWEEP_LIMIT
+    LIMIT = float(os.environ.get("KEEPSAKE_SWEEP_LIMIT") or 10)
+    SIDECARS = ("index.db-wal", "index.db-shm", "index.db-journal")  # SQLite's files beside the index
+    PROMPT = "how many probes does the office hygrolog have, and how many report to the hub"
+    PROMPT2 = "where did ~/Movies/Old go and what does the demo probe parser read"
+
+    def env(self):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("MIND_") and k != "CLAUDECODE"}
+        e.update(HOME=str(self.sb / "home"), MIND_DATA_DIR=str(self.sb / "data"))
+        return e
+
+    def run_py(self, *argv, payload=""):
+        r = subprocess.run([sys.executable, "-I", *argv], input=payload, capture_output=True, text=True, timeout=60,
+                           env=self.env(), encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def setUp(self):
+        if not shutil.which("pgrep"):  # without it, a stuck background indexer could not be found
+            self.skipTest("pgrep is needed to find the sandbox's background `mind index` runs")
+        self.here = str(Path(__file__).resolve().parent)
+        self.sb = tmpdir(self)
+        self.addCleanup(self.wait_indexers)  # runs before tmpdir's removal (cleanups run last-in first-out)
+        home, data = self.sb / "home", self.sb / "data"
+        self.mem = home / ".claude" / "projects" / mconfig.slug(home) / "memory"
+        self.demo = home / "Projects" / "demo"
+        self.pmem = home / ".claude" / "projects" / mconfig.slug(self.demo) / "memory"
+        for d in (self.mem, self.pmem, self.demo / ".git", data):
+            d.mkdir(parents=True)
+        (home / ".claude" / "settings.json").write_bytes(b"{}\n")
+        (self.demo / "HANDOFF.md").write_bytes(b"# demo\nState: shipping the probe parser\n")
+        cfg = {"user_name": "Tester", "embed_model": None, "journal": None, "project_roots": [str(home / "Projects")],
+               # a lenient keyword gate, so recall really injects in this tiny sandbox
+               "recall": {"bm25_z_min": 0.0, "bm25_gate_floor": 0.0, "bm25_gate_pct": 0.5, "bm25_fallback_k": 0.1,
+                          "bm25_rel": 0.1}}
+        if mind.GIT:
+            cfg["backup"] = str(self.sb / "backup")
+        (data / "config.json").write_bytes(json.dumps(cfg).encode())
+        for name, kind, desc in (("rota-clock-convention", "feedback", "Use the 12-hour clock on the office rota"),
+                                 ("hygrolog-probe-layout", "project", "The office hygrolog is 23 probes but only 5 report"),
+                                 ("invoice-sign-off", "user", "Invoices need two sign-offs before payment")):
+            (self.mem / f"{name}.md").write_bytes(_SWEEP_NOTE.format(name, desc, kind, "").encode())
+        (self.mem / "MEMORY.md").write_bytes(b"- [rota](rota-clock-convention.md)\n")
+        (self.pmem / "demo-probe-parser.md").write_bytes(_SWEEP_NOTE.format(  # due for re-verify: on the project card
+            "demo-probe-parser", "The demo probe parser reads probe.csv", "project", "  verified: '2020-01-01'\n").encode())
+        (self.pmem / "MEMORY.md").write_bytes(b"- [p](demo-probe-parser.md)\n")
+        m = str(Path(self.here) / "mind.py")
+        self.run_py(m, "migrate")
+        (self.mem / "outside-note.md").write_bytes(  # written after the baseline: it waits for approval
+            b"---\nname: outside-note\ndescription: The office hygrolog probes report to the hub: 5 of 23\nmetadata:\n"
+            b"  type: project\n---\n\nHow many office hygrolog probes report to the hub.\n")
+        self.run_py(m, "index")  # before the setup script's keyword-gate calibration, which covers indexed notes
+        self.run_py("-c", _SWEEP_SETUP, self.here, str(self.sb))
+        self.note = str(self.mem / "hygrolog-probe-layout.md")
+        for name in self.SIDECARS:  # empty sidecars (some SQLite builds keep them after close): harmless to SQLite
+            p = data / name
+            if not p.exists():
+                p.write_bytes(b"")
+        out = [self.run_py(*argv, payload=payload) for argv, payload in self.hooks("sweep-setup")]
+        # the hooks really work here: recall injects and points to the waiting note, the offload line and the
+        # project card show (so the sweep below exercises the paths that read every file)
+        self.assertIn("<memory-recall", out[0]); self.assertIn("[waiting for approval] outside-note", out[0])
+        self.assertIn("<offload-recall", out[1])
+        self.assertIn("<project-card", out[4]); self.assertIn("due for re-verify: demo-probe-parser.md", out[4])
+
+    def sandbox_indexers(self):
+        """pids of `mind index` runs from this checkout whose MIND_DATA_DIR is this sandbox's (never a developer's
+        own indexer: matched by the environment, not only the command line)."""
+        import re
+        found = subprocess.run(["pgrep", "-f", re.escape(str(Path(self.here) / "mind.py") + " index")],
+                               capture_output=True, text=True).stdout.split()
+        mark, out = "MIND_DATA_DIR=" + str(self.sb / "data"), []
+        for pid in found:
+            try:
+                hit = mark in Path(f"/proc/{pid}/environ").read_bytes().decode("utf-8", "replace").split("\0")
+            except OSError:  # macOS: ps -E lists the environment after the command, space-separated
+                line = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", pid], capture_output=True,
+                                      text=True).stdout.rstrip("\n")
+                hit = re.search(r"(^|\s)" + re.escape(mark) + r"(\s|$)", line) is not None  # a path with spaces too
+            if hit:
+                out.append(int(pid))
+        return out
+
+    def wait_indexers(self):
+        """`sync --hook` starts a detached `mind index`: wait up to 60 s for this sandbox's to finish; one still alive
+        then is stuck, so it is killed and the test fails."""
+        import signal
+        end = time.monotonic() + 60
+        while time.monotonic() < end and self.sandbox_indexers():
+            time.sleep(0.2)
+        left = self.sandbox_indexers()
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        self.assertEqual(left, [], "a background `mind index` from this sandbox was still running after 60 s")
+
+    def hooks(self, sid):
+        m = str(Path(self.here) / "mind.py")
+        j = lambda cwd, **kw: json.dumps(dict(kw, session_id=sid, cwd=str(cwd)))
+        home, demo = self.sb / "home", self.demo
+        return [([m, "recall", "--hook"], j(home, prompt=self.PROMPT)),
+                ([m, "recall", "--hook"], j(demo, prompt=self.PROMPT2)),  # an offload hit, in a project
+                ([m, "agent-prompt"], j(home, tool_name="Agent", tool_input={"prompt": self.PROMPT})),
+                ([m, "subagent-start"], j(demo, agent_type="general-purpose")),
+                ([m, "sync", "--hook"], j(demo, source="startup")),  # the project card
+                ([str(Path(self.here) / "mmiss.py")], j(home, tool_name="Read", tool_input={"file_path": self.note})),
+                ([str(Path(self.here) / "mmiss.py")], j(home, tool_name="Bash", tool_input={"command": "cat " + self.note}))]
+
+    def files(self):
+        out = [self.sb / "home" / ".claude" / "settings.json", self.demo / "HANDOFF.md"]
+        out += [self.sb / "data" / n for n in self.SIDECARS]  # always, even when SQLite removed them on close
+        for r in (self.sb / "data", self.mem, self.pmem):
+            for d, dirs, names in os.walk(str(r)):
+                out += [Path(d) / n for n in names if stat.S_ISREG(os.lstat(os.path.join(d, n)).st_mode)]
+        return sorted(set(out))
+
+    def where(self, err_file):
+        """The innermost keepsake frames of the last faulthandler dump (the process's own stderr, else hooks.err)."""
+        dump = ""
+        for f in (err_file, self.sb / "data" / "state" / "hooks.err"):
+            try:
+                text = mstate.read_text(f, encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "Fatal Python error" in text:
+                dump = text
+                break
+        dump = dump.rsplit("Fatal Python error", 1)[-1].splitlines()
+        own = [l.strip().replace(self.here + os.sep, "") for l in dump if f'File "{self.here}' in l][:2]
+        return (" at " + " <- ".join(own)) if own else ""
+
+    def run_case(self, f, entries, errs, stuck):
+        """Wait (up to LIMIT) for this sandbox's background indexers (an earlier step's `sync --hook` started them); one
+        still running is reported as stuck at `f` and killed. Then run `entries` side by side and check that each
+        finishes within LIMIT of its own start (a stuck one's stack comes from -X faulthandler)."""
+        import signal
+        end = time.monotonic() + self.LIMIT
+        while time.monotonic() < end and self.sandbox_indexers():
+            time.sleep(0.1)
+        for pid in self.sandbox_indexers():
+            stuck.append(f"{f.relative_to(self.sb)}: a background `mind index`")
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        procs = []
+        for n, (argv, payload) in enumerate(entries):
+            err = errs / f"{len(stuck)}-{n}-{Path(argv[-1]).name}.txt"
+            with open(str(err), "wb") as fh:
+                p = subprocess.Popen([sys.executable, "-I", "-X", "faulthandler", *argv], stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL, stderr=fh, env=self.env(), start_new_session=True)
+            procs.append((argv, p, time.monotonic(), err))
+            try:
+                p.stdin.write(payload.encode()); p.stdin.close()
+            except OSError:
+                pass
+        try:
+            for argv, p, t0, err in procs:
+                try:
+                    if p.wait(max(0.1, self.LIMIT - (time.monotonic() - t0))):  # no crash either (a traceback)
+                        stuck.append(f"{f.relative_to(self.sb)}: {' '.join(Path(a).name for a in argv)} exited "
+                                     f"{p.returncode}: " + mstate.read_text(err, encoding="utf-8", errors="replace")[-300:])
+                except subprocess.TimeoutExpired:
+                    p.send_signal(signal.SIGABRT)
+                    try:
+                        p.wait(2)
+                    except subprocess.TimeoutExpired:
+                        p.kill(); p.wait()
+                    stuck.append(f"{f.relative_to(self.sb)}: {' '.join(Path(a).name for a in argv)}" + self.where(err))
+        finally:
+            for _, p, _, _ in procs:
+                if p.poll() is None:
+                    p.kill(); p.wait()
+
+    def test_every_file_as_a_fifo(self):
+        import signal, uuid
+        files = self.files()
+        self.assertGreater(len(files), 20, files)
+        errs = self.sb / "errs"; errs.mkdir()
+        stuck = []
+        for f in files:
+            saved = f.with_name(f.name + ".sweep-saved")
+            try:
+                os.replace(str(f), str(saved))
+            except FileNotFoundError:
+                saved = None  # gone (a sidecar SQLite removed on close): the FIFO stands in, then is removed
+            os.mkfifo(str(f))
+            def hang(*_):
+                raise _Hang(str(f))
+            old = signal.signal(signal.SIGALRM, hang)
+            signal.setitimer(signal.ITIMER_REAL, self.LIMIT * 8)  # the backstop for the case as a whole
+            try:
+                # `mind index` first and alone, so it takes the index lock and runs past it; then the hooks, with a
+                # fresh session per case
+                self.run_case(f, [([str(Path(self.here) / "mind.py"), "index"], "")], errs, stuck)
+                self.run_case(f, self.hooks(uuid.uuid4().hex), errs, stuck)
+                self.run_case(f, [], errs, stuck)  # the indexer `sync --hook` started, while this file is a FIFO
+            except _Hang:
+                stuck.append(f"{f.relative_to(self.sb)}: the case itself hung")
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0); signal.signal(signal.SIGALRM, old)
+                if f.is_dir() and not f.is_symlink():
+                    shutil.rmtree(str(f))
+                elif os.path.lexists(str(f)):
+                    os.unlink(str(f))
+                if saved is not None:
+                    os.replace(str(saved), str(f))
+        self.assertEqual(stuck, [], "\n".join(stuck))
+
 
 if __name__ == "__main__":
     unittest.main()

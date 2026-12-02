@@ -101,7 +101,7 @@ def _seen(state_dir, session):
     import mapproved, mstate
     sid = re.sub(r"[^A-Za-z0-9_-]", "", str(session or ""))[:80]
     try:
-        st = json.loads((mstate.root(state_dir) / f"{sid}.json").read_text(encoding="utf-8"))
+        st = json.loads(mstate.read_text(mstate.root(state_dir) / f"{sid}.json", encoding="utf-8"))
     except (OSError, ValueError):
         return set()
     st = {"shown": st} if isinstance(st, list) else st
@@ -116,7 +116,7 @@ def misses(days=None, state_dir=None):
     out = []
     for name in (FILE + ".1", FILE):
         try:
-            lines = (mstate.root(state_dir) / name).read_text(errors="replace", encoding="utf-8").splitlines()
+            lines = mstate.read_text(mstate.root(state_dir) / name, encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:

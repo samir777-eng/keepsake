@@ -102,7 +102,7 @@ def approval_records(state_dir=None):
     root, out = mstate.root(state_dir), set()
     for name in (RECORDS,):
         try:
-            lines = (root / name).read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = mstate.read_text(root / name, encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -152,7 +152,8 @@ def _parse(raw):
 def load(data_dir=None):
     """Read tools.json; never writes."""
     try:
-        raw = path(data_dir).read_text(encoding="utf-8")
+        import mstate
+        raw = mstate.read_text(path(data_dir), encoding="utf-8")  # B19: a FIFO is unreadable, never waited on
     except FileNotFoundError:
         return Store("missing")
     except (OSError, UnicodeDecodeError) as err:

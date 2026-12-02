@@ -210,7 +210,7 @@ def api_decisions(srv, q):
             continue
         out.append({"id": d["id"], "what": d["what"], "ts": d.get("ts"), "undone": d["undone"], "undoable": d["undoable"],
                     "items": [{"cid": x.get("cid"), "claim": x.get("claim", ""), "kind": x.get("kind"),
-                               "result": x.get("result"), "name": Path(str(x["path"])).stem if x.get("path") else None}
+                               "result": x.get("result"), "name": mstate.held_name(x["path"]) if x.get("path") else None}
                               for x in d.get("items", [])]})
     return {"items": out, "undo_days": mcapture.UNDO_DAYS}
 
@@ -428,13 +428,20 @@ def hook_name(hook, lang="en"):
     return (HOOK_AR if _lang(lang) == "ar" else HOOK_EN).get(hook, hook)
 
 
+def _tool_name(path):
+    """A tools receipt's name as the page has always shown it ("tool:<name>"), or "a tool" when the name breaks the
+    tools registry's name rule (B19 R1 M3)."""
+    return Path(str(path or "")).stem if mstate.tool_shown(path) != "a tool" else "a tool"
+
+
 def explain(rec, lang="en"):
     """mstate.explain for the page, in plain English or plain Egyptian Arabic: [{name, text}] per note of one receipt."""
     lang = _lang(lang)
     say = lambda key, **v: _say(lang, key, **v)
     out = []
     for n in rec.get("notes", []):
-        name = Path(str(n.get("path", ""))).stem
+        name = (_tool_name(n.get("path")) if rec.get("hook") == "tools"  # B19: a tool keeps its own name (R1 M3: if valid)
+                else mstate.held_name(n.get("path")))  # a plain, harmless stem, else "a note"
         if rec.get("hook") == "offload":  # B16: the path is "offload:<original>", not a note
             out.append({"name": mstate.offload_shown(n.get("path")),
                         "text": say("offload_copy" if n.get("copy") else "offload", cmd="`mind offload where`")})
@@ -520,7 +527,8 @@ def api_activity(srv, q):
                          "keyword_only": bool(r.get("keyword_only")), "cwd_project": r.get("cwd_project"),
                          "notes": [{"name": mstate.offload_shown(n.get("path"), srv.cfg) if r.get("hook") == "offload"
                                     else mstate.held_name(n.get("path")) if n.get("held")
-                                    else Path(str(n.get("path", ""))).stem, "id": _id_if_note(srv, n.get("path")),
+                                    else _tool_name(n.get("path")) if r.get("hook") == "tools"
+                                    else mstate.held_name(n.get("path")), "id": _id_if_note(srv, n.get("path")),
                                     "project": n.get("project"), "cos": n.get("cos"), "gate": n.get("gate"), "z": n.get("z")}
                                    for n in r.get("notes", [])],
                          "why": explain(r, lang)})
@@ -528,7 +536,7 @@ def api_activity(srv, q):
     h = mstate.health_summary(sd)
     return {"receipts": receipts,
             "stats": {"today": st["today"], "sessions": len(st["sessions"]), "main": sum(s["main"] for s in st["sessions"]),
-                      "sub": sum(s["sub"] for s in st["sessions"]), "top": [[Path(str(p)).stem, n] for p, n in st["top"]]},
+                      "sub": sum(s["sub"] for s in st["sessions"]), "top": [[mstate.held_name(p), n] for p, n in st["top"]]},
             "health": {"ok": not (h["degraded"] or h["errors"] or h["hooks_err"]),
                        "keyword_only": sum(n for m, n in h["degraded"].items() if "keyword-only" in m),
                        "errors": len(h["errors"]) + (1 if h["hooks_err"] else 0), "line": mstate.health_line(sd)},
@@ -681,7 +689,9 @@ class Handler(BaseHTTPRequestHandler):
 def main(cfg, port, open_browser, lang=None):
     srv = make_server(cfg, port, lang=server_lang(lang))
     url = srv.url()
-    print(f"mind review page: {url}\n(only this Mac can open it; the link works until you stop the server with Ctrl+C)")
+    import mplatform
+    here = "this Mac" if mplatform.system() == "darwin" else "this computer"  # B19
+    print(f"mind review page: {url}\n(only {here} can open it; the link works until you stop the server with Ctrl+C)")
     sys.stdout.flush()
     if open_browser:
         import mplatform

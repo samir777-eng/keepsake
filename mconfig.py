@@ -68,10 +68,28 @@ def config_path():
     return (_expand(os.environ["MIND_DATA_DIR"]) if os.environ.get("MIND_DATA_DIR") else default_data_dir()) / "config.json"
 
 
+def _read_regular(path):
+    """B19: the UTF-8 text of `path` only when it is a regular file (OSError for a FIFO, device or folder: never waited
+    on). Kept here, stdlib only, because the guard hook imports mconfig alone (mstate/mplatform hold the same rule)."""
+    if os.name == "nt":
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    import stat
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(22, "not a regular file", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    with open(fd, "r", encoding="utf-8") as f:
+        return f.read()
+
+
 def read_file(path=None):
     """The raw config file as a dict; {} when it is missing, unreadable or not a JSON object."""
     try:
-        data = json.loads(Path(path or config_path()).read_text(encoding="utf-8"))
+        data = json.loads(_read_regular(Path(path or config_path())))
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -263,7 +281,7 @@ def auto_memory_dir(home=None):
     found = None
     for f in (home / ".claude/settings.json", home / ".claude/settings.local.json"):
         try:
-            v = json.loads(f.read_text(encoding="utf-8")).get("autoMemoryDirectory")
+            v = json.loads(_read_regular(f)).get("autoMemoryDirectory")  # B19: never waits on a FIFO
         except (OSError, ValueError, AttributeError):
             continue
         if isinstance(v, str) and (v.startswith("/") or v.startswith("~/")):
