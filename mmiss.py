@@ -32,11 +32,14 @@ _DEVNULL = re.compile(r"\d?>>?[ \t]*/dev/null|\d?>&\d")  # discarding output wri
 _SPLIT = re.compile(r"[\s|;&<>()`'\"]+")  # the fallback word split when a command does not parse (unbalanced quotes)
 
 
-def _words(cmd):
-    """The command's words, shell-quoting removed (linear in the command's length)."""
+def _words(cmd, windows=None):
+    """The command's words, shell-quoting removed (linear in the command's length). On Windows a backslash is a path
+    separator, never an escape (C:\\m\\a.md stays whole)."""
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
+        if (os.name == "nt") if windows is None else windows:
+            lex.escape = ""
         return list(lex)
     except ValueError:
         return _SPLIT.split(cmd)

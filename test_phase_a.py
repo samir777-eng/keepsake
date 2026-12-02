@@ -1224,6 +1224,12 @@ class TestMissLog(StateBase):
         self.assertEqual(self.read(self.note, sid="h2"), [str(self.note)])
         self.assertTrue(self.log()[-1]["held"])
 
+    def test_windows_backslash_paths_survive_word_splitting(self):  # B18 CI: Windows Bash commands name C:\... paths
+        import mmiss
+        self.assertEqual(mmiss._words(r"cat C:\m\n\a.md # x", windows=True)[:2], ["cat", r"C:\m\n\a.md"])
+        self.assertEqual(mmiss._words(r"cat 'C:\m x\a.md'", windows=True), ["cat", r"C:\m x\a.md"])
+        self.assertEqual(mmiss._words(r"cat a\ b.md", windows=False), ["cat", "a b.md"])  # POSIX unchanged
+
     def test_no_prompt_or_command_text_is_stored(self):
         mversion.migrate(self.cfg)
         self.note.write_bytes((self.note.read_text(encoding="utf-8") + "edited outside\n").encode())
