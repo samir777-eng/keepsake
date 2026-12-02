@@ -2415,7 +2415,8 @@ def main(argv=None):
             lock = open(mplatform.regular_source(ddir / ".index.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "w",
                         encoding="utf-8", newline="")
         except OSError as err:
-            print(f"index not run: {ddir / '.index.lock'} is not usable as a lock file ({type(err).__name__})"); return
+            print(f"index not run: {ddir / '.index.lock'} is not usable as a lock file ({type(err).__name__})")
+            raise SystemExit(1)  # B20 (c): nothing was refreshed because of a problem -> exit 1 (same text, stdout)
         if not mplatform.acquire(lock, blocking=False):
             print("another index run is in progress"); return
         import mstate
@@ -2433,11 +2434,11 @@ def main(argv=None):
             if not mversion.index_writable(db):
                 db.close()
                 print(f"index not written: {index_path(cfg)} has a newer or unreadable data version (`mind doctor`)")
-                return
+                raise SystemExit(1)
             if not mversion.index_current(db):  # migration failed or was busy: update() needs the current columns
                 db.close()
                 print("index not migrated yet; see `mind doctor`")
-                return
+                raise SystemExit(1)
             if e:
                 e.timeout = 60
                 st = mindex.maintain(cfg, db, e, force=a.recalibrate)
@@ -2447,6 +2448,11 @@ def main(argv=None):
                 print(mindex.maintain(cfg, db, None, force=a.recalibrate))
         except sqlite3.Error as err:
             _log(cfg, f"index: {err}"); print(f"index failed: {err}")
+            try:
+                db.close()
+            except (NameError, sqlite3.Error):  # default_db itself failed, or the handle is already unusable
+                pass
+            raise SystemExit(1)
     elif a.cmd == "capture":
         import mcapture
         if a.hook:

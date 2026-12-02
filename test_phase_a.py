@@ -1761,6 +1761,82 @@ class TestFifoSafeReaders(_Quick, unittest.TestCase):
         self.assertEqual(self.quick(lambda: mmiss.misses(state_dir=self.state)), [])
 
 
+class TestIndexExitStatus(unittest.TestCase):
+    """B20 (c): `mind index` exits 1 when nothing was refreshed because of a problem (index failed / not run / not
+    written / not migrated), 0 for a good run and when another run already holds the lock. Printed text unchanged."""
+    def setUp(self):
+        self.here = Path(__file__).resolve().parent
+        t = tmpdir(self)
+        self.home, self.data = t / "home", t / "data"
+        g = self.home / ".claude" / "projects" / mconfig.slug(self.home) / "memory"
+        g.mkdir(parents=True); self.data.mkdir()
+        mem(g / "office-network.md", "office-network", "The office network uses VLAN 20")
+        (self.data / "config.json").write_bytes(json.dumps({"user_name": "Tester", "embed_model": None, "journal": None,
+                                                            "backup": None}).encode())
+
+    def env(self):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("MIND_") and k != "CLAUDECODE"}
+        e.update(HOME=str(self.home), USERPROFILE=str(self.home), MIND_DATA_DIR=str(self.data))
+        return e
+
+    def index(self):
+        r = subprocess.run([sys.executable, "-I", str(self.here / "mind.py"), "index"], capture_output=True, text=True,
+                           timeout=120, env=self.env(), encoding="utf-8")
+        self.assertNotIn("Traceback", r.stderr)
+        return r
+
+    def test_good_run_exits_0(self):
+        r = self.index()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.data / "index.db").is_file())
+
+    def test_another_run_in_progress_exits_0(self):
+        import mplatform
+        with open(str(self.data / ".index.lock"), "w", encoding="utf-8", newline="") as lock:
+            self.assertTrue(mplatform.acquire(lock, blocking=False))
+            r = self.index()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, "another index run is in progress\n")
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "mkfifo"), "FIFOs are POSIX only")
+    def test_fifo_lock_exits_1(self):
+        os.mkfifo(str(self.data / ".index.lock"))
+        r = self.index()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, f"index not run: {self.data / '.index.lock'} is not usable as a lock file (OSError)\n")
+
+    def test_folder_lock_exits_1(self):
+        (self.data / ".index.lock").mkdir()
+        r = self.index()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith(f"index not run: {self.data / '.index.lock'} is not usable as a lock file ("),
+                        r.stdout)
+
+    def test_newer_index_exits_1(self):
+        self.assertEqual(self.index().returncode, 0)
+        import sqlite3
+        db = sqlite3.connect(str(self.data / "index.db"))
+        db.execute("UPDATE meta SET v='99' WHERE k='schema_version'"); db.commit(); db.close()
+        r = self.index()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.stdout, f"index not written: {self.data / 'index.db'} has a newer or unreadable data version "
+                                   "(`mind doctor`)\n")
+
+    def test_sqlite_error_exits_1(self):
+        import io, sqlite3
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home), "MIND_DATA_DIR": str(self.data),
+                                          "MIND_CONFIG": str(self.data / "config.json"),
+                                          "MIND_STATE_DIR": str(self.data / "state")}), \
+                mock.patch.object(mindex, "embedder_from_config", return_value=None), \
+                mock.patch.object(mindex, "maintain", side_effect=sqlite3.OperationalError("disk I/O error")), \
+                redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            mind.main(["index"])
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(out.getvalue(), "index failed: disk I/O error\n")
+
+
 _SWEEP_SETUP = r"""
 import json, os, sys, time
 from pathlib import Path
@@ -1797,8 +1873,9 @@ class TestFifoSweep(unittest.TestCase):
     and its .bak, schema.json, decisions, logs, session state, locks, notes, a project with a HANDOFF and a due note,
     settings.json). Every regular file in the data dir, the state dir, the memory folders, the HANDOFF and
     ~/.claude/settings.json is replaced by a FIFO in turn, and the real entry points (the hooks with their stdin
-    payloads, and `mind index` first and alone) run as subprocesses: each must exit 0 within LIMIT seconds of its own
-    start, and no background `mind index` that `sync --hook` starts may be left running."""
+    payloads, and `mind index` first and alone) run as subprocesses: each must exit 0 (`mind index` may exit 1 when it
+    refused, without a traceback; B20) within LIMIT seconds of its own start, and no background `mind index` that
+    `sync --hook` starts may be left running."""
     # seconds per process, from its own start (the hooks' own timeouts are 5-60 s); slow CI: KEEPSAKE_SWEEP_LIMIT
     LIMIT = float(os.environ.get("KEEPSAKE_SWEEP_LIMIT") or 10)
     SIDECARS = ("index.db-wal", "index.db-shm", "index.db-journal")  # SQLite's files beside the index
@@ -1960,7 +2037,12 @@ class TestFifoSweep(unittest.TestCase):
         try:
             for argv, p, t0, err in procs:
                 try:
-                    if p.wait(max(0.1, self.LIMIT - (time.monotonic() - t0))):  # no crash either (a traceback)
+                    rc = p.wait(max(0.1, self.LIMIT - (time.monotonic() - t0)))
+                    text = mstate.read_text(err, encoding="utf-8", errors="replace") if rc else ""
+                    # B20 (c): `mind index` exits 1 when it refused (e.g. its lock file is a FIFO); never a traceback
+                    refused = rc == 1 and list(argv[-2:]) == [str(Path(self.here) / "mind.py"), "index"] \
+                        and "Traceback" not in text
+                    if rc and not refused:  # no crash either (a traceback)
                         stuck.append(f"{f.relative_to(self.sb)}: {' '.join(Path(a).name for a in argv)} exited "
                                      f"{p.returncode}: " + mstate.read_text(err, encoding="utf-8", errors="replace")[-300:])
                 except subprocess.TimeoutExpired:

@@ -178,8 +178,10 @@ class TestIndexMigration(Base):
         out = io.StringIO()
         with mock.patch.object(mind, "default_config", return_value=self.cfg), mock.patch.object(mindex, "embedder_from_config",
                                                                                                  return_value=None), \
-                mock.patch.object(mindex, "update", side_effect=AssertionError("wrote")), redirect_stdout(out):
+                mock.patch.object(mindex, "update", side_effect=AssertionError("wrote")), redirect_stdout(out), \
+                self.assertRaises(SystemExit) as cm:
             mind.main(["index"])
+        self.assertEqual(cm.exception.code, 1)  # B20 (c): not refreshed -> exit 1
         self.assertIn("newer", out.getvalue())
         self.assertEqual(str(meta_version(self.idx)), "99")
         mem(self.g / "beta.md", "beta", "beta note about the office printer")
@@ -461,8 +463,10 @@ class TestUnmigratedIndex(Base):
     def run_index(self, **patches):
         out = io.StringIO()
         with mock.patch.object(mind, "default_config", return_value=self.cfg), \
-                mock.patch.object(mindex, "embedder_from_config", return_value=None), redirect_stdout(out):
+                mock.patch.object(mindex, "embedder_from_config", return_value=None), redirect_stdout(out), \
+                self.assertRaises(SystemExit) as cm:
             mind.main(["index"])
+        self.assertEqual(cm.exception.code, 1)  # B20 (c): not refreshed -> exit 1
         return out.getvalue()
 
     def test_mind_index_after_failed_migration(self):

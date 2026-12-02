@@ -113,7 +113,7 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind mute <note>` / `mind unmute <note>` | never point to a note (it stays in memory) |
 | `mind forget <note>` | delete a note (asks in a dialog; kept in a 30-day trash) |
 | `mind doctor` | health check: secrets, broken notes, index state |
-| `mind index` | refresh the search index and the keyword gate's calibration (runs by itself at session start) |
+| `mind index` | refresh the search index and the keyword gate's calibration (runs by itself at session start); exits 1 when the refresh was refused or failed, 0 when another run is already in progress |
 | `mind config --show` | every setting and where it came from |
 | `mind init` | first-run setup (or `--force` to redo it) |
 
