@@ -716,13 +716,16 @@ def _names_project(prompt, project):
     return bool(words) and all(re.search(rf"(?<![a-z0-9]){re.escape(w)}", prompt.lower()) for w in words)
 
 
-def outside_project_ok(h, hits, prompt, margin, top=10):
+def outside_project_ok(h, hits, prompt, margin, top=10, sibling_top=None):
     """Session outside every project: a project-dir note passes only if the prompt is about that project (a sibling
-    note of it is also in the top vector hits, or the prompt names it) or it clears its gate by `margin`. Generic
-    workflow notes (e.g. one project's 'shift handoff') otherwise fire on every routine prompt. Chosen on eval dev."""
+    note of it ranks in the top `sibling_top` vector hits, or the prompt names it) or it clears its gate by `margin`.
+    Generic workflow notes (e.g. one project's 'shift handoff') otherwise fire on every routine prompt. Chosen on eval
+    dev. `sibling_top` None = `top` (the pre-B23 rule); 0 = the sibling route is off (the hook's default since B23:
+    that route let through most wrong other-project notes on 14 days of real prompts, PLAN.md B23)."""
     if _is_global(h.get("project")):
         return True
-    if any(o is not h and o.get("project") == h["project"] and o.get("vec_rank") is not None and o["vec_rank"] < top
+    n = top if sibling_top is None else sibling_top
+    if any(o is not h and o.get("project") == h["project"] and o.get("vec_rank") is not None and o["vec_rank"] < n
            for o in hits):
         return True
     if _names_project(prompt, h["project"]):
@@ -826,7 +829,8 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         def gate(hits):  # the injection gate over these hits (B18: run again with the held notes in, for the pointer)
             if any(h["cos"] is not None for h in hits):
                 keep = [h for h in hits if passes_gate(h, s, proj) and
-                        (proj or outside_project_ok(h, hits, q, s["outside_margin"], s["top"]))]
+                        (proj or outside_project_ok(h, hits, q, s["outside_margin"], s["top"],
+                                                   sibling_top=int(s["outside_sibling_top"])))]
                 if keep:  # only notes nearly as strong as the best one (3rd-ranked pointers were mostly noise)
                     best = max(h["cos"] for h in keep)
                     keep = [h for h in keep if h["cos"] >= best - s["rel_margin"]]

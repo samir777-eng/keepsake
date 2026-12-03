@@ -156,8 +156,14 @@ def _recall_ok(k, v):
 # mindex, so mconfig loads without the rest of mind (guard.py may run under the system Python 3.9).
 RECALL_DEFAULTS = {"max_notes": 2, "min_prompt_words": 4, "gate_mode": "pct", "top": 10,
             "bm25_min_alone": 14.0,  # retired in B5 (the keyword gate below replaced it); still accepted in old configs
-            "other_project_margin": 0.10,  # session in project A, note from project B: 5 judged injections, 0 useful (2026-11-22)
+            # session in project A, note from project B: its gate + this. 0.10 from 2026-11-22 (5 judged injections, 0
+            # useful) until B23 (2026-12-03): 0.20 with outside_sibling_top 0 cut wrong notes 16 -> 10 on 14 days of
+            # real prompts (judged, no useful lost) and 12 -> 4 on a blind held-out set (1 useful lost); PLAN.md B23
+            "other_project_margin": 0.20,
             "outside_margin": 0.05,  # session outside every project (outside_project_ok, chosen on eval dev)
+            # session outside every project: a project's note may also pass because another note of its project ranks
+            # in the top N vector hits. 0 = that route is off (B23, same measurement); 10 = the pre-B23 behaviour
+            "outside_sibling_top": 0,
             "rel_margin": 0.01,
             "z_min": 3.0,  # the note must stand out from all notes for this prompt (eval/stand_out.py, chosen on dev)
             "session_token_budget": 1500,  # approx tokens (chars/4) recall may inject into one session's main context
@@ -190,13 +196,13 @@ RECALL_DEFAULTS = {"max_notes": 2, "min_prompt_words": 4, "gate_mode": "pct", "t
             # on b11-verify.html, 2026-11-25 (bench/B11-VERIFY.md)
             "verify_at_read": "missing"}
 _RECALL_CHOICES = {"verify_at_read": ("off", "missing", "changed")}
-# (low, high, low excluded) for the keyword gate's numbers; out of range = invalid (default used, reported)
+# (low, high, low excluded) for the keyword gate's and other recall numbers; out of range = invalid (default used, reported)
 _RECALL_RANGES = {"bm25_gate_pct": (0, 1, True), "bm25_rel": (0, 1, True), "bm25_gate_floor": (0, None, False),
                   "bm25_z_min": (0, None, False), "bm25_fallback_k": (0, None, False),
                   "bm25_other_project_margin": (0, None, False), "bm25_outside_margin": (0, None, False),
                   "bm25_min_coverage": (0, 1, False), "bm25_second_coverage": (0, 1, False),
                   "bm25_min_gap": (0, None, False), "min_coverage": (0, 1, False), "second_coverage": (0, 1, False),
-                  "lex_agree_top": (0, None, False)}
+                  "lex_agree_top": (0, None, False), "outside_sibling_top": (0, None, False)}
 _CHECKS = {
     "user_name": name_ok,
     "memory_root": _path_ok,

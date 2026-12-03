@@ -214,6 +214,46 @@ class TestReview4(Base):
         self.assertTrue(mindex.passes_gate(h, s, cwd_project=None) or True)
         h2 = dict(h, cos=h["gate"] + 0.01)
         self.assertFalse(mindex.passes_gate(h2, s, cwd_project="beta"))
+    def test_hook_other_project_note_needs_twenty_points(self):  # B23: other_project_margin 0.10 -> 0.20
+        from unittest import mock
+        mem(self.cfg.projects/f"{mconfig.slug(self.cfg.repos)}-alpha"/"memory"/"h.md", "alpha-handoff", "write the handoff for alpha sessions")
+        mindex.update(self.cfg, self.db, self.e); mindex.calibrate(self.cfg, self.db, self.e, [("tell me a joke about cats", "x")] * 30)
+        beta = self.cfg.repos/"beta"; beta.mkdir(parents=True); (beta/".git").mkdir()
+        orig = mindex.recall
+
+        def at(delta):  # the alpha note scores its own gate + delta
+            def fake(*a, **k):
+                hs = orig(*a, **k)
+                for x in hs:
+                    if x["stem"] == "h":
+                        self.assertIsNotNone(x["gate"]); x["cos"] = x["gate"] + delta
+                return hs
+            return fake
+        for delta, sid, want in ((0.15, "b1", False), (0.25, "b2", True)):
+            with mock.patch.object(mindex, "recall", at(delta)):
+                out = self.hook("write the handoff for this session", cwd=str(beta), sid=sid)
+            self.assertEqual("alpha-handoff" in out, want, (delta, out))
+    def test_hook_outside_sibling_route_off_by_default(self):  # B23: outside_sibling_top 0; 10 = the old route
+        from unittest import mock
+        d = self.cfg.projects/f"{mconfig.slug(self.cfg.repos)}-alpha"/"memory"
+        mem(d/"h.md", "alpha-handoff", "write the handoff for alpha sessions")
+        mem(d/"p.md", "alpha-pins", "pin layout of the alpha board")
+        mindex.update(self.cfg, self.db, self.e); mindex.calibrate(self.cfg, self.db, self.e, [("tell me a joke about cats", "x")] * 30)
+        orig = mindex.recall
+
+        def fake(*a, **k):  # the handoff note just over its gate (under gate + outside_margin), its sibling in the hits
+            hs = orig(*a, **k)
+            self.assertTrue(any(x["stem"] == "p" and x["vec_rank"] is not None and x["vec_rank"] < 10 for x in hs))
+            for x in hs:
+                if x["stem"] == "h":
+                    x["cos"] = x["gate"] + 0.02
+            return hs
+        for over, sid, want in (({}, "o1", False), ({"outside_sibling_top": 10}, "o2", True)):
+            with mock.patch.object(mindex, "recall", fake):
+                out = mindex.recall_hook(self.cfg, {"prompt": "write the handoff for this session", "session_id": sid,
+                                                    "cwd": str(self.tmp)}, db=self.db, embedder=self.e,
+                                         state_dir=self.state, settings=over)
+            self.assertEqual("alpha-handoff" in out, want, (over, out))
     def test_state_files_pruned_and_no_session_not_deduped(self):
         self.state.mkdir(parents=True); old = self.state/"old.json"; old.write_bytes("[]".encode())
         os.utime(old, (time.time() - 40*86400,)*2)

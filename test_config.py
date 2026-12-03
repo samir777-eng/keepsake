@@ -262,6 +262,20 @@ class TestPrecedence(Env):
         self.assertEqual(mconfig.problems(), [])
         self.assertEqual(mindex._settings(None)["lex_agree_top"], 3)
 
+    def test_b23_other_project_bars_defaults_and_range(self):  # B23: sibling route off, other project + 0.20
+        os.environ["MIND_CONFIG"] = str(self.write({}, "empty.json"))
+        s = mindex._settings(None)
+        self.assertEqual((s["other_project_margin"], s["outside_sibling_top"]), (0.20, 0))
+        for bad in (-1, 2.5, True, "10"):
+            os.environ["MIND_CONFIG"] = str(self.write({"recall": {"outside_sibling_top": bad}}, "b23bad.json"))
+            self.assertEqual(mconfig.problems(), ["recall.outside_sibling_top"], bad)  # default used, reported
+            self.assertEqual(mindex._settings(None)["outside_sibling_top"], 0)
+        os.environ["MIND_CONFIG"] = str(self.write({"recall": {"outside_sibling_top": 10,
+                                                               "other_project_margin": 0.10}}, "b23ok.json"))
+        self.assertEqual(mconfig.problems(), [])  # the pre-B23 behaviour back
+        self.assertEqual((mindex._settings(None)["outside_sibling_top"], mindex._settings(None)["other_project_margin"]),
+                         (10, 0.10))
+
     def test_b11_verify_at_read_setting(self):
         os.environ["MIND_CONFIG"] = str(self.write({}, "empty.json"))
         self.assertEqual(mindex._settings(None)["verify_at_read"], "missing")  # B11: the owner chose "missing" (2026-11-25)

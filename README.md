@@ -63,6 +63,14 @@ on about 4–5 in 10 real prompts, and added about 55–75 ms per prompt. One re
 real prompts: about 4 in 10 useful, a third harmless, and about 1 in 5 wrong (meaning search: half useful, 1 in 10
 wrong). Meaning search is more precise; keyword-only is a sound default when Ollama is not an option.
 
+**Notes from another project (meaning search).** Inside a project, another project's note is shown only when the
+prompt matches it clearly (its own bar + 0.20). Outside every project (your home folder), a project's note is shown
+only when the prompt names that project or matches the note clearly (its bar + 0.05). Until 2026-12-03 the inside bar
+was + 0.10 and, outside, a project's note also passed when another note of the same project ranked in the top 10;
+judged on 14 days of the developer's real prompts, the stricter rules cut the wrong notes from 16 to 10 with no useful
+note lost, and on a separate blind check from 12 to 4 for one useful note lost. To get the old behaviour back, set
+`"recall": {"outside_sibling_top": 10, "other_project_margin": 0.10}` in the config file.
+
 **Checking the files a note cites (on by default).** A note can name a file that has since been deleted or changed.
 keepsake adds a short warning next to a note it shows (the recall pointer, `mind recall`, `mind brief`, the MCP
 server) when a file it cites is gone: `⚠ cites `src/x.ts`, now missing — check before relying on it`. The note is

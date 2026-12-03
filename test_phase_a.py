@@ -1068,15 +1068,27 @@ class TestOutsideProject(unittest.TestCase):
         self.assertTrue(mindex.outside_project_ok(a, [a], "write the robot lab handoff", 0.05))
         self.assertTrue(mindex.outside_project_ok(a, [a], "update the Robot-Lab notes", 0.05))
 
+    def test_sibling_route_follows_sibling_top(self):  # B23: outside_sibling_top 0 = the sibling route off
+        a = self.h("shift-handoff", "robot-lab")
+        hits = [a, self.h("pin10", "robot-lab", vec_rank=7)]
+        self.assertFalse(mindex.outside_project_ok(a, hits, "write the handoff", 0.05, 10, sibling_top=0))
+        self.assertTrue(mindex.outside_project_ok(a, hits, "write the handoff", 0.05, 10, sibling_top=10))  # as before
+        self.assertTrue(mindex.outside_project_ok(a, hits, "write the handoff", 0.05, 10))  # None = `top`
+        self.assertFalse(mindex.outside_project_ok(a, hits, "write the handoff", 0.05, 10, sibling_top=7))
+        self.assertTrue(mindex.outside_project_ok(a, [a], "write the robot lab handoff", 0.05, 10, sibling_top=0))
+        self.assertTrue(mindex.outside_project_ok(dict(a, cos=0.54), hits, "write the handoff", 0.05, 10, sibling_top=0))
+
     def test_global_notes_unaffected(self):
         g = self.h("feedback_x", "-Users-lina")
         self.assertTrue(mindex.outside_project_ok(g, [g], "anything at all here", 0.05))
         self.assertTrue(mindex.outside_project_ok(g, [g], "anything", 0.05))
 
-    def test_other_project_note_in_a_project_session_needs_ten_points(self):
+    def test_other_project_note_in_a_project_session_needs_twenty_points(self):  # B23: 0.10 -> 0.20
         s = dict(mindex.DEFAULTS); h = {"cos": 0.57, "gate": 0.50, "vec_rank": 0, "z": 4.0, "n": 30, "project": "tally"}
         self.assertFalse(mindex.passes_gate(h, s, cwd_project="robot-lab"))  # 0.07 above its gate: judged wrong 3/5
-        self.assertTrue(mindex.passes_gate(dict(h, cos=0.61), s, cwd_project="robot-lab"))
+        self.assertFalse(mindex.passes_gate(dict(h, cos=0.65), s, cwd_project="robot-lab"))  # 0.15: B23 judged mostly wrong
+        self.assertTrue(mindex.passes_gate(dict(h, cos=0.71), s, cwd_project="robot-lab"))
+        self.assertTrue(mindex.passes_gate(dict(h, cos=0.61), dict(s, other_project_margin=0.10), cwd_project="robot-lab"))
         self.assertTrue(mindex.passes_gate(h, s, cwd_project="tally"))
 
 
