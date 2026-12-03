@@ -1112,6 +1112,15 @@ class TestExplainOffload(unittest.TestCase):
             self.assertNotIn("offload:", w["text"] + w["name"], lang)
 
 
+class TestExplainTools(unittest.TestCase):
+    def test_tools_receipt_has_a_label_in_both_languages(self):  # B23 M2 (B13-label): not the raw key "tools"
+        import mserve
+        self.assertEqual(mserve.hook_name("tools", "en"), "Your approved tools")
+        self.assertEqual(mserve.hook_name("tools", "ar"), "أدواتك اللي وافقت عليها")
+        self.assertEqual(mserve.HOOK_AR["tools"], mserve.hook_name("tools", "ar"))
+        self.assertIsNone(ARABIC.search(mserve.hook_name("tools", "en")))
+
+
 class TestExplainAgentRules(unittest.TestCase):
     def test_agent_rules_receipt_in_arabic(self):
         import mserve
@@ -1459,7 +1468,7 @@ RECS = [
 ]
 PAUSES = [{"scope": "all", "until": None}, {"scope": "project", "value": "alpha", "until": None, "capture_only": True},
           {"scope": "session", "value": "0123456789abcdef", "until": 1767225600}]
-HOOKS = ("recall", "subagent-start", "agent-prompt", "agent-rules", "other")
+HOOKS = ("recall", "subagent-start", "agent-prompt", "agent-rules", "other", "tools")  # "tools": B23 M2, added
 # what the Arabic page showed before B7a, for the same records (the owner's wording, byte for byte)
 WHY_AR = [
     ["قاعدة ثابتة من قواعدك، وكل وكيل فرعي بياخدها."],
@@ -1476,7 +1485,8 @@ WHY_AR = [
 ]
 PAUSE_AR = ["الذاكرة واقفة في كل حتة لحد ما ترجّعها", f"الحفظ بس (التذكير شغال) واقفة في مشروع {I('alpha')} لحد ما ترجّعها",
             f"الذاكرة واقفة في جلسة {I('01234567')} لحد {I('2026-01-01 00:00')}"]
-HOOKS_AR = ["رسالتك", "بداية وكيل فرعي", "مهمة وكيل فرعي", "قواعد لمهمة وكيل فرعي", "other"]
+HOOKS_AR = ["رسالتك", "بداية وكيل فرعي", "مهمة وكيل فرعي", "قواعد لمهمة وكيل فرعي", "other",
+            "أدواتك اللي وافقت عليها"]  # the last one added in B23 M2; the others unchanged
 
 
 class TestExplainLanguages(unittest.TestCase):

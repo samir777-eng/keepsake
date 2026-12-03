@@ -26,7 +26,7 @@ user, never a verdict. Nothing is ever edited: a fix goes through the inbox.
 import re
 from pathlib import Path
 
-import mind, mindex, mstate
+import mapproved, mind, mindex, mstate
 
 STOP = set(mindex.STOP) | {"port", "ports", "version"}
 
@@ -235,6 +235,7 @@ def find(cfg, project=None, skip=None, extra=True):
     return sorted(pairs, key=lambda p: (str(p["a"]["path"]), str(p["b"]["path"])))
 
 
+KNOWN_TYPES = ("feedback", "project", "user", "reference")  # mcapture.TYPES
 SHARED_SEP = "\n"  # never in a folder path we compare: separates the folder from a note's metadata.project
 
 
@@ -251,19 +252,29 @@ def _claim(c):
     return mind._clean(mind.safe_cut(c, CLAIM_MAX))  # checked on the full claim, then cut
 
 
-def render(cfg, pairs, limit=LIMIT_DEFAULT):
+def render(cfg, pairs, limit=LIMIT_DEFAULT, hide=None):
+    """hide(path) -> True (the CLI inside Claude Code: a note waiting for approval, B23 M1): that note is named by
+    mstate.held_name's rule with the waiting label and no claim, and the pair's reason (it quotes the claims) is
+    withheld too, as `mind search`/`recall`/`brief` show a waiting note there."""
     head = [f"memory notes that may contradict each other: {len(pairs)} pair(s); read-only, nothing was changed.", FIX]
     if not pairs:
         return "\n".join(head + ["no conflicting notes found"])
     out = head
     for p in pairs[:limit]:
-        ca, cb = _claim(p["a"]["claim"]), _claim(p["b"]["claim"])
+        held = [bool(hide and hide(n["path"])) for n in (p["a"], p["b"])]
+        sa, sb = (mstate.held_name(n["path"]) if h else n["stem"] for n, h in zip((p["a"], p["b"]), held))
+        ca, cb = (f"[{mapproved.LABEL}] {mind.HIDDEN}" if h else _claim(n["claim"])
+                  for n, h in zip((p["a"], p["b"]), held))
         # a reason quotes values from the claims: when either claim is withheld, so is the reason (a lowercased value
         # can slip past the secret patterns that caught the claim)
         hidden = any(c.startswith("(withheld:") or mind.secret_kind(c) for c in (ca, cb))
-        why = "may contradict (reason withheld: a claim looks like a secret)" if hidden else _claim(p["reason"])
-        line = (f"\n- {p['a']['stem']} vs {p['b']['stem']} [{p['type']}, {_scope_label(cfg, p['scope'])}]: {why}\n"
-                f"  A ({p['a']['stem']}): {ca}\n  B ({p['b']['stem']}): {cb}")
+        why = ("may contradict (reason withheld: a note waits for the user's approval)" if any(held) else
+               "may contradict (reason withheld: a claim looks like a secret)" if hidden else _claim(p["reason"]))
+        # a type is free frontmatter text: for a pair with a waiting note only a known type is printed (review R1 I1);
+        # the scope label is a folder name or a metadata.project token (a short safe token, not injection-checked)
+        typ = p["type"] if not any(held) or p["type"] in KNOWN_TYPES else "note"
+        line = (f"\n- {sa} vs {sb} [{typ}, {_scope_label(cfg, p['scope'])}]: {why}\n"
+                f"  A ({sa}): {ca}\n  B ({sb}): {cb}")
         out.append("\n".join(l if not mind.secret_kind(l) else "  (line withheld: looks like a secret)"
                              for l in line.split("\n")))
     if len(pairs) > limit:
@@ -280,5 +291,7 @@ def run(cfg, project=None, limit=LIMIT_DEFAULT):
         print(f"mind conflicts: unknown project '{project}'")
         return 1
     mute = mstate.muted()
-    print(render(cfg, find(cfg, project, skip=lambda f: str(f) in mute or str(Path(f).resolve()) in mute), limit))
+    hide = mapproved.View(cfg).waiting if mind._in_claude_code() else None  # B23 M1: as mind search/recall/brief
+    print(render(cfg, find(cfg, project, skip=lambda f: str(f) in mute or str(Path(f).resolve()) in mute), limit,
+                 hide))
     return 0

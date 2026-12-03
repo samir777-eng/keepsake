@@ -376,9 +376,11 @@ def api_restore(srv, b):
 # ------------------------------------------------------------------ 3. activity
 
 HOOK_AR = {"recall": "رسالتك", "subagent-start": "بداية وكيل فرعي", "agent-prompt": "مهمة وكيل فرعي",
-           "agent-rules": "قواعد لمهمة وكيل فرعي", "offload": "ملفات على هارد تاني"}
+           "agent-rules": "قواعد لمهمة وكيل فرعي", "offload": "ملفات على هارد تاني",
+           "tools": "أدواتك اللي وافقت عليها"}  # B23 M2: the tools receipt (B13) had no label
 HOOK_EN = {"recall": "Your message", "subagent-start": "Subagent start", "agent-prompt": "Subagent task",
-           "agent-rules": "Rules for a subagent task", "offload": "Files on another drive"}
+           "agent-rules": "Rules for a subagent task", "offload": "Files on another drive",
+           "tools": "Your approved tools"}
 # The activity explanations, one table per language. In Arabic every {x} value is wrapped in Unicode isolates (Latin
 # inside Arabic); English needs none. "sep" joins the why and the where of one note.
 TEXT = {

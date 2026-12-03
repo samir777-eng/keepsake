@@ -2,7 +2,7 @@
 
 Every fixture lives in a temp folder (memory root, project root, journal, vault, data dir, HOME); nothing reads or
 writes the owner's data. The server is run as a real stdio subprocess for the protocol and read-only checks."""
-import hashlib, io, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, unittest
+import hashlib, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -1673,6 +1673,94 @@ class TestAutoMemoryOff(Fixture):
         res, text = self.call("search", {"terms": ["indentation"]})
         self.assertNotIn(self.OFF, text); self.assertIn("indentation", text)
         self.assertTrue(self.run1("resources/list")["result"]["resources"])
+
+
+class TestGoldenMcp(Fixture):
+    """B23 M3 (B12-golden): eval/golden.py snapshots the MCP server's output, so an MCP change shows in golden_diff.
+    Run here against this throwaway install only (MIND_CONFIG / MIND_DATA_DIR / HOME), never the real one."""
+
+    def setUp(self):
+        super().setUp()
+        golden = HERE / "eval" / "golden.py"
+        if not golden.is_file():  # a private eval script: not in the public export
+            self.skipTest("eval/golden.py is not part of this tree")
+        self.proj = proj = re.search(r'BRIEF_PROJECTS = \("([^"]+)"', golden.read_text(encoding="utf-8")).group(1)
+        repo = self.tmp / "repos" / proj  # golden's first brief project
+        (repo / ".git").mkdir(parents=True)
+        (repo / "HANDOFF.md").write_bytes(f"# Handoff {proj}\n\nNext: leave balances report\n".encode())
+        pm = self.alpha_rule.parent.parent.parent / f"{mconfig.slug(self.tmp / 'repos')}-{proj}" / "memory"
+        note(pm / "project_payroll.md", "Payroll module", f"{proj} keeps payroll math in one module", kind="project")
+        r = self.mind("index"); self.assertEqual(r.returncode, 0, r.stderr)  # migrate: the baseline approves these
+        self.assertTrue((self.data / "state" / "approved.json").is_file())
+        # written outside keepsake after the baseline: waits for approval (held); feedback_quiet is muted (Fixture)
+        self.waiting = note(self.g / "feedback_waiting.md", "Waiting rule", "Use the qx7 indentation lever everywhere")
+        r = self.mind("index"); self.assertEqual(r.returncode, 0, r.stderr)
+        self.out = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.out, True)
+
+    def golden(self, name):
+        r = subprocess.run([sys.executable, "-I", str(HERE / "eval" / "golden.py"), str(self.out / name)], env=self.env,
+                           cwd=str(self.tmp), capture_output=True, text=True, timeout=300, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads((self.out / name).read_text(encoding="utf-8"))
+
+    def diff(self, a, b):
+        return subprocess.run([sys.executable, "-I", str(HERE / "eval" / "golden_diff.py"), str(self.out / a),
+                               str(self.out / b)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+
+    def test_snapshot_has_the_mcp_section_read_only_and_stable(self):
+        before = snapshot(self.tmp)
+        snap = self.golden("a.json")
+        self.assertEqual(snapshot(self.tmp), before)  # nothing in the install was written, not even index -wal/-shm
+        m = snap["mcp"]
+        self.assertEqual(sorted(t["name"] for t in m["tools/list"]), TOOL_NAMES)
+        calls = m["tools/call"]
+        self.assertEqual(sorted(calls), TOOL_NAMES)
+        text = lambda r: r["content"][0]["text"]
+        brief = calls["brief"][self.proj]
+        self.assertFalse(brief["isError"], brief); self.assertIn("payroll math in one module", text(brief))
+        self.assertTrue(calls["recall"]); self.assertTrue(calls["search"])
+        for r in list(calls["recall"].values()) + list(calls["search"].values()) + [calls["conflicts"], calls["tools"]]:
+            self.assertIn("content", r)
+        self.assertIn("decisions timeline", text(calls["timeline"]["all"]))
+        self.assertTrue(any(x["uri"].startswith("keepsake://note/") for x in m["resources/list"]["resources"]))
+        self.assertEqual([p["name"] for p in m["prompts/list"]], ["catchup", "brief", "rules"])
+        rules = m["prompts/get"]["rules"]["messages"][0]["content"]["text"]
+        self.assertIn("Tabs for indentation", rules)
+        self.assertIn("payroll", m["prompts/get"]["brief " + self.proj]["messages"][0]["content"]["text"])
+        self.assertNotIn(str(self.out), json.dumps(m))
+
+    def test_held_and_muted_notes_act_as_live(self):  # B23 M3 follow-up: seeded from the live state folder
+        snap = self.golden("a.json")
+        for section in ("mcp", "rules_digest", "rules_digest_full", "recall_hook"):
+            got = json.dumps(snap[section], ensure_ascii=False)
+            self.assertNotIn("qx7", got, section)  # the waiting note is held
+            self.assertNotIn("Quiet zebra", got, section); self.assertNotIn("zebra indentation trick", got, section)
+        m = json.dumps(snap["mcp"], ensure_ascii=False)
+        self.assertNotIn("feedback_quiet", m); self.assertNotIn("feedback_waiting", m)
+        self.assertIn("Tabs for indentation", m)  # approved, unmuted notes still show
+
+    def test_snapshot_is_the_owner_terminal_view_wherever_it_runs(self):  # B23 review R1 m1
+        note(self.g / "feedback_مثال.md", "Arabic stem", "an outside note with a non-plain stem")  # waits; held_name: "a note"
+        self.env["CLAUDECODE"] = "1"
+        self.golden("cc.json")
+        self.env.pop("CLAUDECODE", None)
+        self.golden("own.json")
+        r = self.diff("own.json", "cc.json")
+        self.assertEqual(r.returncode, 0, r.stdout); self.assertIn("0 difference(s)", r.stdout)
+
+    def test_golden_diff_sees_an_mcp_change(self):
+        self.golden("a.json"); self.golden("b.json")
+        r = self.diff("a.json", "b.json")
+        self.assertEqual(r.returncode, 0, r.stdout); self.assertIn("0 difference(s)", r.stdout)  # two runs compare equal
+        snap = json.loads((self.out / "b.json").read_text(encoding="utf-8"))
+        snap["mcp"]["tools/call"]["tools"]["content"][0]["text"] += "\nchanged"
+        (self.out / "b.json").write_text(json.dumps(snap), encoding="utf-8")
+        r = self.diff("a.json", "b.json")
+        self.assertEqual(r.returncode, 1, r.stdout); self.assertIn("/mcp/tools/call/tools/content", r.stdout)
+        del snap["mcp"]  # a snapshot from before B23 M3: the whole section is reported, not a crash
+        (self.out / "b.json").write_text(json.dumps(snap), encoding="utf-8")
+        r = self.diff("a.json", "b.json")
+        self.assertEqual(r.returncode, 1, r.stdout); self.assertIn("/mcp: only in A", r.stdout)
 
 
 if __name__ == "__main__":

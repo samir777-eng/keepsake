@@ -13,7 +13,7 @@ are left out; a secret-looking line is withheld.
 import re, time
 from pathlib import Path
 
-import mind, mstate
+import mapproved, mind, mstate
 
 LIMIT_DEFAULT, LIMIT_MAX, TEXT_MAX = 30, 100, 200
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -47,8 +47,10 @@ def _note_entries(f, text):
     return out
 
 
-def entries(cfg, project=None, skip=None):
-    """[(date, source label, text)] from every source, unsorted and uncut."""
+def entries(cfg, project=None, skip=None, hide=None):
+    """[(date, source label, text)] from every source, unsorted and uncut. hide(path) -> True (the CLI inside Claude
+    Code: a note waiting for approval, B23 M1): that note's entries keep their dates but name it by mstate.held_name's
+    rule with the waiting label and no text, as `mind search`/`recall`/`brief` show a waiting note there."""
     out = []
     files = mind.project_notes(cfg, project) if project else list(mind.memory_files(cfg))
     for f in files:
@@ -58,7 +60,13 @@ def entries(cfg, project=None, skip=None):
             text = f.read_text(errors="replace", encoding="utf-8")
         except OSError:
             continue
-        if not mind.INJECTION.search(text):  # an injection-looking note is left out whole, not line by line
+        if mind.INJECTION.search(text):  # an injection-looking note is left out whole, not line by line
+            continue
+        if hide and hide(f):
+            name = mstate.held_name(f)
+            label = "a note" if name == "a note" else f"note {name}"
+            out += [(d, label, f"[{mapproved.LABEL}] {mind.HIDDEN}") for d, _, _ in _note_entries(f, text)]
+        else:
             out += _note_entries(f, text)
     key = mind.resolve(cfg, project) if project else None
     for proj, label, f in mind.handoffs(cfg):
@@ -126,5 +134,7 @@ def run(cfg, project=None, since=None, limit=LIMIT_DEFAULT):
         print(f"mind timeline: unknown project '{project}'")
         return 1
     mute = mstate.muted()
-    print(render(entries(cfg, project, skip=lambda f: str(f) in mute or str(Path(f).resolve()) in mute), limit, since))
+    hide = mapproved.View(cfg).waiting if mind._in_claude_code() else None  # B23 M1: as mind search/recall/brief
+    print(render(entries(cfg, project, skip=lambda f: str(f) in mute or str(Path(f).resolve()) in mute, hide=hide),
+                 limit, since))
     return 0
