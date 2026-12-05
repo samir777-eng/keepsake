@@ -29,7 +29,8 @@ to be false, that is a security bug: please report it (see `SECURITY.md`).
 
 - **A memory is saved only after your own decision.** Proposals are only proposals. To save one you type
   `memory accept N` as your whole message, and then click **Save** in a dialog that keepsake's own code shows (macOS
-  `osascript`, Linux zenity/kdialog/Tk, Windows a WinForms window). The dialog shows the claim, your own words it came
+  `osascript` (AppleScript or JavaScript for Automation), Linux zenity/kdialog/Tk, Windows a WinForms window). The
+  dialog shows the claim, your own words it came
   from and the note it goes to. Text in the conversation cannot click the dialog.
 - **Proposals come only from what you typed.** The capture step reads the messages you typed (never tool output,
   pastes, summaries or system text) and the assistant's prose, and every proposal must quote at least five of your own
@@ -37,7 +38,37 @@ to be false, that is a security bug: please report it (see `SECURITY.md`).
   decide.
 - **Notes written outside keepsake wait for you.** keepsake records a sha256 fingerprint of every note you approved.
   A note that is new or was changed by something else is held back from Claude's context, the subagent rules, the MCP
-  server and the `AGENTS.md` export until you approve it (in the same kind of dialog). The file itself is not touched.
+  server and the `AGENTS.md` export until you approve it (in the same kind of dialog; up to 10 at once in one
+  scrolling dialog that shows every change in full and enables Approve only after you scroll to the end). The file
+  itself is not touched.
+- **A group dialog's lines cannot be forged by a note.** Two layers. First, characters outside a small known set
+  are drawn as `<U+...>` code points: the set is ASCII, Latin-1, Latin Extended-A, the Latin Extended-B letters
+  whose base without accents is an ASCII letter (plus ș ț ə), Greek and Cyrillic letters,
+  Hebrew letters and points, Arabic letters, digits, core harakat and punctuation (no presentation forms), common
+  punctuation (dashes, quotes, bullet, ellipsis), four arrows, and common CJK ideographs, kana and Hangul syllables.
+  keepsake then cuts every line at 60 columns (CJK and symbols count two), never between a letter and its marks (a
+  mark is kept only after a letter of its own script, two at most). Second, the dialog refuses to open if any
+  laid-out line is wider than its view: the macOS panel measures the laid-out text before it is shown, the Linux Tk
+  window measures every line while it is still hidden, the Windows window measures every line before it is shown; each
+  check fails closed (a measure that is missing or not a number refuses).
+  A refused group is approved one note at a time. The macOS check was run on a Mac; the Tk check ran with Tk 8.5 on
+  macOS, not on Linux; the Windows check has not been run on a real Windows machine. None of the views wraps a line:
+  each switches wrapping off. On Linux only the Tk window is used (zenity and kdialog word-wrap), so without python3-tk
+  the notes are approved one at a time. Every line from a note starts with `| ` (a diff line `- ` / `+ `) and every
+  piece of a cut line with `|↳` (`-↳` / `+↳`); only keepsake's own lines start with `◆`, and `◆` and anything like it
+  are outside the set, so a note's copy is drawn. So a note cannot make a line that looks like the start of another
+  note, an `@ line`, a removed or added line or the ending. Notes are told apart by `waiting #n`; a note whose file name
+  is not plain is also called `a note (sha 1a2b3c4d5e6f)` (the first 12 hex of its sha256, also on the review page's
+  card). Hidden characters, private-use and unassigned code points, letters that draw as nothing and spaces other than
+  the normal one are drawn as `<U+...>` in every dialog. In an edit, inside the changed part only, these are drawn as
+  `<U+...>` too: a compatibility character (NFKC changes it); a letter in keepsake's short table of Cyrillic, Greek and
+  IPA look-alikes of Latin letters (capitals included); a non-ASCII letter whose base is not an ASCII letter in a word
+  that is otherwise ASCII (`Ɩogin`, `stopǃ`); and a letter in a word that mixes scripts (kana and kanji count as one).
+  This is a heuristic, not a complete confusables check: a look-alike outside the table inside a word of its own
+  script (an all-Cyrillic or all-Greek word) is shown as it is. The bytes recorded
+  are the bytes shown: the ledger gets the fingerprints and keys taken before the dialog, and on macOS and Windows the
+  group dialog also echoes the exact text it held (the Linux Tk window does not echo; it answers only with its exit
+  code and a fixed word).
 - **The MCP server is read-only.** It opens the index read-only, writes no files and no logs, and stops its own tool
   call if any of its code tries to write a file, start a process or open a network connection (except `git log`, with
   repository-configured programs switched off, and the local Ollama model). It never returns muted notes or notes
@@ -47,7 +78,8 @@ to be false, that is a security bug: please report it (see `SECURITY.md`).
   and its modification time (`stat`), within a 10 ms budget per prompt, and adds a short warning when it is gone.
 - **The review page is local.** It listens on 127.0.0.1 only, checks the Host header exactly (DNS rebinding), needs a
   per-launch token on every API call, checks Origin and `Sec-Fetch-Site` on writes, uses a hash-only Content Security
-  Policy and renders note text as text. Saving, approving and forgetting still need the dialog.
+  Policy and renders note text as text. Saving, approving and forgetting still need the dialog; a group approval on
+  the page opens one dialog for the whole group, never one per note.
 - **Nothing leaves your computer through keepsake, with one exception.** Notes, the index, the inbox and logs stay on
   disk. Recall by meaning uses a local Ollama model. The exception: proposals are drafted at the end of a session by a
   headless `claude -p` call (no tools, safe mode), which sends that session's typed messages and the assistant's prose
@@ -64,6 +96,12 @@ to be false, that is a security bug: please report it (see `SECURITY.md`).
 - **The Bash guard is a tripwire.** It denies the obvious commands that would make a memory decision or switch the
   hooks off (also through wrappers and PowerShell forms). It does not see a script, `python -c`, a heredoc fed to
   `osascript`, JavaScript for Automation, or a raw HTTP request to the review page.
+- **The scroll gate in the group dialog is a UX guard, not a security boundary.** It makes you reach the end of the
+  text before Approve unlocks; it does not prove you read it, and anything running as you can scroll and click it. On
+  Linux the Tk window has no bidi layout: right-to-left letters are drawn left to right (they read backwards), but
+  every line keeps its `| ` marker at the start. A group asks for more in one click (up to 10 notes and 16,000 characters): notes that look like
+  instructions to an AI, hold a secret-looking line, are not plain UTF-8, contain hidden characters or are too long
+  must be approved on their own.
 - **Claude Code loads `MEMORY.md` itself.** At session start Claude Code reads each memory folder's index; keepsake
   cannot stop that, so Claude may see the title line of a note that is still waiting for approval.
 - **The filters are best-effort.** Negation checks (English and Egyptian Arabic), injected-instruction patterns and

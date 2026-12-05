@@ -1189,6 +1189,7 @@ PAGE_AR = {
     "banner_old": "الرابط ده قديم أو ناقص. افتح الرابط اللي mind serve طبعه في التيرمنال.",
     "banner_missing": "الرابط ناقص. افتح الرابط اللي mind serve طبعه في التيرمنال.",
     "fail_cancelled": "محصلش حاجة: مضغطتش على الزرار في المربع اللي على الماك (أو المربع قفل لوحده بعد 40 ثانية).",
+    "fail_cancelled_group": "محصلش حاجة: مضغطتش «Approve» في المربع اللي على الماك (أو المربع قفل لوحده بعد 10 دقايق).",
     "fail_batch": "الكلام كتير على مربع واحد على الماك، فمحصلش حاجة. اختار اقتراحات أقل وجرب تاني.",
     "fail_evidence": "محصلش حاجة: في اقتراح فقرتك فيه مش هتظهر كاملة أو فيها نفي مش موجود في الجملة. ارفضه.",
     "fail_undo": "القرار ده كبير على مربع واحد على الماك، فمحصلش حاجة. امسح الملاحظات اللي اتحفظت فيه واحدة واحدة من تبويب الذكريات.",
@@ -1266,6 +1267,23 @@ PAGE_AR = {
     "or_type": "أو اكتب في الشات: {cmd}",
     "wait_approve": "مستني تضغط «Approve» في المربع اللي على الماك…",
     "approved_toast": "اتوافق عليها. keepsake هيستخدمها تاني في التذكّر.",
+    "w_select": "اختار #{n} عشان توافق عليها مع مجموعة",
+    "approve_sel": "وافق على اللي اخترته ({n})",
+    "group_meter": "المربع: {lines} من {max_lines} سطر، {n} من {max} ملاحظات",
+    "group_fill": "اختار مجموعة تكفي مربع واحد",
+    "group_scroll_hint": "المربع بيتسحب لتحت، وزرار «Approve» بيشتغل لما توصل لآخره.",
+    "fail_group": "الملاحظات دي أطول من إنها تتعرض كاملة في مربع واحد. اختار أقل وجرّب تاني.",
+    "fail_alone": "في ملاحظة من اللي اخترتها لازم توافق عليها لوحدها (السبب مكتوب عليها). شيلها من الاختيار وجرّب تاني.",
+    "alone_too_long": "أطول من إنها تدخل في مجموعة: وافق عليها لوحدها.",
+    "alone_not_utf8": "مش نص UTF-8 عادي: وافق عليها لوحدها.",
+    "alone_injection": "فيها كلام شكله أوامر لذكاء اصطناعي: وافق عليها لوحدها.",
+    "alone_secret": "فيها سطر شكله باسورد أو مفتاح: وافق عليها لوحدها.",
+    "alone_hidden": "فيها حروف مخفية: وافق عليها لوحدها.",
+    "alone_too_many": "فيه ملاحظات كتير مستنية فمحسبناش مكانها في مجموعة: وافق عليها لوحدها.",
+    "fail_too_wide": "سطر في ملاحظة من دول أعرض من مربع المجموعة: وافق على كل ملاحظة لوحدها بزرار Approve بتاعها.",
+    "approved_group_toast": "اتوافق على {n} ملاحظات. keepsake هيستخدمهم تاني في التذكّر.",
+    "wait_approve_group": "مستني تنزل لآخر المربع اللي على الماك وتضغط «Approve»…",
+    "group_unknown": "الرد ما وصلش؛ بنحمّل الصفحة تاني عشان تشوف اتوافق على إيه.",
     "mode_meaning": "الأقرب في المعنى لـ «\u2068{q}\u2069»: {n}",
     "mode_text": "ملاحظات فيها «\u2068{q}\u2069»: {n} (البحث بالمعنى مش متاح دلوقتي)",
     "mode_count": "{n} ملاحظة",
@@ -1542,6 +1560,40 @@ class TestApiLanguage(ServerBase):
             self.assertIn(b'data-ui-lang="ar"', srv.page); self.assertEqual(srv.csp, h["Content-Security-Policy"])
         finally:
             srv.server_close()
+
+
+class TestApproveBatchRoute(ServerBase):  # B24: the group approval endpoint keeps every gate of the other writes
+    PATH = "/api/memories/approve-batch"
+
+    def test_route_gates(self):  # 24
+        body = {"items": [{"id": "n" + "0" * 16, "base": "0" * 64}]}
+        self.assertEqual(self.req("POST", self.PATH, body, token=False)[0], 403)
+        self.assertEqual(self.req("POST", self.PATH, body, token="wrong")[0], 403)
+        self.assertEqual(self.req("POST", self.PATH, body, origin="http://evil.example")[0], 403)
+        self.assertEqual(self.req("POST", self.PATH, body, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.req("POST", self.PATH, body, host="evil.example:%d" % self.port)[0], 403)
+        self.assertEqual(self.req("GET", self.PATH)[0], 405)
+        self.assertEqual(self.req("POST", self.PATH, json.dumps(body).encode(), ctype="text/plain")[0], 415)
+        many = {"items": [{"id": "n%016x" % k, "base": "0" * 64} for k in range(11)]}
+        self.assertEqual(self.req("POST", self.PATH, many)[0], 400)
+        for bad in ({"items": []}, {"items": "x"}, {"items": [{"id": 1, "base": "0" * 64}]}, {},
+                    {"items": [{"id": "n" + "0" * 16}]}, {"items": [["n" + "0" * 16, "0" * 64]]}):
+            self.assertIn(self.req("POST", self.PATH, bad)[0], (400, 404), bad)
+        self.assertEqual(self.req("POST", self.PATH, body)[0], 404)  # a forged id is no note
+        self.assertEqual(self.confirm.calls, [])
+
+    def test_page_has_the_group_controls_and_strings(self):  # 25
+        html, _, t = page_tables()
+        for part in ('"/api/memories/approve-batch"', 'decide("wait_approve_group"', 'id="w-bar"', 'id="w-approve-sel"',
+                     'id="w-meter"', 'aria-live="polite"', 'id="w-fill"', 'data-t="group_scroll_hint"',
+                     'type: "checkbox"', "group_max", "loadWaiting()"):
+            self.assertIn(part, html, part)
+        for k in ("w_select", "approve_sel", "group_meter", "group_fill", "group_scroll_hint", "fail_group", "fail_alone",
+                  "alone_too_long", "alone_not_utf8", "alone_injection", "alone_secret", "alone_hidden",
+                  "alone_too_many", "fail_too_wide", "approved_group_toast", "wait_approve_group", "group_unknown"):
+            self.assertIn(k, t["en"], k); self.assertIn(k, t["ar"], k)
+        self.assertIn('too_long === "approve_group"', html); self.assertIn("err.data.alone", html)
+        self.assertIn('err.data.alone === "too_wide"', html)  # round 3: the view refused a too-wide line
 
 
 if __name__ == "__main__":

@@ -105,6 +105,7 @@ EXCLUDE = [
     (r"(?!serve\.html$)[^/]+\.html", "decision and report pages written for the owner"),
     (r"eval/.*", "private retrieval eval: gold set built from the owner's notes, results with prompts, golden tools"),
     (r"docs/plans/.*", "internal implementation plans"),
+    (r"docs/stale-note-sweep-[^/]*\.md", "audits of the owner's own memory notes"),
     (r"bench/B[0-9][^/]*\.md", "spike reports measured on the owner's live notes"),
     (r"bench/b[0-9]+_[^/]*\.py", "spike runners that read the owner's live notes"),
     (r"state/.*|bench/\.denylist|bench/\.cache/.*", "private data (never tracked; listed so it can never ship)"),

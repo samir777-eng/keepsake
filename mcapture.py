@@ -937,6 +937,139 @@ def _size(text):
     return f"{len(text)} of {DIALOG_MAX} characters, {_lines(text)} of {DIALOG_LINES} lines"
 
 
+# B24: the group approval of waiting notes uses the scrolling dialog (mplatform.confirm's scroll mode): at most
+# BATCH_MAX notes, GROUP_MAX characters and GROUP_LINES drawn lines, refused (never cut) when longer. GROUP_TIMEOUT
+# gives time to read it all (page and CLI only; the typed-chat path keeps one note per dialog).
+GROUP_MAX = 16000
+GROUP_LINES = 600
+GROUP_TIMEOUT = 600
+
+
+# B24 review rounds 1-3 (wrap spoofing): the group dialog's text is hard-wrapped here, never by the view. The
+# guarantee: characters outside a small known set (_group_ok) are drawn as <U+...> code points, every line is cut at
+# GROUP_COLS columns (_col), and the dialog refuses to open when any laid-out line is wider than its view (mplatform
+# WIDE_REASON; then the notes are approved one at a time). A note's line starts with '| ' (a diff line '- ' / '+ ') and
+# each piece it is cut into with '|↳' ('-↳' / '+↳'); only code-written lines start with GROUP_MARK (their own
+# continuations with two spaces); GROUP_MARK and anything like it are outside the set, so a note's copy is drawn.
+# GROUP_LINES counts these lines.
+GROUP_COLS = 60
+GROUP_MARK = "\u25c6"
+_GO_ON = "\u21b3"
+
+
+def _group_lines(text):
+    return str(text).count("\n") + 1
+
+
+def _group_too_long(text):
+    return len(text) > GROUP_MAX or _group_lines(text) > GROUP_LINES
+
+
+def _group_size(text):
+    return f"{_group_lines(text)} of {GROUP_LINES} lines, {len(text):,} of {GROUP_MAX:,} characters"
+
+
+# B24 review round 3: the only characters a group dialog shows undrawn (everything else becomes <U+...>): ASCII,
+# Latin-1, Latin Extended-A, Latin Extended-B letters with an ASCII base (and ș ț ə, round 4), Greek and Cyrillic letters, Hebrew letters and points, Arabic letters, digits and
+# core harakat (no presentation forms), Arabic comma/semicolon/question mark, general punctuation (dashes, quotes,
+# bullet, ellipsis), four arrows and the tab sign, and the common CJK ideographs, kana and Hangul syllables (two
+# columns). Marks are kept by _visible only after a letter of their own script, two at most.
+_GROUP_CJK = ((0x3040, 0x30FF), (0x4E00, 0x9FFF), (0xAC00, 0xD7A3))
+
+
+def _ascii_base(c):
+    """c's letters without their marks (NFKD) are plain ASCII letters: é -> e, ǅ -> Dz; Ɩ, ə, ж are not."""
+    import unicodedata
+    b = "".join(x for x in unicodedata.normalize("NFKD", c) if not unicodedata.combining(x))
+    return bool(b) and b.isascii() and b.isalpha()
+
+
+def _group_ok(c):
+    import unicodedata
+    o, cat = ord(c), unicodedata.category(c)
+    return (0x20 <= o <= 0x7E or (0xA1 <= o <= 0x17F and o != 0xAD) or c in "ȘșȚțƏə"
+            or (0x180 <= o <= 0x24F and _ascii_base(c))  # round 4: Latin Extended-B only with an ASCII base
+            or (0x370 <= o <= 0x4FF and cat.startswith("L")) or 0x5D0 <= o <= 0x5EA
+            or (0x5B0 <= o <= 0x5C7 and cat == "Mn") or 0x620 <= o <= 0x652 or 0x660 <= o <= 0x669
+            or (0x66E <= o <= 0x6D3 and cat.startswith("L")) or 0x6F0 <= o <= 0x6F9 or c in "،؛؟←↑→↓⇥"
+            or 0x2010 <= o <= 0x2027 or any(lo <= o <= hi for lo, hi in _GROUP_CJK))
+
+
+def _col(c):
+    """Columns a character of a group line is counted as (after _group_drawn): a combining mark 0, ASCII and the
+    allowed letters 1, the CJK ones and every other character (punctuation, symbols, GROUP_MARK) 2. The count is the
+    first layer only: each view also measures the laid-out lines and refuses a line wider than itself."""
+    import unicodedata
+    cat = unicodedata.category(c)
+    if cat in ("Mn", "Me"):
+        return 0
+    if " " <= c <= "~":
+        return 1
+    if any(lo <= ord(c) <= hi for lo, hi in _GROUP_CJK):
+        return 2
+    return 1 if _group_ok(c) and (cat.startswith("L") or cat == "Nd") else 2
+
+
+def _width(s):
+    return sum(_col(c) for c in s)
+
+
+_TOKEN = re.compile(r"<U\+[0-9A-F]{4,6}>|.", re.S)
+
+
+def _joins(c):
+    """True for a character that belongs to the one before it (B24 review round 2: a cut never falls before it): a
+    combining mark, a zero-width joiner, a variation selector, a Hangul vowel or final jamo."""
+    import unicodedata
+    o = ord(c)
+    return (unicodedata.category(c) in ("Mn", "Me", "Mc") or o == 0x200D or 0xFE00 <= o <= 0xFE0F
+            or 0xE0100 <= o <= 0xE01EF or 0x1160 <= o <= 0x11FF or 0xD7B0 <= o <= 0xD7FF)
+
+
+def _cut(s, room, rest=None):
+    """s in pieces of at most `room` columns (later pieces `rest`), cut only between letters with their marks and
+    never inside a drawn <U+...>; one empty piece for an empty s."""
+    units = []
+    for u in _TOKEN.findall(s):
+        if units and len(u) == 1 and _joins(u):
+            units[-1] += u
+        else:
+            units.append(u)
+    out, cur, used = [], "", 0
+    for u in units:
+        w = _width(u)
+        if used + w > (rest if out and rest else room) and cur:
+            out.append(cur); cur, used = "", 0
+        cur += u; used += w
+    return out + [cur] if cur or not out else out
+
+
+def _group_drawn(s):
+    """A note's line as the group dialog draws it: every character outside _group_ok as its code point."""
+    return "".join(c if _group_ok(c) else f"<U+{ord(c):04X}>" for c in s)
+
+
+def _note_lines(head, drawn):
+    """One drawn line of a note in the group dialog: `head` ('|', '-' or '+') then ' ', every further piece '↳'."""
+    pieces = _cut(_group_drawn(drawn), GROUP_COLS - 2, GROUP_COLS - 1 - _col(_GO_ON))
+    return [f"{head} {pieces[0]}"] + [f"{head}{_GO_ON}{x}" for x in pieces[1:]]
+
+
+def _code_lines(text):
+    """A code-written line of the group dialog: GROUP_MARK first, wrapped at GROUP_COLS columns (counted as _col does),
+    continuations indented with two spaces."""
+    out, line = [], GROUP_MARK
+    for word in text.split():
+        if _width(f"{line} {word}") <= GROUP_COLS or line in (GROUP_MARK, "  "):
+            line = f"{line} {word}" if line != "  " else f"  {word}"
+        else:
+            out.append(line); line = f"  {word}"
+        while _width(line) > GROUP_COLS:
+            first = _cut(line, GROUP_COLS)[0]
+            out.append(first); line = "  " + line[len(first):]
+    return "\n".join(out + [line])
+
+
 def _target_tag(item):
     """' → note-name' for an UPDATE/SUPERSEDE/NOOP (or an undo row naming its note); ' → new note' when an
     UPDATE/SUPERSEDE target is gone, because _apply then writes a new note instead."""
@@ -1119,17 +1252,23 @@ SCOPE = re.compile(r"^\s*(?:memory|mind)\s+scope\s+#?(\d+)\s+([\w.-]+?)\s*[.!]?\
 DECISION = re.compile(r"^\s*(?:(?:memory|mind)\s+(accept|reject)|(اقبل|ارفض)\s+ذاكرة)\s+#?(\d+)\s*[.!]?\s*$", re.I)
 
 
-def mac_confirm(item, text=None, button="Save", title="Claude memory"):
+def mac_confirm(item, text=None, button="Save", title="Claude memory", timeout=40, scroll=False):
     """Out-of-band confirmation a model cannot type: a dialog the user must click (macOS osascript, Linux zenity/kdialog,
     Windows PowerShell; see mplatform.confirm). False on any failure; mplatform.last_reason() says when no dialog
-    could be shown at all (then `mind decide <id>` in a terminal is the way)."""
+    could be shown at all (then `mind decide <id>` in a terminal is the way). `scroll` (B24, the group approval only):
+    the scrolling dialog, held to the group cap (GROUP_MAX / GROUP_LINES) instead of the ordinary one."""
     text = text or _item_dialog(item)
-    if _too_long(text):  # last line of defence: a dialog is never shown cut off
+    if scroll:
+        if _group_too_long(text):
+            raise DialogTooLong(f"dialog text too long to show in full ({_group_size(text)})", "approve_group")
+    elif _too_long(text):  # last line of defence: a dialog is never shown cut off
         raise DialogTooLong(f"dialog text too long to show in full ({_size(text)})", "dialog")
     if button not in ("Save", "Delete", "Restore", "Reject", "Undo", "Approve"):
         raise ValueError(f"unknown dialog button {button!r}")
     import mplatform
-    return mplatform.confirm(title, text, button, timeout=40)
+    if scroll:
+        return mplatform.confirm(title, text, button, timeout=timeout, scroll=scroll)
+    return mplatform.confirm(title, text, button, timeout=timeout)
 
 
 BUSY_MSG = "mind inbox: the review page is busy with a dialog; nothing done, try again in a minute"
@@ -1250,7 +1389,8 @@ def approve(cfg, path, confirm=None, base=None, state_dir=None, lock_timeout=Non
         raise ValueError(f"{mstate.held_name(p)} does not wait for approval")  # B19 R2: hook output, plain names only
     if base is not None and not hmac.compare_digest(mapproved.digest(data), str(base)):
         raise ValueError("the note changed since the page showed it; reload and look again")
-    kind = "changed" if mapproved.key(p) in view.ledger.notes else "new"
+    key0 = mapproved.key(p)  # the ledger entry is this key, taken before the dialog (never re-resolved after it)
+    kind = "changed" if key0 in view.ledger.notes else "new"
     msg = approve_dialog(cfg, p, data, kind)
     info = {"path": str(p), "name": p.stem, "description": msg, "text": msg}
     with _locked(mstate.root(state_dir) / ".approve.lock", timeout=lock_timeout) as got:
@@ -1265,10 +1405,186 @@ def approve(cfg, path, confirm=None, base=None, state_dir=None, lock_timeout=Non
             now = None
         if now != data:
             raise ValueError(f"{mstate.held_name(p)} changed while the dialog was open; not approved (look again first)")
-        if not mapproved.approve_bytes(p, data, state_dir):
+        if not mapproved.approve_many({key0: mapproved.digest(data)}, state_dir):
             raise ValueError("the approval ledger could not be written; nothing approved (`mind doctor`)")
     _record("approve", [{"path": str(p), "sha": mapproved.digest(data), "kind": kind}], state_dir)
     return p
+
+
+# ------------------------------------------------------------------ approving waiting notes in groups (B24)
+
+class NotGroupable(ValueError):
+    """This note must be approved on its own (its own dialog): `reason` is too_long, not_utf8, injection, secret or
+    hidden; too_wide when the group dialog refused a line wider than itself (then every note goes one at a time).
+    Nothing was approved."""
+    def __init__(self, msg, reason):
+        super().__init__(msg)
+        self.reason = reason
+
+
+ALONE_WHY = {"too_long": "its change is too long for a group dialog",
+             "not_utf8": "it is not plain UTF-8 text",
+             "injection": "it contains a phrase that reads like an instruction to an AI",
+             "secret": "it has a line that looks like a password or key",
+             "hidden": "it contains hidden control or format characters",
+             "too_wide": "a line is too wide for the group dialog"}
+_PLAIN_PROJECT = re.compile(r"[A-Za-z0-9._-]{1,60}")
+
+
+def _group_project(cfg, p):
+    """The project as a group dialog names it: a plain name, else "other project" (never text a note chose)."""
+    name = str(_project_of(cfg, p) or "")
+    if _PLAIN_PROJECT.fullmatch(name) and not mind.INJECTION.search(re.sub(r"[._-]+", " ", name)):
+        return name
+    return "other project"
+
+
+def _group_frame(total):
+    """The head and tail of a group dialog: the count is in the title, the head and the tail."""
+    head = (f"Approve {total} memory notes written outside keepsake? keepsake then uses them in recall, subagent rules "
+            "and for other agents (MCP). Every change is shown in full below. Scroll to the end to enable Approve.")
+    return _code_lines(head), _code_lines(f"End of the {total} notes.")
+
+
+def approve_row(cfg, p, data, kind, n, k, total, old=None):
+    """One note's block in the group dialog (and the page's size meter, built by this same function). A code-written
+    boundary (`◆ #k of N · waiting #n · <held_name> · project <plain> · <what>`, an unusual name with the first 12 hex
+    of the note's sha256), then every change in full: the
+    edit_diff against `old` (the approved copy, only when its sha256 matched the ledger: mapproved.previous_text), else
+    the whole text, hard-wrapped at GROUP_COLS. Every line that comes from the note starts with '| ', '- ' or '+ ' (a
+    continuation '|↳', '-↳', '+↳'), so a note can never draw a boundary, an '@ line' or the ending, however a view
+    wraps. NotGroupable when the note must get its own dialog."""
+    import mplatform, mstate
+    if len(data) > 4 * GROUP_MAX or data.count(b"\n") + 1 > GROUP_LINES:  # too long before any other work
+        raise NotGroupable("too_long", "too_long")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise NotGroupable("not_utf8", "not_utf8") from None
+    if len(text) > GROUP_MAX:
+        raise NotGroupable("too_long", "too_long")
+    if mplatform.control_chars(text) or mplatform.format_chars(text) or "\u2028" in text or "\u2029" in text:
+        raise NotGroupable("hidden", "hidden")
+    if mind.INJECTION.search(text):
+        raise NotGroupable("injection", "injection")
+    if any(mind.secret_kind(line) for line in text.split("\n")):
+        raise NotGroupable("secret", "secret")
+    body = None
+    if kind == "changed" and old is not None:
+        try:
+            body = edit_diff(old, text, limit=GROUP_MAX - 200, lines=GROUP_LINES - 6)
+        except DialogTooLong:
+            raise NotGroupable("too_long", "too_long") from None
+        what = "changed since you approved it"
+    if body:
+        out = []
+        for line in body.split("\n"):
+            out += [line] if line.startswith("@ line ") else _note_lines(line[0], line[2:])
+        body = "\n".join(out)
+    else:
+        body = "\n".join(x for line in text.rstrip("\n").split("\n") for x in _note_lines("|", _visible(line)))
+        what = "new note, whole text" if kind == "new" else "changed since you approved it, whole text (no approved copy to compare)"
+    name = mstate.held_name(p)
+    if name != p.stem:  # review round 2: two notes with unusual names are told apart (the page card shows it too)
+        name = f"{name} (sha {hashlib.sha256(data).hexdigest()[:12]})"
+    boundary = _code_lines(f"#{k} of {total} · waiting #{n} · {name} · project {_group_project(cfg, p)} · {what}")
+    row = f"{boundary}\n{body}"
+    head, tail = _group_frame(total)
+    if _group_too_long(f"{head}\n\n{row}\n\n{tail}"):
+        raise NotGroupable("too_long", "too_long")
+    return row
+
+
+def group_size(row):
+    """What one row adds to a group dialog: its characters and drawn lines, with the blank line that separates it."""
+    return {"lines": _group_lines(row) + 1, "chars": len(row) + 2}
+
+
+def group_limits():
+    """The page's meter: the group cap and what the head and tail take (sized for BATCH_MAX notes, an upper bound)."""
+    head, tail = _group_frame(BATCH_MAX)
+    return {"notes": BATCH_MAX, "chars": GROUP_MAX, "lines": GROUP_LINES,
+            "head_lines": _group_lines(head) + _group_lines(tail) + 1, "head_chars": len(head) + len(tail) + 2}
+
+
+def approve_batch_text(rows):
+    """The text of ONE scrolling dialog for a group: the head, every row in full, the tail. DialogTooLong rather than
+    cutting anything."""
+    head, tail = _group_frame(len(rows))
+    text = f"{head}\n\n" + "\n\n".join(rows) + f"\n\n{tail}"
+    if _group_too_long(text):
+        raise DialogTooLong(f"the {len(rows)} selected notes need {_group_lines(text)} of {GROUP_LINES} lines "
+                            f"({len(text):,} of {GROUP_MAX:,} characters) in one dialog; select fewer", "approve_group")
+    return text
+
+
+def approve_batch(cfg, paths, bases=None, confirm=None, state_dir=None, lock_timeout=None):
+    """Approve up to BATCH_MAX waiting notes after ONE scrolling dialog that shows every change in full (shown here;
+    `confirm(info)` exists only so tests can stub it). Every check of the single approve runs for every note before
+    the dialog; `bases` (the review page) are the sha256 of the texts the page showed. All or nothing: a note changed,
+    swapped or gone while the dialog was open refuses the whole group; the ledger is written once. Returns the paths."""
+    import mapproved, mplatform, mstate
+    paths = [Path(x) for x in (paths or [])]
+    if not 1 <= len(paths) <= BATCH_MAX:
+        raise ValueError(f"a group holds 1 to {BATCH_MAX} notes")
+    if bases is not None and (not isinstance(bases, list) or len(bases) != len(paths)):
+        raise ValueError("one base per selected note")
+    keys = [mapproved.key(p) for p in paths]
+    if len(set(keys)) != len(keys):
+        raise ValueError("the same note is selected twice")
+    view = mapproved.View(cfg, state_dir)
+    if view.ledger.status != "ok":
+        raise ValueError(f"the approval ledger is {view.ledger.error or 'not created yet'}; nothing approved (`mind doctor`)")
+    numbers = {mapproved.key(x["path"]): x["n"] for x in mapproved.waiting_list(cfg, view=view)}
+    notes = []
+    for i, p in enumerate(paths):
+        if not is_memory_note(cfg, p) or p.is_symlink() or not p.is_file():
+            raise ValueError(f"{p.name if mstate.held_name(p) == p.stem else 'a note'} is not a memory note")
+        data = mstate.read_bytes(p)  # read once: these bytes are shown, hashed and recorded
+        if not view.waiting(p):
+            raise ValueError(f"{mstate.held_name(p)} does not wait for approval")
+        if bases is not None and not hmac.compare_digest(mapproved.digest(data), str(bases[i])):
+            raise NoteChanged(f"{mstate.held_name(p)} changed since the page showed it; reload and look again")
+        kind = "changed" if keys[i] in view.ledger.notes else "new"
+        notes.append((p, data, kind, keys[i], numbers.get(keys[i], 0)))
+    rows = []
+    for k, (p, data, kind, key0, n) in enumerate(notes, 1):
+        old = mapproved.previous_text(cfg, p, view.ledger.notes.get(key0)) if kind == "changed" else None
+        try:
+            rows.append(approve_row(cfg, p, data, kind, n, k, len(notes), old))
+        except NotGroupable as err:
+            raise NotGroupable(f"#{n} {mstate.held_name(p)} must be approved on its own ({ALONE_WHY[err.reason]}); "
+                               f"nothing approved: unselect it and approve it with its own Approve", err.reason) from None
+    text = approve_batch_text(rows)
+    total = len(notes)
+    info = {"text": text, "count": total, "paths": [str(x[0]) for x in notes]}
+    with _locked(mstate.root(state_dir) / ".approve.lock", timeout=lock_timeout) as got:
+        if not got:
+            raise Busy("another approval dialog is open")
+        if not (confirm(info) if confirm else mac_confirm(info, text, "Approve", title=f"Approve {total} notes",
+                                                          timeout=GROUP_TIMEOUT, scroll=True)):
+            why = _no_dialog_reason()
+            if why == mplatform.WIDE_REASON:  # review round 3: the view measured a line wider than itself
+                raise NotGroupable("a note's line is too wide for the group dialog, so nothing was approved; approve "
+                                   "these notes one at a time (`mind approve N`, or each note's own Approve on the review "
+                                   "page)", "too_wide")  # round 4: the CLI adds "not approved: " itself
+            if why:
+                raise NeedsUser(f"not approved: no dialog could be shown ({why}); approve these notes one at a time "
+                                "with `mind approve N`")
+            raise NeedsUser(f"not approved: {_who()} did not click Approve in the {_dialog()}")
+        for p, data, kind, key0, n in notes:  # all or nothing: any change while the dialog was open refuses the group
+            try:
+                now = None if p.is_symlink() or mapproved.key(p) != key0 else mstate.read_bytes(p)
+            except OSError:
+                now = None
+            if now != data:
+                raise ValueError(f"{mstate.held_name(p)} changed while the dialog was open; nothing approved "
+                                 "(look again first)")
+        if not mapproved.approve_many({key0: mapproved.digest(data) for p, data, kind, key0, n in notes}, state_dir):
+            raise ValueError("the approval ledger could not be written; nothing approved (`mind doctor`)")
+    _record("approve", [{"path": str(p), "sha": mapproved.digest(data), "kind": kind} for p, data, kind, *_ in notes],
+            state_dir)
+    return [p for p, *_ in notes]
 
 
 def rebaseline(cfg, confirm=None, state_dir=None):
@@ -1694,11 +2010,40 @@ def _drawn(s):
     return _visible(s) if s else ""
 
 
-def _visible(s):
+# B24 review round 1: letters that draw as nothing (fillers, braille blank) and spaces other than U+0020
+_BLANK_LETTERS = frozenset("\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+
+
+def _script(c):
+    """The script a letter or mark belongs to, as the first word of its Unicode name ("ARABIC", "DEVANAGARI", ...)."""
+    import unicodedata
+    return unicodedata.name(c, "").split(" ", 1)[0] or None
+
+
+def _visible(s, force=()):
     """A line as the dialog shows it, with nothing invisible: tabs, control/format characters, other line breaks,
-    combining marks and variation selectors (Arabic vowel marks excepted) and trailing spaces are drawn; an empty
-    line says so."""
-    out = "".join("⇥" if c == "\t" else f"<U+{ord(c):04X}>" if _hidden(c) else c for c in s)
+    combining marks and variation selectors, private-use and unassigned code points, letters that draw as nothing,
+    spaces other than U+0020 and trailing spaces are drawn; a mark (Mn, Mc) stays only right after a letter of its own script (B24 review round 2: Arabic
+    vowels, Hebrew points, Indic vowel signs and viramas), two at most; an empty line says so. The characters at the
+    positions in `force` are drawn as code points too (_pair: look-alikes inside a changed span)."""
+    import unicodedata
+    out, base, marks = [], None, 0
+    for i, c in enumerate(s):
+        cat = unicodedata.category(c)
+        if i in force:
+            out.append(f"<U+{ord(c):04X}>"); base = None
+            continue
+        if cat in ("Mn", "Mc") and base and marks < 2 and _script(c) == base:
+            out.append(c); marks += 1
+            continue
+        if c == "\t":
+            out.append("⇥")
+        elif _hidden(c) or cat in ("Mn", "Me", "Mc", "Co", "Cn") or c in _BLANK_LETTERS or (cat == "Zs" and c != " "):
+            out.append(f"<U+{ord(c):04X}>")
+        else:
+            out.append(c)
+        base, marks = (_script(c) if cat.startswith("L") else None), 0
+    out = "".join(out)
     body = out.rstrip(" ")
     out = body + "·" * (len(out) - len(body))
     return out or "(empty line)"
@@ -1710,19 +2055,73 @@ def _window(line, a, b):
     return ("…" if lo else "") + line[lo:hi] + ("…" if hi < len(line) else "")
 
 
+# Latin look-alikes (Cyrillic, Greek, others) for _pair's homoglyph check; NFKC folds the fullwidth and compatibility ones
+_LOOKALIKE = str.maketrans("аеорсухіјѕԁһӏοαρνιτκυχвмнтլօɡɑıǀᴏϲԛԝβεηζѵϳ", "aeopcyxijsdhloapvitkuxbmhtlogailocqwbenzvj")
+# round 4: kana, kanji and the iteration and prolonged-sound marks belong together in one Japanese word
+_CJK_SCRIPTS = frozenset({"CJK", "HIRAGANA", "KATAKANA", "KATAKANA-HIRAGANA", "IDEOGRAPHIC", "HALFWIDTH", "MODIFIER"})
+
+
+def _script_group(c):
+    x = _script(c)
+    return "CJK" if x in _CJK_SCRIPTS else x
+
+
+def _lookalike_at(v, i):
+    """B24 review rounds 3-4: v[i] could pass for another letter: a compatibility character (NFKC changes it), a letter
+    the look-alike table maps (capitals too, through casefold), a letter without an ASCII base in a word that is
+    otherwise ASCII (Ɩogin, stopǃ), or a letter in a word that mixes scripts (kana and kanji count as one)."""
+    import unicodedata
+    c = v[i]
+    if unicodedata.normalize("NFKC", c) != c:
+        return True
+    b = "".join(x for x in unicodedata.normalize("NFKD", c.casefold()) if not unicodedata.combining(x))
+    if b.translate(_LOOKALIKE) != b:
+        return True
+    if not unicodedata.category(c).startswith("L"):
+        return False
+    word = lambda x: unicodedata.category(x)[0] in "LM"
+    lo, hi = i, i + 1
+    while lo > 0 and word(v[lo - 1]):
+        lo -= 1
+    while hi < len(v) and word(v[hi]):
+        hi += 1
+    if not c.isascii() and not _ascii_base(c) and all(x.isascii() for j, x in enumerate(v[lo:hi], lo) if j != i):
+        return True
+    return len({_script_group(x) for x in v[lo:hi] if unicodedata.category(x).startswith("L")}) > 1
+
+
+def _skeleton(s):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", s).casefold())
+    return "".join(c for c in s if not unicodedata.combining(c)).translate(_LOOKALIKE)
+
+
 def _pair(x, y):
-    """The changed span of two versions of one line, each shown as a window around it, never the same twice."""
+    """The changed span of two versions of one line, each shown as a window around it, never the same twice. A change
+    that only swaps look-alike letters (Cyrillic 'а' for Latin 'a') shows the changed span as code points; in any other
+    change, a look-alike or compatibility character inside the changed span is drawn as a code point (review round 2)."""
     k = len(os.path.commonprefix([x, y]))
     q = len(os.path.commonprefix([x[k:][::-1], y[k:][::-1]]))
     xa, ya = _window(x, k, len(x) - q), _window(y, k, len(y) - q)
     if " ".join(xa.split()) == " ".join(ya.split()):  # a whitespace-only change: draw every space
         xa, ya = xa.replace(" ", "·"), ya.replace(" ", "·")
-    return _visible(xa), _visible(ya)
+    elif xa != ya and _skeleton(xa) == _skeleton(ya):  # the windows would look the same: draw the changed code points
+        def points(v):
+            lo, hi = max(0, k - EDIT_WINDOW), min(len(v), len(v) - q + EDIT_WINDOW)
+            return (("…" if lo else "") + _drawn(v[lo:k]) + "".join(f"<U+{ord(c):04X}>" for c in v[k:len(v) - q])
+                    + _drawn(v[len(v) - q:hi]) + ("…" if hi < len(v) else ""))
+        return points(x), points(y)
+
+    def marked(v, w):
+        off = (1 if k > EDIT_WINDOW else 0) - max(0, k - EDIT_WINDOW)  # where v[i] sits in its window w ('…' first)
+        return _visible(w, {i + off for i in range(k, len(v) - q) if _lookalike_at(v, i)})
+    return marked(x, xa), marked(y, ya)
 
 
-def edit_diff(old, new, limit=DIALOG_MAX - 120):
+def edit_diff(old, new, limit=DIALOG_MAX - 120, lines=DIALOG_LINES - 3):
     """Every changed line of an edit, for the dialog: '@ line N' then '- old' / '+ new' (changed lines as a window
-    around the change). Raises DialogTooLong when the whole change does not fit; it is never cut."""
+    around the change). Raises DialogTooLong when the whole change does not fit; it is never cut. `limit`/`lines`:
+    the room in the dialog (the edit dialog by default; the group approval passes the scrolling dialog's)."""
     a, b = old.split("\n"), new.split("\n")  # only \n breaks a line; any other separator is drawn inside it
     out = []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
@@ -1734,7 +2133,7 @@ def edit_diff(old, new, limit=DIALOG_MAX - 120):
         out += [f"- {x}" for x, _ in pairs] + [f"- {_visible(l)}" for l in a[i1 + n:i2]]
         out += [f"+ {y}" for _, y in pairs] + [f"+ {_visible(l)}" for l in b[j1 + n:j2]]
     diff = "\n".join(out)
-    if len(diff) > limit or _lines(diff) > DIALOG_LINES - 3:  # 3 lines for the dialog's heading
+    if len(diff) > limit or _lines(diff) > lines:  # by default 3 lines for the dialog's heading
         raise DialogTooLong(f"this edit is too large to show in full in one {_dialog()} ({_size(diff)}); "
                             "make a smaller edit and save the rest separately", "edit")
     return diff

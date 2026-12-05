@@ -48,6 +48,7 @@ h2 { font-size: 1.1rem; margin: 26px 0 10px; }
 .tag { border: 1px solid var(--border); border-radius: 999px; padding: 0 9px; background: var(--surface-2); color: var(--text); }
 .tag.op { background: var(--accent-weak); border-color: transparent; font-weight: 600; }
 .tag.warn { background: var(--warn-weak); color: var(--warn); border-color: transparent; }
+#w-meter.warn { color: var(--warn); font-weight: 700; }
 .tag.bad { background: var(--danger-weak); color: var(--danger); border-color: transparent; }
 .age { color: var(--muted); }
 .ltr { direction: ltr; unicode-bidi: isolate; }
@@ -170,6 +171,12 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
     <section id="w-box" hidden aria-labelledby="w-h">
       <h2 id="w-h" data-t="w_h"></h2>
       <p class="intro" data-t="w_intro"></p>
+      <div id="w-bar" class="actions" hidden>
+        <button type="button" class="primary" id="w-approve-sel" disabled></button>
+        <button type="button" id="w-fill" data-t="group_fill"></button>
+        <span id="w-meter" class="help" aria-live="polite"></span>
+      </div>
+      <p class="help" id="w-hint" hidden data-t="group_scroll_hint"></p>
       <div id="waiting"></div>
     </section>
     <div class="mode" id="mode" aria-live="polite"></div>
@@ -232,6 +239,7 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "banner_old": "الرابط ده قديم أو ناقص. افتح الرابط اللي mind serve طبعه في التيرمنال.",
   "banner_missing": "الرابط ناقص. افتح الرابط اللي mind serve طبعه في التيرمنال.",
   "fail_cancelled": "محصلش حاجة: مضغطتش على الزرار في المربع اللي على الماك (أو المربع قفل لوحده بعد 40 ثانية).",
+  "fail_cancelled_group": "محصلش حاجة: مضغطتش «Approve» في المربع اللي على الماك (أو المربع قفل لوحده بعد 10 دقايق).",
   "fail_batch": "الكلام كتير على مربع واحد على الماك، فمحصلش حاجة. اختار اقتراحات أقل وجرب تاني.",
   "fail_evidence": "محصلش حاجة: في اقتراح فقرتك فيه مش هتظهر كاملة أو فيها نفي مش موجود في الجملة. ارفضه.",
   "fail_undo": "القرار ده كبير على مربع واحد على الماك، فمحصلش حاجة. امسح الملاحظات اللي اتحفظت فيه واحدة واحدة من تبويب الذكريات.",
@@ -309,6 +317,23 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "or_type": "أو اكتب في الشات: {cmd}",
   "wait_approve": "مستني تضغط «Approve» في المربع اللي على الماك…",
   "approved_toast": "اتوافق عليها. keepsake هيستخدمها تاني في التذكّر.",
+  "w_select": "اختار #{n} عشان توافق عليها مع مجموعة",
+  "approve_sel": "وافق على اللي اخترته ({n})",
+  "group_meter": "المربع: {lines} من {max_lines} سطر، {n} من {max} ملاحظات",
+  "group_fill": "اختار مجموعة تكفي مربع واحد",
+  "group_scroll_hint": "المربع بيتسحب لتحت، وزرار «Approve» بيشتغل لما توصل لآخره.",
+  "fail_group": "الملاحظات دي أطول من إنها تتعرض كاملة في مربع واحد. اختار أقل وجرّب تاني.",
+  "fail_alone": "في ملاحظة من اللي اخترتها لازم توافق عليها لوحدها (السبب مكتوب عليها). شيلها من الاختيار وجرّب تاني.",
+  "alone_too_long": "أطول من إنها تدخل في مجموعة: وافق عليها لوحدها.",
+  "alone_not_utf8": "مش نص UTF-8 عادي: وافق عليها لوحدها.",
+  "alone_injection": "فيها كلام شكله أوامر لذكاء اصطناعي: وافق عليها لوحدها.",
+  "alone_secret": "فيها سطر شكله باسورد أو مفتاح: وافق عليها لوحدها.",
+  "alone_hidden": "فيها حروف مخفية: وافق عليها لوحدها.",
+  "alone_too_many": "فيه ملاحظات كتير مستنية فمحسبناش مكانها في مجموعة: وافق عليها لوحدها.",
+  "fail_too_wide": "سطر في ملاحظة من دول أعرض من مربع المجموعة: وافق على كل ملاحظة لوحدها بزرار Approve بتاعها.",
+  "approved_group_toast": "اتوافق على {n} ملاحظات. keepsake هيستخدمهم تاني في التذكّر.",
+  "wait_approve_group": "مستني تنزل لآخر المربع اللي على الماك وتضغط «Approve»…",
+  "group_unknown": "الرد ما وصلش؛ بنحمّل الصفحة تاني عشان تشوف اتوافق على إيه.",
   "mode_meaning": "الأقرب في المعنى لـ «⁨{q}⁩»: {n}",
   "mode_text": "ملاحظات فيها «⁨{q}⁩»: {n} (البحث بالمعنى مش متاح دلوقتي)",
   "mode_count": "{n} ملاحظة",
@@ -409,6 +434,7 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "banner_old": "This link is old or incomplete. Open the link mind serve printed in the terminal.",
   "banner_missing": "The link is incomplete. Open the link mind serve printed in the terminal.",
   "fail_cancelled": "Nothing happened: you did not click the button in the dialog (or the dialog closed by itself after 40 seconds).",
+  "fail_cancelled_group": "Nothing happened: you did not click “Approve” in the dialog (or the dialog closed by itself after 10 minutes).",
   "fail_batch": "Too much text for one dialog, so nothing happened. Select fewer suggestions and try again.",
   "fail_evidence": "Nothing happened: for one suggestion, your paragraph can't be shown in full, or it has a negation the sentence doesn't. Reject it.",
   "fail_undo": "This decision is too big for one dialog, so nothing happened. Forget the notes it saved one by one in the Memories tab.",
@@ -486,6 +512,23 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "or_type": "Or type in the chat: {cmd}",
   "wait_approve": "Waiting for you to click “Approve” in the dialog…",
   "approved_toast": "Approved. keepsake will use it in recall again.",
+  "w_select": "Select #{n} for a group approval",
+  "approve_sel": "Approve selected ({n})",
+  "group_meter": "Dialog: {lines} of {max_lines} lines, {n} of {max} notes",
+  "group_fill": "Select a group that fits",
+  "group_scroll_hint": "The dialog scrolls; Approve unlocks at the end.",
+  "fail_group": "These notes are too long to show in full in one dialog. Select fewer and try again.",
+  "fail_alone": "One of the selected notes must be approved on its own (it says why). Unselect it and try again.",
+  "alone_too_long": "Too long for a group: approve it on its own.",
+  "alone_not_utf8": "Not plain UTF-8 text: approve it on its own.",
+  "alone_injection": "Has text that reads like an instruction to an AI: approve it on its own.",
+  "alone_secret": "Has a line that looks like a password or key: approve it on its own.",
+  "alone_hidden": "Has hidden characters: approve it on its own.",
+  "alone_too_many": "So many notes are waiting that this one was not sized for a group: approve it on its own.",
+  "fail_too_wide": "A line in one of these notes is too wide for the group dialog: approve each note on its own with its Approve button.",
+  "approved_group_toast": "Approved {n} notes. keepsake will use them in recall again.",
+  "wait_approve_group": "Waiting for you to scroll to the end of the dialog and click “Approve”…",
+  "group_unknown": "The answer did not arrive; reloading to show what was approved.",
   "mode_meaning": "Closest in meaning to “⁨{q}⁩”: {n}",
   "mode_text": "Notes containing “⁨{q}⁩”: {n} (search by meaning isn't available right now)",
   "mode_count": "{n} notes",
@@ -668,12 +711,15 @@ async function api(method, path, body) {
 }
 
 function failMsg(err) {
-  if (err.data && err.data.cancelled) return t("fail_cancelled");
+  if (err.data && err.data.cancelled) return t(err.data.group ? "fail_cancelled_group" : "fail_cancelled");
   if (err.data && err.data.too_long === "batch") return t("fail_batch");
   if (err.data && err.data.evidence_refused) return t("fail_evidence");
   if (err.data && err.data.too_long === "undo") return t("fail_undo");
   if (err.data && err.data.too_long === "restore") return t("fail_restore");
   if (err.data && err.data.too_long === "edit") return t("fail_edit");
+  if (err.data && err.data.too_long === "approve_group") return t("fail_group");
+  if (err.data && err.data.alone === "too_wide") return t("fail_too_wide");
+  if (err.data && err.data.alone) return t("fail_alone");
   if (err.data && err.data.scope_unknown) return t("fail_scope");
   if (err.data && err.data.busy) return t("fail_busy");
   if (err.data && err.data.stale) return t("fail_stale");
@@ -692,7 +738,7 @@ async function decide(key, fn, onErr) {
   finally { waitKey = ""; setBusy(false); }
 }
 let busy = false;
-function setBusy(b) { busy = b; document.body.setAttribute("aria-busy", b ? "true" : "false"); updateBar(); }
+function setBusy(b) { busy = b; document.body.setAttribute("aria-busy", b ? "true" : "false"); updateBar(); if (waiting.group_max) updateWBar(); }
 
 const opName = (op) => tOr("op_" + op, op);
 const typeName = (ty) => (ty ? tOr("type_" + ty, ty) : t("type_none"));
@@ -938,12 +984,67 @@ async function loadMemories() {
   loadTrash();
 }
 
+/* B24: approving waiting notes in groups. The server sizes each note with the dialog's own code (`group`, an upper
+   bound) or says why it must be approved on its own (`alone`); the meter only helps choose, the server decides. */
+let waiting = { items: [], group_max: null };
+const wPicked = new Set();
+
+function groupUse(ids) {
+  const g = waiting.group_max, sel = waiting.items.filter((w) => ids.has(w.id) && w.group);
+  return { n: sel.length, lines: g.head_lines + sel.reduce((s, w) => s + w.group.lines, 0),
+           chars: g.head_chars + sel.reduce((s, w) => s + w.group.chars, 0) };
+}
+const groupFits = (u) => { const g = waiting.group_max; return u.n <= g.notes && u.lines <= g.lines && u.chars <= g.chars; };
+
+function updateWBar() {
+  const g = waiting.group_max, groupable = waiting.items.filter((w) => w.group);
+  $("w-bar").hidden = $("w-hint").hidden = !g || groupable.length < 2;
+  if (!g) return;
+  const u = groupUse(wPicked), fits = groupFits(u);
+  $("w-approve-sel").textContent = t("approve_sel", { n: u.n });
+  $("w-approve-sel").disabled = busy || !u.n || !fits;
+  $("w-meter").textContent = t("group_meter", { lines: u.lines, max_lines: g.lines, n: u.n, max: g.notes });
+  $("w-meter").classList.toggle("warn", !fits);
+}
+
+$("w-fill").addEventListener("click", () => {  // top to bottom, every note that still fits
+  wPicked.clear();
+  for (const w of waiting.items) {
+    if (!w.group) continue;
+    const next = new Set(wPicked).add(w.id);
+    if (groupFits(groupUse(next))) wPicked.add(w.id);
+  }
+  for (const box of document.querySelectorAll("#waiting input[type=checkbox]")) box.checked = wPicked.has(box.dataset.id);
+  updateWBar();
+});
+
+$("w-approve-sel").addEventListener("click", async () => {
+  const sel = waiting.items.filter((w) => wPicked.has(w.id) && w.group);
+  if (!sel.length) return;
+  let unknown = false;
+  const out = await decide("wait_approve_group",
+    () => api("POST", "/api/memories/approve-batch", { items: sel.map((w) => ({ id: w.id, base: w.sha })) }),
+    async (err) => { unknown = !err.status; if (err.data) err.data.group = true; });
+  if (unknown) { toast(t("group_unknown")); loadMemories(); return; }  // the dialog may have been answered: look again
+  if (out) { wPicked.clear(); toast(t("approved_group_toast", { n: out.approved.length })); loadMemories(); }
+});
+
 async function loadWaiting() {
   let data;
   try { data = await api("GET", "/api/waiting"); } catch (e) { return; }
+  waiting = data;
+  const ids = new Set(data.items.filter((w) => w.group).map((w) => w.id));
+  for (const id of [...wPicked]) if (!ids.has(id)) wPicked.delete(id);
   const box = clear($("waiting"));
   $("w-box").hidden = !data.items.length;
+  updateWBar();
   for (const w of data.items) {
+    const pick = h("input", { type: "checkbox", "data-id": w.id, checked: wPicked.has(w.id), disabled: !w.group,
+                              "aria-label": t("w_select", { n: w.n }) });
+    pick.addEventListener("change", () => {
+      if (pick.checked) wPicked.add(w.id); else wPicked.delete(w.id);
+      updateWBar();
+    });
     const full = h("div", {});
     const show = h("button", { type: "button", "aria-expanded": "false" }, t("show_full"));
     show.addEventListener("click", () => {
@@ -957,13 +1058,16 @@ async function loadWaiting() {
     ok.addEventListener("click", () => approveNote(w));
     box.append(h("article", { class: "card" },
       h("div", { class: "tags" },
+        data.group_max ? pick : null,
         h("span", { class: "note-name" }, "#", String(w.n), " ", ltr(w.name)),
+        h("span", { class: "tag" }, ltr("sha " + w.sha.slice(0, 12))),
         h("span", { class: "tag" }, w.project === "global" ? t("scope_global") : ltr(w.project)),
         h("span", { class: "tag warn" }, w.kind === "new" ? t("w_new") : t("w_changed")),
         h("span", { class: "age" }, tn("last_edit", { t: ltr(w.modified) }))),
       w.diff ? [h("p", { class: "help" }, t("diff_from")), h("pre", { class: "body", dir: "ltr" }, w.diff)]
         : w.kind === "changed" ? h("p", { class: "help" }, t("no_old_copy"))
         : h("pre", { class: "body", dir: "auto" }, w.text),
+      w.alone ? h("p", { class: "help" }, tOr("alone_" + w.alone, t("fail_alone"))) : null,
       h("p", { class: "help" }, tn("or_type", { cmd: ltr("memory approve " + w.n) })),
       h("div", { class: "actions" }, ok, w.diff || w.kind === "changed" ? show : null),
       full));

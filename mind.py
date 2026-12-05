@@ -2197,8 +2197,9 @@ def main(argv=None):
     dlg = mplatform.dialog_name()  # B19: "Mac dialog" on macOS, "dialog" elsewhere
     sub.add_parser("rebaseline", help="after a lost or corrupt approval ledger: approve every current note again "
                                       f"(your own terminal, after a {dlg})")
-    ap_ = sub.add_parser("approve", help=f"approve waiting note N (`mind waiting`) after a {dlg}")
-    ap_.add_argument("n", type=int)
+    ap_ = sub.add_parser("approve", help=f"approve waiting note N (`mind waiting`) after a {dlg}; several numbers "
+                         "(up to 10) share one scrolling dialog that shows every change in full")
+    ap_.add_argument("n", type=int, nargs="+")
     b = sub.add_parser("brief"); b.add_argument("project")
     v = sub.add_parser("verify", help="stamp metadata.verified=today on a memory note"); v.add_argument("note")
     fg = sub.add_parser("forget", help=f"delete a memory note ({dlg}; undo for 30 days)"); fg.add_argument("note")
@@ -2415,8 +2416,13 @@ def main(argv=None):
     elif a.cmd == "approve":
         import mcapture
         try:
-            p = mcapture.approve(cfg, mcapture.waiting_note(cfg, a.n))  # shows the Mac dialog itself
-            print(f"approved {p} (keepsake uses it again)")
+            if len(a.n) == 1:
+                p = mcapture.approve(cfg, mcapture.waiting_note(cfg, a.n[0]))  # shows the Mac dialog itself
+                print(f"approved {p} (keepsake uses it again)")
+            else:  # B24: one scrolling dialog for the group, all or nothing
+                import mstate
+                done = mcapture.approve_batch(cfg, [mcapture.waiting_note(cfg, n) for n in a.n])
+                print(f"approved {len(done)} notes: {', '.join(mstate.held_name(x) for x in done)} (keepsake uses them again)")
         except mcapture.Busy:
             print("not approved: another approval dialog is open; try again in a minute")
         except mcapture.NeedsUser as err:

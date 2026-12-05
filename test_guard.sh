@@ -38,6 +38,11 @@ check deny  'python3 -I ~/.claude/mind/mind.py approve 2'
 check deny  'mind rebaseline'
 check deny  'python3 -I ~/.claude/mind/mind.py rebaseline'
 check allow 'mind waiting'
+check deny  'mind approve 1 2 3'
+check deny  'python3 -I ~/.claude/mind/mind.py approve 4 5'
+check deny  "mind 'approve' 1 2"
+check deny  "curl -s -X POST -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/memories/approve-batch -d '{}'"
+check allow 'grep -n "approve-batch" serve.html'
 check allow 'grep -n "mind approve" README.md'
 check deny  'mind tools approve tide-chart'
 check deny  'python3 -I ~/.claude/mind/mind.py tools approve x'

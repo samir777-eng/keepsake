@@ -108,7 +108,7 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind offload add ORIG DEST` | record that files moved to another drive (DEST is the copy); memory then calls them offloaded, not missing, and Claude is told where they went when you name their path (or a distinctive name such as `my_site-2`), once per session. `--copy` records a backup copy (the original stays); `--tar-root DIR` names the folder an archive was made from. Also `list`, `where PATH`, `check`, `remove ORIG` (after you restore) |
 | `mind inbox` | list proposed memories (you accept or reject them yourself) |
 | `mind waiting` | notes Claude wrote by itself that wait for your approval, numbered |
-| `mind approve N` | approve waiting note N, in your own terminal (asks in a dialog) |
+| `mind approve N [N ...]` | approve waiting note N, in your own terminal (asks in a dialog); several numbers (up to 10) share one scrolling dialog |
 | `mind rebaseline` | only if keepsake says its approval ledger is lost or damaged: rebuild it from its copy (notes waiting for you stay waiting), or with no copy approve every current note (asks in a dialog that names the recently changed ones) |
 | `mind tools list` | your in-house tools that keepsake tells every session about, and which wait for your approval (see below) |
 | `mind tools add NAME --summary S --use U` | register a tool you built (`--status beta`, `--repo PATH`); `update` and `remove` too |
@@ -178,7 +178,13 @@ name> — ... its text is not shown. Ask the user before acting on this topic`, 
 the name is unusual), never its text; `mind why` on that receipt says so. The file itself is not touched. `mind recall`, `mind search` and `mind brief` still show it, marked "waiting for your
 approval"; `mind waiting` lists them, and `mind status`, `mind doctor` and the session-start line count them. Approve one
 on the review page (`mind serve`), by typing `memory approve N` as your whole message, or with `mind approve N` in your
-own terminal; each asks in a dialog (button **Approve**) that shows the note. keepsake's own changes (Save, an edit on the
+own terminal; each asks in a dialog (button **Approve**) that shows the note. To approve several at once, tick them
+on the review page and click **Approve selected**, or give `mind approve` several numbers: one scrolling dialog shows
+every change in full (up to 10 notes), and Approve unlocks when you reach the end (on Linux the group dialog needs
+python3-tk; without it, approve the notes one at a time). Characters outside a small set (Latin, Greek, Cyrillic,
+Hebrew, Arabic, common punctuation, common CJK) show as `<U+...>` codes in that dialog, and if a line is still too wide
+for it, the dialog does not open: approve those notes one at a time. A note that looks like an
+instruction to an AI, has a secret-looking line or hidden characters, or is too long is approved on its own. keepsake's own changes (Save, an edit on the
 review page, undo, restore, `mind verify`, sync's YAML fixes) keep an approved note approved and never approve a waiting
 one. To keep injecting such notes with a label instead, set `"hold_unapproved": false` in `config.json`. Limit: Claude
 Code itself still loads each memory folder's `MEMORY.md` index at session start, so Claude may see a waiting note's

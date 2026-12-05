@@ -27,6 +27,8 @@ In scope: anything that breaks a guarantee in `THREAT-MODEL.md`. For example:
 
 - a memory saved, changed or approved without your own decision in the dialog, from injected content (a web page, a
   document, tool output, a model following injected instructions);
+- a dialog showing something other than what is recorded, including a group approval whose dialog lets a note pass
+  for another note's boundary, an `@ line`, a removed or added line or the ending, or hides part of a change;
 - a note written outside keepsake reaching Claude's context, the subagent rules, the MCP server or the `AGENTS.md`
   export while it waits for approval;
 - the MCP server writing anything, returning muted or waiting notes, secrets it should withhold, or files outside

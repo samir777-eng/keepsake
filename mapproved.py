@@ -369,6 +369,18 @@ def approve_bytes(p, data, state_dir=None):
     return _update(fn, state_dir)
 
 
+def approve_many(entries, state_dir=None):
+    """B24, the owner's Approve: record every {ledger key: sha256} as approved in ONE ledger write (one lock, one
+    atomic replace), so a group is either all approved or not at all. The keys and hashes are the ones taken before
+    the dialog (review round 1: never re-resolved from a path afterwards). False when the ledger is not ok (nothing
+    written). Callers make sure the owner decided."""
+    entries = {str(k): str(h) for k, h in entries.items()}
+
+    def fn(notes):
+        notes.update(entries)
+    return _update(fn, state_dir)
+
+
 def drop(p, state_dir=None, trash_id=None, data=None):
     """A note was deleted: its entry goes. With trash_id and the deleted bytes, an approved note's hash is kept under
     "forgotten" so a restore of exactly those bytes is approved again (review B6c-1 I3: the trash folder and its

@@ -1048,5 +1048,300 @@ class TestWiring(InboxBase):
             self.assertEqual(mcapture._dialog(), "dialog")
 
 
+# ------------------------------------------------------------------ B24: the scrolling approval dialog (scroll=True)
+
+GROUP_TEXT = ("Approve 2 memory notes written outside keepsake?\n\n#1 of 2 · waiting #1 · plain · project global · new note, "
+              "whole text\n| first line\n| تاب عربي ✓\n\n#2 of 2 · waiting #3 · other · project global · changed since you "
+              "approved it\n@ line 2\n- old 12-hour\n+ new 24-hour\n\nEnd of the 2 notes.")
+
+
+def bdone(rc=0, out=b"", err=b""):
+    return subprocess.CompletedProcess([], rc, out, err)
+
+
+class TestScrollMac(Base):
+    def setUp(self):
+        self.patch("mplatform.os.path.exists", lambda p: p == "/usr/bin/osascript")
+
+    def ok(self, text):
+        return bdone(0, ("MIND-OK\n" + text + "\n").encode("utf-8"))
+
+    def test_scroll_mac_argv_and_env(self):  # 27
+        r = self.run_with(self.ok(HOSTILE))
+        self.assertTrue(mplatform.confirm("Approve 3 notes", HOSTILE, "Approve", timeout=600, platform="darwin", scroll=True))
+        argv, kw = r.calls[0]
+        self.assertEqual(argv, ["/usr/bin/osascript", "-l", "JavaScript", "-e", mplatform.MAC_SCROLL_SCRIPT])
+        self.assertEqual(kw["env"], {"PATH": "/usr/bin:/bin", "MIND_DIALOG_TEXT": HOSTILE, "MIND_DIALOG_TITLE": "Approve 3 notes",
+                                     "MIND_DIALOG_OK": "Approve", "MIND_DIALOG_TIMEOUT": "600"})
+        for a in argv:
+            self.assertNotIn(HOSTILE, a); self.assertNotIn("Approve 3 notes", a)
+        self.assertNotIn('"Approve"', mplatform.MAC_SCROLL_SCRIPT)  # the label comes from the environment
+        self.assertEqual(kw["timeout"], 605)
+        self.assertNotIn("shell", kw)
+        self.assertEqual(mplatform.last_reason(), "")
+
+    def test_scroll_mac_answers(self):  # 28
+        t = GROUP_TEXT
+        self.run_with(self.ok(t))
+        self.assertTrue(mplatform.confirm("Approve 2 notes", t, "Approve", platform="darwin", scroll=True))
+        for other in (t + "x", t[:-1], "MIND-OK\n" + t, t.replace("24-hour", "12-hour")):
+            self.run_with(self.ok(other))
+            self.assertFalse(mplatform.confirm("Approve 2 notes", t, "Approve", platform="darwin", scroll=True), other[-20:])
+            self.assertIn("different text", mplatform.last_reason())
+        self.run_with(bdone(0, ("MIND-OK\n" + t).encode("utf-8")))  # no final newline: not the exact echo
+        self.assertFalse(mplatform.confirm("Approve 2 notes", t, "Approve", platform="darwin", scroll=True))
+        self.run_with(bdone(0, b"MIND-NO\n"))
+        self.assertFalse(mplatform.confirm("Approve 2 notes", t, "Approve", platform="darwin", scroll=True))
+        self.assertEqual(mplatform.last_reason(), "")
+        self.run_with(bdone(1, b"", b"execution error: Error: boom (-2700)"))
+        self.assertFalse(mplatform.confirm("Approve 2 notes", t, "Approve", platform="darwin", scroll=True))
+        self.assertIn("osascript failed", mplatform.last_reason())
+        for res in (subprocess.TimeoutExpired("osascript", 45), OSError("x"), bdone(0, b"\xff\xfe"), bdone(0, b"")):
+            self.run_with(res)
+            self.assertFalse(mplatform.confirm("Approve 2 notes", t, "Approve", platform="darwin", scroll=True), res)
+
+    def test_scroll_mac_view_never_rewraps_and_is_left_to_right(self):  # B24 R1 I1
+        src = mplatform.MAC_SCROLL_SCRIPT
+        for part in ("view.textContainer.widthTracksTextView = false;", "scroll.hasHorizontalScroller = true;",
+                     "view.horizontallyResizable = true;", "$.NSWritingDirectionLeftToRight",
+                     "view.baseWritingDirection = $.NSWritingDirectionLeftToRight;"):
+            self.assertIn(part, src, part)
+        self.assertNotIn("widthTracksTextView = true", src)
+
+    def test_scroll_mac_script_gates_approve(self):  # 29 (static: the window itself is checked by hand, task 10)
+        src = mplatform.MAC_SCROLL_SCRIPT
+        self.assertIn("approve.enabled = false;", src)
+        self.assertEqual(src.count("enabled = true"), 1)
+        gate = src[src.index("function check()"):]
+        gate = gate[:gate.index("\n  }\n") + 4]
+        self.assertIn("enabled = true", gate); self.assertIn("state.seen = true", gate)
+        end = src[src.index("function atEnd()"):]
+        end = end[:end.index("\n  }\n")]
+        self.assertIn("clip.bounds", end); self.assertIn("b.origin.y + b.size.height >= ui.view.frame.size.height - 1", end)
+        lay = src.index("ensureLayoutForTextContainer")
+        self.assertLess(lay, src.index("check();", lay))  # the fit case: checked once right after layout
+        self.assertIn("$.NSViewBoundsDidChangeNotification", src); self.assertIn("postsBoundsChangedNotifications = true", src)
+        self.assertIn("cancel.keyEquivalent = '\\r';", src)
+        self.assertIn("approve.keyEquivalent = '';", src)
+        self.assertIn("$.NSModalPanelRunLoopMode", src)
+        self.assertIn("view.editable = false;", src); self.assertIn("view.richText = false;", src)
+        self.assertIn("view.importsGraphics = false;", src); self.assertIn("monospacedSystemFontOfSizeWeight", src)
+        self.assertIn("automaticLinkDetectionEnabled = false", src)
+        self.assertIn("if (state.code === 'approve' && state.seen) { return 'MIND-OK\\n' + view.string.js; }", src)
+        self.assertEqual(src.count("MIND-OK"), 1)
+        self.assertIn("finish(state.seen ? 'approve' : 'cancel')", src)  # a click on a disabled Approve is never "approve"
+        for key in ("k === 36", "k === 76", "k === 53"):  # Return, Enter, Escape cancel whatever has the focus
+            self.assertIn(key, src)
+        for env in ("MIND_DIALOG_TEXT", "MIND_DIALOG_TITLE", "MIND_DIALOG_OK", "MIND_DIALOG_TIMEOUT"):
+            self.assertIn(f"envStr('{env}')", src)
+        for bad in ("${", "eval", "doShellScript", "Function("):
+            self.assertNotIn(bad, src)
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.path.exists("/usr/bin/osacompile"), "macOS only")
+    def test_scroll_mac_script_compiles(self):  # 30: compiles only, shows nothing
+        d = tmpdir(self)
+        (d / "s.js").write_bytes(mplatform.MAC_SCROLL_SCRIPT.encode("utf-8"))
+        r = subprocess.run(["/usr/bin/osacompile", "-l", "JavaScript", "-o", str(d / "s.scpt"), str(d / "s.js")],
+                           capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_caps_and_refusals_in_scroll_mode(self):  # 34
+        self.assertEqual((mplatform.SCROLL_MAX_TEXT, mplatform.SCROLL_MAX_LINES), (16000, 600))
+        self.run_with(self.ok("x" * mplatform.SCROLL_MAX_TEXT))
+        self.assertTrue(mplatform.confirm("Approve 10 notes", "x" * mplatform.SCROLL_MAX_TEXT, "Approve", platform="darwin", scroll=True))
+        lines = "\n".join(["x"] * mplatform.SCROLL_MAX_LINES)
+        self.run_with(self.ok(lines))
+        self.assertTrue(mplatform.confirm("Approve 10 notes", lines, "Approve", platform="darwin", scroll=True))
+        r = self.run_with(self.ok("x"))
+        for too in ("x" * (mplatform.SCROLL_MAX_TEXT + 1), lines + "\nx"):
+            for plat in ("darwin", "linux", "win32"):
+                self.assertFalse(mplatform.confirm("Approve 10 notes", too, "Approve", platform=plat, scroll=True))
+                self.assertIn("too long", mplatform.last_reason())
+        for bad in ("a\x1b[2Kb", "a\u202eb", "a\u2028b", "a\rb"):
+            self.assertFalse(mplatform.confirm("Approve 2 notes", bad, "Approve", platform="darwin", scroll=True))
+            self.assertEqual(mplatform.last_reason(), mplatform.CONTROL_REASON)
+        self.assertEqual(r.calls, [])
+        self.assertLessEqual(mplatform.SCROLL_MAX_TEXT * 2, 32767)  # whole text in one Windows environment variable
+        import mcapture
+        self.assertGreaterEqual(mplatform.SCROLL_MAX_TEXT, mcapture.GROUP_MAX)
+        self.assertGreaterEqual(mplatform.SCROLL_MAX_LINES, mcapture.GROUP_LINES)
+        self.assertEqual((mplatform.MAX_TEXT, mplatform.MAX_LINES), (3000, 80))  # the ordinary dialogs keep their ceiling
+        self.assertFalse(mplatform.confirm("Claude memory", "x" * 3001, "Save", platform="darwin"))
+
+    def test_group_title_and_arabic_text_pass(self):  # 36
+        self.assertTrue(mplatform._TITLE.fullmatch("Approve 10 notes"))
+        self.run_with(self.ok(GROUP_TEXT))
+        self.assertTrue(mplatform.confirm("Approve 10 notes", GROUP_TEXT, "Approve", platform="darwin", scroll=True))
+        self.assertFalse(mplatform.confirm('Approve "10" notes', GROUP_TEXT, "Approve", platform="darwin", scroll=True))
+
+
+class TestScrollLinux(Base):
+    def setUp(self):
+        self.env(DISPLAY=":0", HOME="/home/u", SECRET_TOKEN="nope")
+        self.unset("WAYLAND_DISPLAY", "XAUTHORITY", "LANG", "LC_ALL", "LC_MESSAGES", "XDG_RUNTIME_DIR",
+                   "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+
+    def tools(self, *have, tk=True):
+        self.patch("mplatform.shutil.which", lambda n, **k: f"/usr/bin/{n}" if n in have else None)
+        self.patch("mplatform.tk_available", lambda: tk)
+
+    def test_scroll_linux_uses_the_no_wrap_tk_view_only(self):  # 31, B24 review round 2 I1
+        self.tools("zenity", "kdialog")
+        for text in (GROUP_TEXT.replace("| تاب عربي ✓\n", ""), GROUP_TEXT):  # right-to-left text too (no zenity)
+            r = self.run_with(done(0, "MIND-OK"))
+            self.assertTrue(mplatform.confirm("Approve 2 notes", text, "Approve", timeout=600, platform="linux", scroll=True))
+            argv, kw = r.calls[0]
+            self.assertEqual(argv, [sys.executable, "-I", "-c", mplatform.TK_SCROLL_SCRIPT])
+            self.assertEqual((kw["env"]["MIND_DIALOG_TEXT"], kw["env"]["MIND_DIALOG_TITLE"], kw["env"]["MIND_DIALOG_OK"],
+                              kw["env"]["MIND_DIALOG_TIMEOUT"]), (text, "Approve 2 notes", "Approve", "600"))
+            self.assertNotIn("SECRET_TOKEN", kw["env"]); self.assertEqual(kw["timeout"], 605)
+        for res in (done(1, ""), done(0, ""), subprocess.TimeoutExpired("tk", 605)):
+            self.run_with(res)
+            self.assertFalse(mplatform.confirm("Approve 2 notes", GROUP_TEXT, "Approve", platform="linux", scroll=True))
+        for have in (("zenity",), ("kdialog",), ()):  # no Tk: zenity and kdialog wrap lines, so no group dialog at all
+            self.tools(*have, tk=False)
+            r = self.run_with(done(0))
+            self.assertFalse(mplatform.confirm("Approve 2 notes", GROUP_TEXT, "Approve", platform="linux", scroll=True))
+            self.assertIn("python3-tk", mplatform.last_reason()); self.assertIn("one at a time", mplatform.last_reason())
+            self.assertEqual(r.calls, [])
+        self.tools("zenity")
+        self.unset("DISPLAY")
+        self.assertFalse(mplatform.confirm("Approve 2 notes", GROUP_TEXT, "Approve", platform="linux", scroll=True))
+        self.assertIn("graphical", mplatform.last_reason())
+
+    def test_scroll_tk_view_never_wraps(self):  # B24 review round 2 I1 (static; TK_SCRIPT itself stays pinned)
+        src = mplatform.TK_SCROLL_SCRIPT
+        self.assertIn('wrap="none"', src); self.assertNotIn('wrap="word"', src)
+        self.assertIn('orient="horizontal"', src); self.assertIn("xscrollcommand=xbar.set", src)
+        self.assertIn("xbar.configure(command=box.xview)", src)
+        self.assertIn('wrap="word"', mplatform.TK_SCRIPT)
+
+
+class TestScrollWindows(Base):
+    def setUp(self):
+        self.env(SystemRoot=r"C:\Windows")
+        self.exe = mplatform.powershell()
+        self.patch("mplatform.os.path.exists", lambda p: p == self.exe)
+
+    def test_scroll_windows_argv_env_and_echo(self):
+        import base64
+        r = self.run_with(bdone(0, ("MIND-OK\n" + HOSTILE).encode("utf-8")))
+        self.assertTrue(mplatform.confirm("Approve 3 notes", HOSTILE, "Approve", timeout=600, platform="win32", scroll=True))
+        argv, kw = r.calls[0]
+        encoded = base64.b64encode(mplatform.WIN_SCROLL_SCRIPT.encode("utf-16-le")).decode("ascii")
+        self.assertEqual(argv, [self.exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Sta",
+                                "-EncodedCommand", encoded])
+        self.assertEqual((kw["env"]["MIND_DIALOG_TEXT"], kw["env"]["MIND_DIALOG_TITLE"], kw["env"]["MIND_DIALOG_OK"],
+                          kw["env"]["MIND_DIALOG_TIMEOUT"]), (HOSTILE, "Approve 3 notes", "Approve", "600"))
+        self.assertEqual(kw["timeout"], 605); self.assertNotIn("shell", kw)
+        for res in (bdone(0, b"MIND-OK\nother"), bdone(0, b"MIND-OK"), bdone(1, b""), bdone(0, b""),
+                    subprocess.TimeoutExpired("ps", 605)):
+            self.run_with(res)
+            self.assertFalse(mplatform.confirm("Approve 3 notes", HOSTILE, "Approve", platform="win32", scroll=True), res)
+        self.run_with(bdone(0, b"MIND-OK\nother"))
+        mplatform.confirm("Approve 3 notes", HOSTILE, "Approve", platform="win32", scroll=True)
+        self.assertIn("different text", mplatform.last_reason())
+        self.run_with(bdone(3, b"", b"Add-Type failed"))
+        self.assertFalse(mplatform.confirm("Approve 3 notes", "t", "Approve", platform="win32", scroll=True))
+        self.assertIn("PowerShell", mplatform.last_reason())
+
+    def test_scroll_windows_script_gates_approve(self):  # 33 (static)
+        src = mplatform.WIN_SCROLL_SCRIPT
+        for part in ("System.Windows.Forms.RichTextBox", "$rb.ReadOnly=$true", "$rb.DetectUrls=$false",
+                     "$rb.ScrollBars='Both'", "$rb.WordWrap=$false", "$rb.RightToLeft='No'", "$rb.Text=$env:MIND_DIALOG_TEXT",
+                     "$rb.Add_VScroll($chk)", "$rb.Add_Resize($chk)", "GetPositionFromCharIndex",
+                     "$ok.Enabled=$false", "$ok.Enabled=($script:seen -and $cb.Checked)", "$cb.Add_CheckedChanged($chk)",
+                     "$f.AcceptButton=$cancel", "$f.CancelButton=$cancel", "System.Windows.Forms.Timer",
+                     "[int]$env:MIND_DIALOG_TIMEOUT", "}catch{exit 3}", "Consolas",
+                     "-and $script:seen -and $cb.Checked", "UTF8Encoding $false"):
+            self.assertIn(part, src, part)
+        shown = src[src.index("$f.Add_Shown("):]
+        self.assertIn("& $chk", shown[:shown.index("})")])  # the fit case: checked once when the window shows
+        self.assertNotIn(".Rtf", src); self.assertNotIn("Invoke-Expression", src); self.assertNotIn("MessageBox", src)
+        self.assertEqual(src.count("$ok.Enabled="), 2)  # starts disabled; only the gate sets it
+        self.assertIn("'MIND-OK'+\"`n\"+($rb.Text -replace \"`r`n\",\"`n\")", src)
+
+
+class TestScrollWindowsScriptParses(unittest.TestCase):  # no os.path.exists patch here: shutil.which must work
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell not installed")
+    def test_scroll_windows_script_parses(self):  # 32
+        d = tmpdir(self); (d / "s.ps1").write_bytes(mplatform.WIN_SCROLL_SCRIPT.encode())
+        (d / "check.ps1").write_bytes(("$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile"
+                                     "($args[0],[ref]$t,[ref]$e);$e.Count;$e | ForEach-Object { $_.Message }").encode())
+        (d / "tmp").mkdir()
+        r = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(d / "check.ps1"), str(d / "s.ps1")],
+                           capture_output=True, text=True, timeout=60, env=dict(os.environ, TMPDIR=str(d / "tmp")), encoding="utf-8")
+        self.assertEqual(r.stdout.strip(), "0", r.stdout + r.stderr)
+
+
+class TestScrollLayoutCheck(Base):  # B24 security review round 3, Important layer 2: every view refuses a too-wide line
+    """Each scroll view measures the laid-out text and answers MIND-WIDE (never showing Approve) when a line is wider
+    than the view; confirm() then says why (WIDE_REASON) and returns False."""
+
+    def test_reason_text(self):
+        self.assertEqual(mplatform.WIDE_REASON, "a line is wider than the dialog")
+
+    def test_mac_refuses_before_the_panel_is_shown(self):
+        src = mplatform.MAC_SCROLL_SCRIPT
+        self.assertIn("usedRectForTextContainer", src)
+        self.assertIn("return 'MIND-WIDE'", src)
+        self.assertLess(src.index("return 'MIND-WIDE'"), src.index("makeKeyAndOrderFront"))
+        self.assertIn("if (!(used <= room)) { return 'MIND-WIDE'; }", src)  # round 4: NaN fails closed
+        self.patch("mplatform.os.path.exists", lambda p: p == "/usr/bin/osascript")
+        self.run_with(bdone(0, b"MIND-WIDE\n"))
+        self.assertFalse(mplatform.confirm("Approve 2 notes", GROUP_TEXT, "Approve", platform="darwin", scroll=True))
+        self.assertEqual(mplatform.last_reason(), mplatform.WIDE_REASON)
+
+    def test_tk_refuses_a_line_wider_than_the_box(self):
+        src = mplatform.TK_SCROLL_SCRIPT
+        self.assertIn(".measure(", src); self.assertIn("box.winfo_reqwidth()", src)
+        # round 4: measured while withdrawn (no window flashes), shown only after the check passed
+        self.assertLess(src.index("root.withdraw()"), src.index(".measure("))
+        self.assertLess(src.index(".measure("), src.index("root.deiconify()"))
+        self.assertNotIn("withdraw", mplatform.TK_SCRIPT)
+        self.assertIn('sys.stdout.write("MIND-WIDE")', src)
+        self.assertNotIn("MIND-WIDE", mplatform.TK_SCRIPT)
+        self.patch("mplatform.shutil.which", lambda n, **k: None)
+        self.patch("mplatform.tk_available", lambda: True)
+        self.env(DISPLAY=":0")
+        self.run_with(done(4, "MIND-WIDE"))
+        self.assertFalse(mplatform.confirm("Approve 2 notes", GROUP_TEXT, "Approve", platform="linux", scroll=True))
+        self.assertEqual(mplatform.last_reason(), mplatform.WIDE_REASON)
+
+    def test_windows_refuses_a_line_wider_than_the_box(self):
+        src = mplatform.WIN_SCROLL_SCRIPT
+        self.assertIn("MeasureText", src); self.assertIn("'MIND-WIDE'", src)
+        # round 4: measured before the window is shown (Load), with NoPrefix, failing closed
+        self.assertIn("$script:wide=$true", src)  # fail closed: cleared only inside the Load check when it passes
+        self.assertEqual(src.count("$script:wide=$false"), 1)
+        load = src[src.index("$f.Add_Load("):]
+        self.assertIn("$script:wide=$false", load[:load.index("})")])
+        self.assertLess(src.index("$script:wide=$true"), src.index("$f.Add_Load("))
+        self.assertIn("$f.Add_Load(", src); self.assertIn("NoPrefix", src)
+        self.assertNotIn("MeasureText", src[src.index("$f.Add_Shown("):])
+        self.assertNotIn("MIND-WIDE", mplatform.WIN_SCRIPT)
+        self.env(SystemRoot=r"C:\\Windows")
+        exe = mplatform.powershell()
+        self.patch("mplatform.os.path.exists", lambda p: p == exe)
+        self.run_with(bdone(4, b"MIND-WIDE"))
+        self.assertFalse(mplatform.confirm("Approve 2 notes", GROUP_TEXT, "Approve", platform="win32", scroll=True))
+        self.assertEqual(mplatform.last_reason(), mplatform.WIDE_REASON)
+
+
+class TestExistingDialogsUnchanged(Base):  # 35: pinned before the scrolling mode was added
+    def test_existing_scripts_pinned_and_mac_argv_unchanged(self):
+        import hashlib
+        self.assertEqual(hashlib.sha256(mplatform.WIN_SCRIPT.encode()).hexdigest(),
+                         "904b4b229bb50ecd7e865fa1b2e422542bd907ea971f583fce1e4a614b3901b6")
+        self.assertEqual(hashlib.sha256(mplatform.TK_SCRIPT.encode()).hexdigest(),
+                         "c77d5838f5bf2a4418d246f862d4643647cfce2c653d725d099d1abd2b0f7360")
+        self.patch("mplatform.os.path.exists", lambda p: p == "/usr/bin/osascript")
+        r = self.run_with(done(0, "button returned:Approve, gave up:false"))
+        self.assertTrue(mplatform.confirm("Approve x", "t", "Approve", platform="darwin"))
+        self.assertEqual(r.calls[0][0][:5], ["/usr/bin/osascript", "-e", "on run argv", "-e",
+                                             'display dialog (item 1 of argv) with title "Approve x" buttons {"Cancel", '
+                                             '"Approve"} default button "Cancel" cancel button "Cancel" giving up after 40'])
+
+
 if __name__ == "__main__":
     unittest.main()

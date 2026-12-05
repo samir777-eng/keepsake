@@ -98,6 +98,11 @@ class MindServer(ThreadingHTTPServer):
             return None
         return lambda info: self.confirm([{"id": info.get("name", ""), "claim": info.get("diff") or info.get("description", "")}], verb)
 
+    def group_confirm(self):  # B24: one stub call for the whole group
+        if not self.confirm:
+            return None
+        return lambda info: self.confirm([{"id": p, "claim": info["text"]} for p in info["paths"]], "approve_group")
+
 
 def make_server(cfg, port=DEFAULT_PORT, **kw):
     """The asked port, or any free one when it is busy."""
@@ -290,31 +295,49 @@ def api_edit(srv, b):
     return {"id": note_id(f), "sha": out["sha"], "changed": out["changed"]}
 
 
+# B24 review round 2: /api/waiting sizes at most SIZE_MAX notes for a group (each one runs approve_row); the rest are
+# marked alone "too_many", so a flood of waiting notes cannot make one page load do unbounded work
+SIZE_MAX = 200
+
+
 def api_waiting(srv, q):
     """Notes written outside keepsake that wait for the owner's approval (B6c): full text, and for a changed note a
-    diff against the last approved copy when the private backup git has it. Read-only."""
+    diff against the last approved copy when the private backup git has it. Read-only. B24: per note what it adds to
+    a group dialog (`group`, built by the dialog's own approve_row, an upper bound) or why it must be approved on its
+    own (`alone`), and the group cap (`group_max`). Only the first SIZE_MAX notes are sized; the rest are alone
+    ("too_many")."""
     import difflib
     cfg = srv.cfg
     v = mapproved.View(cfg, srv.state_dir)
-    items = []
+    items, sized = [], 0
     for x in mapproved.waiting_list(cfg, view=v):
         f = Path(x["path"])
         try:
-            data = f.read_bytes()
+            data = mstate.read_bytes(f)  # never blocks on a FIFO
         except OSError:
             continue
         text = data.decode("utf-8", "replace")
-        diff = None
+        diff = old = None
         if x["kind"] == "changed":
             old = mapproved.previous_text(cfg, f, v.ledger.notes.get(mapproved.key(f)))
             if old is not None:
                 rows = list(difflib.unified_diff(old.splitlines(), text.splitlines(), "approved", "now", n=1, lineterm=""))
                 diff = "\n".join(rows[2:202]) + ("\n…" if len(rows) > 202 else "")
         fm = mind.frontmatter_all(text)
-        items.append({"id": note_id(f), "n": x["n"], "name": f.stem, "title": _unq(fm.get("name")) or f.stem,
-                      "project": _project(cfg, f), "kind": x["kind"], "text": text, "sha": mapproved.digest(data),
-                      "diff": diff, "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(x["mtime"]))})
-    return {"items": items, "ledger": v.ledger.status, "hold": v.hold}
+        item = {"id": note_id(f), "n": x["n"], "name": f.stem, "title": _unq(fm.get("name")) or f.stem,
+                "project": _project(cfg, f), "kind": x["kind"], "text": text, "sha": mapproved.digest(data),
+                "diff": diff, "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(x["mtime"]))}
+        if sized >= SIZE_MAX:
+            item["alone"] = "too_many"
+        else:
+            sized += 1
+            try:  # sized as the last of a full group (the longest boundary line): an upper bound
+                row = mcapture.approve_row(cfg, f, data, x["kind"], x["n"], mcapture.BATCH_MAX, mcapture.BATCH_MAX, old)
+                item["group"] = mcapture.group_size(row)
+            except mcapture.NotGroupable as err:
+                item["alone"] = err.reason
+        items.append(item)
+    return {"items": items, "ledger": v.ledger.status, "hold": v.hold, "group_max": mcapture.group_limits()}
 
 
 def api_approve(srv, b):
@@ -322,6 +345,20 @@ def api_approve(srv, b):
     p = mcapture.approve(srv.cfg, f, confirm=srv.one_confirm("approve"), base=_str(b, "base", 64),
                          state_dir=srv.state_dir, lock_timeout=1)
     return {"id": note_id(p), "name": p.stem}
+
+
+def api_approve_batch(srv, b):
+    """B24: approve up to 10 waiting notes after ONE scrolling dialog; body {"items": [{"id", "base"}, ...]}."""
+    items = b.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= mcapture.BATCH_MAX:
+        raise ValueError(f"'items' must list 1 to {mcapture.BATCH_MAX} notes")
+    if not all(isinstance(x, dict) for x in items):
+        raise ValueError("each item must be an object with 'id' and 'base'")
+    bases = [_str(x, "base", 64) for x in items]
+    paths = [_note(srv, x.get("id")) for x in items]
+    done = mcapture.approve_batch(srv.cfg, paths, bases=bases, confirm=srv.group_confirm(), state_dir=srv.state_dir,
+                                  lock_timeout=1)
+    return {"approved": [{"id": note_id(p), "name": p.stem} for p in done]}
 
 
 def api_mute(srv, b):
@@ -581,7 +618,8 @@ GET_ROUTES = {"/api/inbox": api_inbox, "/api/decisions": api_decisions, "/api/me
 POST_ROUTES = {"/api/inbox/accept": api_accept, "/api/inbox/reject": api_reject, "/api/inbox/scope": api_scope,
                "/api/undo": api_undo, "/api/memories/edit": api_edit, "/api/memories/mute": api_mute,
                "/api/memories/forget": api_forget, "/api/trash/restore": api_restore, "/api/pause": api_pause,
-               "/api/resume": api_resume, "/api/memories/approve": api_approve}
+               "/api/resume": api_resume, "/api/memories/approve": api_approve,
+               "/api/memories/approve-batch": api_approve_batch}
 
 
 # ------------------------------------------------------------------ HTTP
@@ -639,6 +677,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": str(err), "cancelled": True})
         except mcapture.EvidenceRefused as err:
             self._json(400, {"error": str(err)[:500], "evidence_refused": True})
+        except mcapture.NotGroupable as err:  # B24: this note must be approved on its own
+            self._json(400, {"error": str(err)[:500], "alone": err.reason})
         except mcapture.DialogTooLong as err:
             self._json(400, {"error": str(err)[:500], "too_long": err.kind})
         except mcapture.NoteChanged as err:  # the page keeps the typed text and reloads the note's base

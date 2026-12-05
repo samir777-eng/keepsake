@@ -93,6 +93,12 @@ STRICTER = [  # review B2 M1: guard.py also denies these (guard.sh does not); st
     f"pwsh -Command \"{M}.exe approve 1\"", f"bash -c '{M} approve 1'", f"env {M} approve 1",
     "curl -s -X POST -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/memories/approve -d '{}'",
     "wget --post-data '{}' http://localhost:8767/api/memories/approve",
+    # B24: group approval (the page endpoint and several numbers) is the owner's decision too
+    "curl -s -X POST -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/memories/approve-batch -d '{\"items\":[]}'",
+    "wget --post-data '{}' http://localhost:8767/api/memories/approve-batch",
+    "xh POST http://127.0.0.1:8767/api/memories/approve-batch items:='[]'",
+    "iwr -Method Post -Uri http://127.0.0.1:8767/api/memories/approve-batch -Body '{}'",
+    f"{M} approve 1 2 3", f"python3 -I ~/.claude/mind/{M}.py approve 4 5", f"{M} 'approve' 1 2",
     # B13: approving an in-house tool for every session is the owner's decision too
     f"bash -c '{M} tools approve x'", f"{M}.exe tools approve x", f"py -3 C:\\k\\{M}.py tools approve x",
     f"python3 -m {M} tools approve x", f"env {M} tools approve x", f"{M} tools --json approve x",
@@ -144,6 +150,8 @@ MENTIONS = [  # must stay allowed
     # B13: the other tools subcommands and mentions stay allowed
     "mind tools list --all", "mind tools add approve-helper --summary approve --use 'mind approve'",
     "mind tools update x --status beta", "mind tools remove x", "git commit -m 'docs: mind tools approve NAME'",
+    # B24: mentions of the group endpoint and the waiting list stay allowed
+    'grep -n "approve-batch" serve.html', "mind waiting",
 ]
 
 

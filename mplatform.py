@@ -9,6 +9,20 @@ Python function itself, showing exactly the text that will be written. So, on ev
 - the default button is Cancel; a timeout, a missing tool, no graphical session or any exception means "not saved".
 When no dialog can be shown, `last_reason()` says why and `tty_confirm()` (used by `mind decide <id>`) is the only
 other path: it needs the controlling terminal, see its docstring for what that does and does not prove.
+
+The scrolling mode (`confirm(..., scroll=True)`, B24: approving up to 10 waiting notes in one dialog) is separate:
+every `scroll=False` path, argv and script is unchanged. It takes up to SCROLL_MAX_TEXT characters / SCROLL_MAX_LINES
+lines; text, title, button label and timeout go in through the environment only (MIND_DIALOG_TEXT, MIND_DIALOG_TITLE,
+MIND_DIALOG_OK, MIND_DIALOG_TIMEOUT) to a constant script (macOS JXA MAC_SCROLL_SCRIPT, Linux TK_SCROLL_SCRIPT,
+Windows WIN_SCROLL_SCRIPT). Approve stays disabled until the end of the text has been on screen, and on macOS and
+Windows the dialog echoes the exact text it held: anything else is "not approved". The scroll gate is a UX guard, not a
+security boundary. The caller draws characters outside a small set as code points and hard-wraps the text
+(mcapture.GROUP_COLS, 60 columns); none of these views wraps it again (every one switches wrapping off; macOS also sets
+the left-to-right base direction), and each measures the laid-out lines and answers MIND-WIDE (WIDE_REASON, nothing
+approved) when one is wider than the view (B24 review round 3; the Tk check ran with Tk 8.5 on macOS, not on Linux,
+and the Windows check has not run on a real Windows machine).
+On Linux only the Tk view is used (B24 review round 2): zenity and kdialog word-wrap, so without python3-tk there is no
+group dialog and the notes are approved one at a time.
 """
 import contextlib, hmac, os, re, secrets, shutil, subprocess, sys, time
 
@@ -55,13 +69,23 @@ def line_count(text):
     return len(re.split("\n|\u2028|\u2029", text))
 
 
-def _refusal(text):
+# B24: the scrolling approval dialog (scroll=True) holds a group of up to 10 waiting notes. 16,000 characters is at
+# most 32,000 UTF-16 code units, so the text always fits one Windows environment variable (32,767); 600 raw lines
+# bound the scroll length. mcapture's group cap (GROUP_MAX / GROUP_LINES drawn lines) always fits inside this.
+SCROLL_MAX_TEXT, SCROLL_MAX_LINES = 16000, 600
+DIFFERENT_TEXT_REASON = "the dialog showed different text; nothing approved"
+# B24 review round 3: a scroll view measured a laid-out line wider than itself, so it refused to show the text
+WIDE_REASON = "a line is wider than the dialog"
+
+
+def _refusal(text, scroll=False):
     """Why this text must never be shown for a decision ('' when it may)."""
     if not isinstance(text, str):
         return "invalid dialog text"
     if control_chars(text) or format_chars(text) or "\u2028" in text or "\u2029" in text:
         return CONTROL_REASON  # U+2028/U+2029 break lines in some dialogs and not in others
-    if len(text) > MAX_TEXT or line_count(text) > MAX_LINES:
+    most, lines = (SCROLL_MAX_TEXT, SCROLL_MAX_LINES) if scroll else (MAX_TEXT, MAX_LINES)
+    if len(text) > most or line_count(text) > lines:
         return TOO_LONG_REASON
     return ""
 
@@ -83,17 +107,25 @@ def format_chars(text):
     return sorted({c for c in str(text) if unicodedata.category(c) == "Cf" and c not in "\u200c\u200d"})
 
 
-def confirm(title, text, ok_label, timeout=40, platform=None):
+def confirm(title, text, ok_label, timeout=40, platform=None, scroll=False):
     """Show `text` exactly, with Cancel (default) and `ok_label`; True only when the human clicked `ok_label`.
-    Cancel, timeout, a missing tool, no graphical session or any exception -> False."""
+    Cancel, timeout, a missing tool, no graphical session or any exception -> False.
+    scroll=True (B24, the group approval): the scrolling dialog, whose `ok_label` stays disabled until the end of the
+    text has been on screen (at once when it all fits); up to SCROLL_MAX_TEXT / SCROLL_MAX_LINES."""
     global _last_reason
     _last_reason = ""
     try:
         if not (_TITLE.fullmatch(title or "") and _LABEL.fullmatch(ok_label or "")):
             return _no_dialog("invalid dialog title or button label")
-        if _refusal(text):
-            return _no_dialog(_refusal(text))
+        if _refusal(text, scroll):
+            return _no_dialog(_refusal(text, scroll))
         s = system(platform)
+        if scroll:
+            if s == "darwin":
+                return _mac_scroll(title, text, ok_label, timeout)
+            if s == "win32":
+                return _windows(title, text, ok_label, timeout, script=WIN_SCROLL_SCRIPT, echo=True)
+            return _linux_scroll(title, text, ok_label, timeout)
         if s == "darwin":
             return _mac(title, text, ok_label, timeout)
         if s == "win32":
@@ -121,6 +153,175 @@ def _mac(title, text, ok_label, timeout):
         return r.returncode == 0 and f"button returned:{ok_label}" in r.stdout and "gave up:true" not in r.stdout
     except Exception:
         return False
+
+
+# B24: the scrolling approval dialog on macOS, JavaScript for Automation run by osascript. The script is a constant;
+# text, title, button label and timeout come in through the environment (NSProcessInfo, exact UTF-8), never into the
+# script or a command line. A read-only, selectable, plain-text, monospaced NSTextView in a scroll view; Cancel is the
+# default button (Return), and Return, Enter and Escape cancel whatever has the focus; closing the window and the
+# modal-mode timer cancel too. Approve starts disabled and is enabled (latched) once the bottom of the text has been
+# on screen: checked on every scroll and once right after layout (text that fits enables it at once). On Approve the
+# script echoes the exact string the view held, and Python accepts only that string (_mac_scroll). Proven on macOS 27
+# by the B24 spike (docs/plans/2026-12-04-waiting-batch-approve.md, task 1).
+MAC_SCROLL_SCRIPT = r"""ObjC.import('AppKit');
+function run(argv) {
+  var env = $.NSProcessInfo.processInfo.environment;
+  function envStr(k) { var v = env.objectForKey(k); if (v.isNil()) { throw new Error('missing ' + k); } return v.js; }
+  var text = envStr('MIND_DIALOG_TEXT');
+  var title = envStr('MIND_DIALOG_TITLE');
+  var okLabel = envStr('MIND_DIALOG_OK');
+  var seconds = parseInt(envStr('MIND_DIALOG_TIMEOUT'), 10);
+  if (!(seconds > 0)) { throw new Error('bad timeout'); }
+  var app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  var state = {code: 'cancel', seen: false};
+  var ui = {};
+  function atEnd() {
+    var clip = ui.scroll.contentView;
+    var b = clip.bounds;
+    return b.origin.y + b.size.height >= ui.view.frame.size.height - 1;
+  }
+  function check() {
+    if (!state.seen && atEnd()) {
+      state.seen = true;
+      ui.approve.enabled = true;
+    }
+  }
+  function finish(code) {
+    state.code = code;
+    app.stopModal;
+  }
+  function finishTimer(code) {
+    state.code = code;
+    app.abortModal;
+  }
+  ObjC.registerSubclass({
+    name: 'MindScrollGate',
+    superclass: 'NSObject',
+    methods: {
+      'scrolled:': {types: ['void', ['id']], implementation: function (n) { check(); }},
+      'approve:': {types: ['void', ['id']], implementation: function (s) { finish(state.seen ? 'approve' : 'cancel'); }},
+      'cancel:': {types: ['void', ['id']], implementation: function (s) { finish('cancel'); }},
+      'timeout:': {types: ['void', ['id']], implementation: function (t) { finishTimer('cancel'); }},
+      'windowWillClose:': {types: ['void', ['id']], implementation: function (n) { finish('cancel'); }}
+    }
+  });
+  ObjC.registerSubclass({
+    name: 'MindScrollText',
+    superclass: 'NSTextView',
+    methods: {
+      'keyDown:': {types: ['void', ['id']], implementation: function (ev) {
+        var k = ev.keyCode;
+        if (k === 36 || k === 76 || k === 53) { finish('cancel'); return; }
+        ObjC.super(this).keyDown(ev);
+      }}
+    }
+  });
+  var gate = $.MindScrollGate.alloc.init;
+  var vf = $.NSScreen.mainScreen.visibleFrame;
+  var w = Math.min(820, vf.size.width - 40), h = Math.min(640, vf.size.height - 60);
+  var panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
+    $.NSMakeRect(0, 0, w, h), $.NSWindowStyleMaskTitled | $.NSWindowStyleMaskClosable, $.NSBackingStoreBuffered, false);
+  panel.title = title;
+  panel.level = $.NSFloatingWindowLevel;
+  panel.releasedWhenClosed = false;
+  panel.delegate = gate;
+  var content = panel.contentView;
+  var scroll = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(16, 56, w - 32, h - 72));
+  scroll.hasVerticalScroller = true;
+  scroll.hasHorizontalScroller = true;
+  scroll.borderType = $.NSBezelBorder;
+  var cs = scroll.contentSize;
+  var view = $.MindScrollText.alloc.initWithFrame($.NSMakeRect(0, 0, cs.width, cs.height));
+  view.editable = false;
+  view.selectable = true;
+  view.richText = false;
+  view.importsGraphics = false;
+  view.automaticLinkDetectionEnabled = false;
+  view.automaticDataDetectionEnabled = false;
+  view.font = $.NSFont.monospacedSystemFontOfSizeWeight(12, 0);
+  view.verticallyResizable = true;
+  view.horizontallyResizable = true;
+  view.maxSize = $.NSMakeSize(1.0e7, 1.0e7);
+  view.textContainer.widthTracksTextView = false;
+  view.textContainer.containerSize = $.NSMakeSize(1.0e7, 1.0e7);
+  var para = $.NSMutableParagraphStyle.alloc.init;
+  para.baseWritingDirection = $.NSWritingDirectionLeftToRight;
+  view.defaultParagraphStyle = para;
+  view.string = text;
+  view.baseWritingDirection = $.NSWritingDirectionLeftToRight;
+  scroll.documentView = view;
+  content.addSubview(scroll);
+  ui.scroll = scroll; ui.view = view;
+  var cancel = $.NSButton.buttonWithTitleTargetAction('Cancel', gate, 'cancel:');
+  cancel.keyEquivalent = '\r';
+  cancel.frame = $.NSMakeRect(w - 236, 14, 104, 30);
+  var esc = $.NSButton.buttonWithTitleTargetAction('', gate, 'cancel:');
+  esc.keyEquivalent = '\u001b';
+  esc.frame = $.NSMakeRect(0, 0, 0, 0);
+  var approve = $.NSButton.buttonWithTitleTargetAction(okLabel, gate, 'approve:');
+  approve.keyEquivalent = '';
+  approve.enabled = false;
+  approve.frame = $.NSMakeRect(w - 124, 14, 104, 30);
+  content.addSubview(cancel);
+  content.addSubview(approve);
+  content.addSubview(esc);
+  ui.approve = approve;
+  var clip = scroll.contentView;
+  clip.postsBoundsChangedNotifications = true;
+  $.NSNotificationCenter.defaultCenter.addObserverSelectorNameObject(gate, 'scrolled:', $.NSViewBoundsDidChangeNotification, clip);
+  view.layoutManager.ensureLayoutForTextContainer(view.textContainer);
+  view.sizeToFit;
+  var used = view.layoutManager.usedRectForTextContainer(view.textContainer).size.width;
+  var room = scroll.contentSize.width - 2 * view.textContainerInset.width - 2 * view.textContainer.lineFragmentPadding;
+  if (!(used <= room)) { return 'MIND-WIDE'; }  // NaN or undefined fails closed
+  check();
+  var timer = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(seconds, gate, 'timeout:', $(), false);
+  $.NSRunLoop.currentRunLoop.addTimerForMode(timer, $.NSModalPanelRunLoopMode);
+  panel.center;
+  app.activateIgnoringOtherApps(true);
+  panel.makeKeyAndOrderFront(gate);
+  panel.makeFirstResponder(view);
+  app.runModalForWindow(panel);
+  timer.invalidate;
+  $.NSNotificationCenter.defaultCenter.removeObserver(gate);
+  panel.delegate = $();
+  panel.orderOut(gate);
+  if (state.code === 'approve' && state.seen) { return 'MIND-OK\n' + view.string.js; }
+  return 'MIND-NO';
+}
+"""
+
+
+def _echoed(out, text, newline):
+    """The scrolling dialog's answer: True only for 'MIND-OK\\n' + exactly `text` (+ the tool's own final newline);
+    'MIND-NO' is a plain no; any other answer after MIND-OK means the view held something else (never approved)."""
+    try:
+        s = out.decode("utf-8") if isinstance(out, bytes) else str(out)
+    except UnicodeDecodeError:
+        return _no_dialog(DIFFERENT_TEXT_REASON) if out.startswith(b"MIND-OK") else False
+    if s == "MIND-OK\n" + text + newline:
+        return True
+    if s.startswith("MIND-OK"):
+        return _no_dialog(DIFFERENT_TEXT_REASON)
+    return False
+
+
+def _mac_scroll(title, text, ok_label, timeout):
+    if not os.path.exists(OSASCRIPT):
+        return _no_dialog(f"{OSASCRIPT} is missing")
+    env = {"PATH": "/usr/bin:/bin", "MIND_DIALOG_TEXT": text, "MIND_DIALOG_TITLE": title, "MIND_DIALOG_OK": ok_label,
+           "MIND_DIALOG_TIMEOUT": str(int(timeout))}
+    try:  # the dialog's own timer cancels; the subprocess timeout is the backstop, and that is "not approved" too
+        argv = [OSASCRIPT, "-l", "JavaScript", "-e", MAC_SCROLL_SCRIPT]
+        r = subprocess.run(argv, capture_output=True, timeout=int(timeout) + 5, env=env, stdin=subprocess.DEVNULL)  # io: binary
+    except Exception:
+        return False
+    if r.returncode:  # the script threw before or while showing the window: nothing was shown
+        return _no_dialog(f"osascript failed: {_tail((r.stderr or b'').decode('utf-8', 'replace'))}")
+    if (r.stdout or b"").strip() == b"MIND-WIDE":  # measured before the panel was shown: nothing was shown
+        return _no_dialog(WIDE_REASON)
+    return _echoed(r.stdout or b"", text, "\n")  # osascript adds one newline after the result
 
 
 # what a dialog needs from the session environment (display, session bus, locale); nothing else is passed on
@@ -204,6 +405,35 @@ if answer and answer[0] is True:
 sys.exit(1)
 """
 
+# B24 review round 2: the scrolling mode's Tk view never wraps a line (wrap="none", a horizontal scrollbar); everything
+# else is TK_SCRIPT unchanged (the same gate, env contract and answer). TK_SCRIPT itself stays byte-identical.
+TK_SCROLL_SCRIPT = TK_SCRIPT.replace(
+    """    box = tk.Text(frame, wrap="word", width=90, height=5, padx=8, pady=8, yscrollcommand=on_scroll)
+    ui["scroll"].configure(command=box.yview)
+""", """    xbar = tk.Scrollbar(frame, orient="horizontal")
+    box = tk.Text(frame, wrap="none", width=90, height=5, padx=8, pady=8, yscrollcommand=on_scroll,
+                  xscrollcommand=xbar.set)
+    ui["scroll"].configure(command=box.yview)
+    xbar.configure(command=box.xview)
+    xbar.pack(side="bottom", fill="x")
+""")
+TK_SCROLL_SCRIPT = TK_SCROLL_SCRIPT.replace("""    root = tk.Tk()
+""", """    root = tk.Tk()
+    root.withdraw()  # review round 4: hidden until the width check below has passed (no window flashes)
+""").replace("""    first, last = box.yview()
+""", """    font = tkfont.nametofont(box.cget("font"))
+    room = box.winfo_reqwidth() - 2 * (int(box.cget("padx")) + int(box.cget("borderwidth")) + int(box.cget("highlightthickness")))
+    if max(font.measure(x) for x in text.split("\\n")) > room:
+        sys.stdout.write("MIND-WIDE")  # review round 3: a line is wider than the box; refuse, never scroll sideways
+        sys.stdout.flush()
+        os._exit(4)
+    root.deiconify()
+    root.update_idletasks()
+    first, last = box.yview()
+""")
+assert TK_SCROLL_SCRIPT != TK_SCRIPT and 'wrap="word"' not in TK_SCROLL_SCRIPT and "MIND-WIDE" in TK_SCROLL_SCRIPT
+assert "root.withdraw()" in TK_SCROLL_SCRIPT and "root.deiconify()" in TK_SCROLL_SCRIPT
+
 
 def rtl(text):
     """True when the text has right-to-left letters (Unicode bidi class R or AL: Hebrew, Arabic…)."""
@@ -253,6 +483,32 @@ def _linux(title, text, ok_label, timeout):
         return _no_dialog(f"{tool} failed (exit {r.returncode}): {_tail(r.stderr)}")
     if tool == "zenity":
         return r.returncode == 0
+    return r.returncode == 0 and r.stdout.strip() == "MIND-OK"
+
+
+def _linux_scroll(title, text, ok_label, timeout):
+    """B24: the scrolling dialog on Linux: the Tk view only (TK_SCROLL_SCRIPT: no wrapping, a horizontal scrollbar, its
+    button disabled until the end of the text has been on screen). Text-info dialogs word-wrap a line, which could set
+    a piece of a note's line apart as a line of its own, so without Tk there is no group dialog (review round 2).
+    Right-to-left text is shown by Tk too: Tk has no bidi layout, so it draws those letters left to right (they read
+    backwards), but every line keeps its '|' prefix at the start."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return _no_dialog("no graphical session (DISPLAY / WAYLAND_DISPLAY not set)")
+    if not tk_available():
+        return _no_dialog("the group dialog needs python3-tk on Linux; install it, or approve the notes one at a time")
+    env = _linux_env()
+    env.update(MIND_DIALOG_TEXT=text, MIND_DIALOG_TITLE=title, MIND_DIALOG_OK=ok_label, MIND_DIALOG_TIMEOUT=str(int(timeout)))
+    try:
+        r = subprocess.run([sys.executable, "-I", "-c", TK_SCROLL_SCRIPT], capture_output=True, text=True,
+                           timeout=int(timeout) + 5, env=env, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return False  # shown and never answered
+    except Exception as e:
+        return _no_dialog(f"the Tk dialog could not start: {type(e).__name__}")
+    if r.returncode == 4 and r.stdout.strip() == "MIND-WIDE":
+        return _no_dialog(WIDE_REASON)
+    if r.returncode not in (0, 1):
+        return _no_dialog(f"the Tk dialog failed (exit {r.returncode}): {_tail(r.stderr)}")
     return r.returncode == 0 and r.stdout.strip() == "MIND-OK"
 
 
@@ -323,12 +579,94 @@ WIN_SCRIPT = ";".join([
 ])
 
 
+# B24: the scrolling approval dialog on Windows. The same form, timer, Cancel-as-Accept-and-Cancel-button and
+# -EncodedCommand launch as WIN_SCRIPT (which stays byte-identical), but the text sits in a read-only RichTextBox
+# (filled through .Text only, never .Rtf; no URL detection), which raises VScroll. Approve is enabled only when the end
+# of the text has been on screen ($script:seen, latched; checked on scroll, resize and when the window shows, so text
+# that fits counts at once) AND the checkbox is ticked. On Approve it echoes the exact text the box held (CRLF back to
+# LF, UTF-8 without BOM) and Python accepts only that. Not run on a real Windows yet: the public repo's Windows CI
+# parses it; THREAT-MODEL's Windows line holds the residual.
+WIN_SCROLL_SCRIPT = ";".join([
+    "$ErrorActionPreference='Stop'",
+    "try{Add-Type -AssemblyName System.Windows.Forms",
+    "Add-Type -AssemblyName System.Drawing",
+    "[System.Windows.Forms.Application]::EnableVisualStyles()",
+    "$script:seen=$false",
+    "$script:wide=$true",
+    "$wa=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea",
+    "$f=New-Object System.Windows.Forms.Form",
+    "$f.Text=$env:MIND_DIALOG_TITLE",
+    "$f.TopMost=$true",
+    "$f.StartPosition='CenterScreen'",
+    "$f.FormBorderStyle='FixedDialog'",
+    "$f.MaximizeBox=$false",
+    "$f.MinimizeBox=$false",
+    "$f.Width=[Math]::Min(900,$wa.Width-40)",
+    "$f.Height=[Math]::Min(680,$wa.Height-40)",
+    "$rb=New-Object System.Windows.Forms.RichTextBox",
+    "$rb.ReadOnly=$true",
+    "$rb.DetectUrls=$false",
+    "$rb.ScrollBars='Both'",
+    "$rb.WordWrap=$false",
+    "$rb.RightToLeft='No'",
+    "$rb.Dock='Fill'",
+    "$rb.Font=New-Object System.Drawing.Font('Consolas',10)",
+    "$rb.Text=$env:MIND_DIALOG_TEXT",
+    "$p=New-Object System.Windows.Forms.Panel",
+    "$p.Dock='Bottom'",
+    "$p.Height=84",
+    "$cb=New-Object System.Windows.Forms.CheckBox",
+    "$cb.UseMnemonic=$false",
+    "$cb.AutoSize=$true",
+    "$cb.Left=12",
+    "$cb.Top=10",
+    "$cb.Text='I have read all of this and want to '+$env:MIND_DIALOG_OK.ToLower()",
+    "$ok=New-Object System.Windows.Forms.Button",
+    "$ok.UseMnemonic=$false",
+    "$ok.Text=$env:MIND_DIALOG_OK",
+    "$ok.Width=110",
+    "$ok.Top=42",
+    "$ok.Enabled=$false",
+    "$ok.DialogResult=[System.Windows.Forms.DialogResult]::OK",
+    "$cancel=New-Object System.Windows.Forms.Button",
+    "$cancel.Text='Cancel'",
+    "$cancel.Width=110",
+    "$cancel.Top=42",
+    "$cancel.DialogResult=[System.Windows.Forms.DialogResult]::Cancel",
+    "$cancel.Left=$f.ClientSize.Width-250",
+    "$ok.Left=$f.ClientSize.Width-128",
+    "$chk={if(-not $script:seen){$n=$rb.TextLength;if($n -eq 0 -or ($rb.GetPositionFromCharIndex($n-1).Y+$rb.Font.Height"
+    " -le $rb.ClientSize.Height)){$script:seen=$true}};$ok.Enabled=($script:seen -and $cb.Checked)}",
+    "$rb.Add_VScroll($chk)",
+    "$rb.Add_Resize($chk)",
+    "$cb.Add_CheckedChanged($chk)",
+    "$p.Controls.AddRange(@($cb,$cancel,$ok))",
+    "$f.Controls.Add($p)",
+    "$f.Controls.Add($rb)",
+    "$rb.BringToFront()",
+    "$f.AcceptButton=$cancel",
+    "$f.CancelButton=$cancel",
+    "$t=New-Object System.Windows.Forms.Timer",
+    "$t.Interval=[int]$env:MIND_DIALOG_TIMEOUT*1000",
+    "$t.Add_Tick({$t.Stop();$f.DialogResult=[System.Windows.Forms.DialogResult]::Cancel;$f.Close()})",
+    "$f.Add_Load({$w=0;foreach($l in $rb.Lines){$m=[System.Windows.Forms.TextRenderer]::MeasureText($l,$rb.Font,"
+    "[System.Drawing.Size]::Empty,[System.Windows.Forms.TextFormatFlags]::NoPrefix).Width;if($m -gt $w){$w=$m}};"
+    "if($w -le $rb.ClientSize.Width){$script:wide=$false}else{$f.Close()}})",
+    "$f.Add_Shown({$cancel.Focus();$t.Start();& $chk})",
+    "$r=$f.ShowDialog()}catch{exit 3}",
+    "if($script:wide){[Console]::Out.Write('MIND-WIDE');exit 4}",
+    "if($r -eq [System.Windows.Forms.DialogResult]::OK -and $script:seen -and $cb.Checked){"
+    "try{[Console]::OutputEncoding=(New-Object System.Text.UTF8Encoding $false)}catch{};"
+    "[Console]::Out.Write('MIND-OK'+\"`n\"+($rb.Text -replace \"`r`n\",\"`n\"));exit 0}else{exit 1}",
+])
+
+
 def powershell():
     root = os.environ.get("SystemRoot") or r"C:\Windows"
     return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
-def _windows(title, text, ok_label, timeout):
+def _windows(title, text, ok_label, timeout, script=None, echo=False):
     exe = powershell()
     if not os.path.exists(exe):
         return _no_dialog(f"{exe} is missing")
@@ -337,7 +675,19 @@ def _windows(title, text, ok_label, timeout):
     env = dict(os.environ)
     env.update(MIND_DIALOG_TEXT=text, MIND_DIALOG_TITLE=title, MIND_DIALOG_OK=ok_label, MIND_DIALOG_TIMEOUT=str(int(timeout)))
     import base64
-    encoded = base64.b64encode(WIN_SCRIPT.encode("utf-16-le")).decode("ascii")
+    encoded = base64.b64encode((script or WIN_SCRIPT).encode("utf-16-le")).decode("ascii")
+    argv = [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Sta", "-EncodedCommand", encoded]
+    if echo:  # B24, the scrolling dialog: bytes, so the echoed text is compared exactly
+        try:
+            r = subprocess.run(argv, capture_output=True, timeout=int(timeout) + 5, env=env, stdin=subprocess.DEVNULL)  # io: binary
+        except Exception:
+            return False
+        if r.returncode == 4 and (r.stdout or b"").strip() == b"MIND-WIDE":
+            return _no_dialog(WIDE_REASON)
+        if r.returncode not in (0, 1):
+            return _no_dialog(f"the PowerShell dialog failed (exit {r.returncode}): "
+                              f"{_tail((r.stderr or b'').decode('utf-8', 'replace'))}")
+        return r.returncode == 0 and _echoed(r.stdout or b"", text, "")
     try:  # the form's own timer cancels; the subprocess timeout is the backstop, and that is "not saved" too
         r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Sta", "-EncodedCommand",
                             encoded], capture_output=True, text=True, timeout=int(timeout) + 5, env=env,
