@@ -2,25 +2,50 @@
 
 <img src="docs/assets/banner.svg" width="100%" alt="keepsake: long-term memory and a map of your code, for Claude Code">
 
-### Long-term memory **and** a map of your code, for Claude Code. One plugin, and it all stays on your machine.
+## 👋 Give Claude a memory, and a map of your code.
 
-![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22d3ee?style=for-the-badge)
-![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-818cf8?style=for-the-badge&logo=python&logoColor=white)
-![macOS | Linux | Windows](https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-tested-a78bfa?style=for-the-badge)
-![Dependencies: 0](https://img.shields.io/badge/dependencies-0-e879f9?style=for-the-badge)
-![Cloud: none](https://img.shields.io/badge/cloud-none-fb7185?style=for-the-badge)
+**Stop re-explaining your project every morning.** keepsake remembers the decisions you approve and maps how your code
+fits together, so a new Claude Code session doesn't start from zero.
 
-**Claude remembers your decisions. Claude can look up your code. keepsake itself sends nothing off your computer.**
+[![Get started](https://img.shields.io/badge/%E2%9A%A1%20Get%20started-in%205%20minutes-22d3ee?style=for-the-badge)](#-your-first-5-minutes)
+[![See how it works](https://img.shields.io/badge/%F0%9F%94%81%20See-how%20it%20works-a78bfa?style=for-the-badge)](#-how-it-works)
+[![Questions](https://img.shields.io/badge/%E2%9D%93%20Questions-answered-f472b6?style=for-the-badge)](#-questions-people-ask)
+
+![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22d3ee?style=flat-square)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-818cf8?style=flat-square&logo=python&logoColor=white)
+![macOS | Linux | Windows](https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-tested-a78bfa?style=flat-square)
+![Dependencies: 0](https://img.shields.io/badge/dependencies-0-e879f9?style=flat-square)
+![Storage: local](https://img.shields.io/badge/storage-local-fb7185?style=flat-square)
+
+<sub>Free and open source · runs on your own computer · you approve every memory</sub>
 
 </div>
 
----
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
 
-Every new Claude Code session starts from zero. You explain your stack again, your rules again, and why you picked
-X over Y again. Then Claude greps its way through your codebase again to find out who calls what.
+## 💭 Sound familiar?
+
+- *"We use pnpm here, never npm."* You've typed it five times this month.
+- *"No, we decided against that library last week."* Claude wasn't there last week.
+- *"Who calls this function?"* Claude searches the whole repo again, and again.
+
+**keepsake is for you if** you use Claude Code every day, your projects outlive a single session, and you'd rather
+your memory stayed on your own machine, in plain files you can read.
 
 > [!TIP]
-> **keepsake fixes both.** It remembers what you decided, and it maps your code so Claude can look things up instead of searching.
+> **keepsake fixes both.** It remembers what you decided, and it maps your code so Claude can look things up
+> instead of searching from scratch.
+
+## 🎬 A week with keepsake
+
+<sub>An illustration of the flow, not a recorded session.</sub>
+
+| When | What happens |
+|---|---|
+| **Monday** | You tell Claude *"we use pnpm here, never npm."* When the session ends, keepsake proposes a memory that quotes your words. Next time, you open the review page (or type `memory accept 1`) and click **Save**. |
+| **Wednesday** | In a new session you ask Claude to *install a date library with npm*. A one-line pointer to your pnpm note comes with the prompt, and Claude uses pnpm instead. You didn't have to say it again. |
+| **Thursday** | *"What breaks if I change `createInvoice`?"* Claude asks the code map: callers, importers, and the notes you wrote about it, in milliseconds. |
+| **Friday** | A note cites a file you deleted. keepsake still shows it, with a ⚠ warning that the file is gone, so Claude checks before relying on it. |
 
 <p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
 
@@ -32,7 +57,7 @@ X over Y again. Then Claude greps its way through your codebase again to find ou
 | 🗺️ **A map of your code** | Functions, classes, methods and files, what imports what and what calls what, for Python, TypeScript and JavaScript (Next.js and JSX included). Rebuilt quietly in the background when a session starts. |
 | 🔗 **Memory linked to code** | A note that mentions `src/lib/db.ts` or `` `createInvoice` `` is tied to that code: `mind graph explain` (or Claude's `graph_explain` tool) on a function also lists the approved notes written about it. |
 | ✋ **You approve every memory** | keepsake only *proposes* memories, quoting your own words, and saves one only after you click **Save**. Notes Claude writes on its own wait for your approval before keepsake shows them. Text injected by a web page or a pasted document cannot save a memory. |
-| 🔒 **Local, for real** | No account, no cloud, no telemetry. Search by meaning runs on a local Ollama model; without one, keepsake searches by keywords. |
+| 🔒 **Local, for real** | No account, no cloud storage, no telemetry. Search by meaning runs on a local Ollama model; without one, keepsake searches by keywords. |
 | 🪶 **Zero dependencies** | Standard-library Python 3.9+, nothing to pip install. Wizard installers for macOS and Windows (unsigned), and a plugin install anywhere. |
 
 <p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
@@ -115,20 +140,82 @@ flowchart LR
 
 ## ⚡ Quick start
 
-Easiest: run the macOS or Windows installer (see [Install](#install)); it asks a few questions and sets everything up.
-As a plugin, with this repository's GitHub `owner/keepsake` or a local clone:
+<div align="center">
 
-```sh
-claude plugin marketplace add <owner>/keepsake
-claude plugin install keepsake@keepsake
-python3 -I <the plugin's folder>/mind.py init   # the short setup wizard: your name, project folders, optional Ollama
-```
+### 🎁 Your first 5 minutes
 
-Restart Claude Code and work as usual. Want search by meaning too? `ollama pull embeddinggemma` (details below).
+</div>
 
-<sub>Parts of the code map (communities and the report's scoring) are adapted from Graphify (Apache-2.0 / MIT); see `NOTICE`. Everything below is the full manual.</sub>
+| Step | Do this | You'll see |
+|:-:|---|---|
+| **1** | Run the macOS or Windows installer (see [Install](#install)), **or** add the plugin: `claude plugin marketplace add <owner>/keepsake` then `claude plugin install keepsake@keepsake` | keepsake in Claude Code's plugin list |
+| **2** | Answer the short setup wizard (the installer runs it; after a plugin install run `python3 -I <the plugin's folder>/mind.py init`) | your name, your project folders, optional Ollama |
+| **3** | Restart Claude Code and just work | nothing extra to learn: keepsake stays quiet until a note fits |
+| **4** | When proposals are waiting (keepsake tells Claude at session start; `/keepsake:status` counts them), open `/keepsake:serve` (or `/keepsake:inbox`, then type `memory accept N`) | your own words, quoted. **Save** what's worth keeping |
+| **5** | *Optional:* `ollama pull embeddinggemma` | then run `mind init --force` (or add `"embed_model": "embeddinggemma"` to `config.json`): recall by meaning, not just keywords |
+
+## ❓ Questions people ask
+
+<details>
+<summary><b>Does it send my notes or code anywhere?</b></summary>
+
+Your notes, the search index and code maps stay in files on your computer, and recall runs locally. One thing
+leaves it: when a session is compacted or ends, keepsake drafts memory proposals with a headless `claude -p` call
+(your own Claude Code login) that reads that session's typed messages and Claude's text replies, never tool
+output. Turn it off with `"capture": false` in `config.json`. Details under [Privacy](#privacy).
+</details>
+
+<details>
+<summary><b>Will it stuff my context with junk?</b></summary>
+
+No. Each session starts with a short project card. After that, when no note clearly fits a prompt, keepsake adds
+nothing; when one does, Claude gets at most two one-line pointers (by default), sometimes with a short `code:` line or
+a ⚠ warning under them.
+</details>
+
+<details>
+<summary><b>Do I need a GPU, Ollama or an account?</b></summary>
+
+None of them. Keyword recall works out of the box. Ollama (free, local) adds recall by meaning if you want it.
+</details>
+
+<details>
+<summary><b>Can I read and fix what it remembers?</b></summary>
+
+Yes: every memory is a plain markdown file. Edit it in any editor, or browse them all in Obsidian. `mind forget` moves a
+note to a 30-day trash, and `mind serve` opens a review page in English or Arabic.
+</details>
+
+<details>
+<summary><b>Does it work with Cursor, Codex or Gemini CLI?</b></summary>
+
+They can read your memory and code maps through keepsake's read-only MCP server, and `mind export agents-md` writes
+your standing rules for any agent that reads `AGENTS.md`. See [Other agents](#other-agents-codex-cursor-gemini-cli-).
+</details>
+
+<details>
+<summary><b>How do I remove it?</b></summary>
+
+Uninstall the plugin (or use the installer's uninstaller). Uninstalling never deletes your memory notes, your vault or
+a backup repository; `mind uninstall --purge` removes only keepsake's own files. See [Uninstall](#uninstall).
+</details>
+
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
+
+<div align="center">
+
+### 💜 Come build it with us
+
+keepsake is young and open. Try it, tell us what Claude should remember better, and send ideas or fixes:
+see [CONTRIBUTING.md](CONTRIBUTING.md). If it saves you from re-explaining your project, a ⭐ helps others find it.
+
+<sub>Parts of the code map (communities and the report's scoring) are adapted from Graphify (Apache-2.0 / MIT); see `NOTICE`.</sub>
+
+</div>
 
 ---
+
+<sub>📖 The full manual follows: install options, commands, recall modes, privacy and benchmarks.</sub>
 
 # 📖 Manual
 
@@ -419,8 +506,11 @@ you that the block will be shared with whoever can read that repository.
 
 ## Privacy
 
-- Everything stays on your computer: notes, the search index, the inbox and logs. Recall by meaning uses a local
-  Ollama model; nothing is sent anywhere by keepsake.
+- Notes, the search index, the inbox, code graphs and logs stay on your computer. Recall by meaning uses a local
+  Ollama model.
+- One exception: proposed memories are drafted by a headless `claude -p` call, through your own Claude Code login,
+  when a session is compacted or ends. It reads that session's typed messages and Claude's text replies (never tool
+  output), and uses your Claude usage like any other prompt. Set `"capture": false` in `config.json` to turn it off.
 - Proposed memories come only from text you typed yourself (never tool output, pasted documents or web pages), and
   each must quote your own words.
 - Logs record which notes were used and their scores, never your prompts.
