@@ -98,3 +98,4 @@ da378bb0766bfc31 test_platform.py secret  # pinned SHA-256 of keepsake's own TK_
 b3880aac51abdea4 test_serve.py secret  # a test request with token=False, no secret value (B24, near line 1570 when reviewed)
 9767136a924ae88d test_mgraph_extract.py secret  # fake credentials in a URL import specifier, the test checks they are stripped (near line 272 when reviewed)
 91034cb10ee60477 THREAT-MODEL.md notes:148b2eac  # keepsake's own public privacy sentence (published since 2026-11-25), quoted back in a note (near line 90 when reviewed)
+72213c6bf26dab1e .github/workflows/installers.yml secret  # an action pinned by its public commit SHA (near line 160 when reviewed)

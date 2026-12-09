@@ -113,7 +113,7 @@ jobs:
 
       - name: Inspect the package
         run: |
-          pkg=$(ls build/macos/keepsake-*.pkg)
+          pkg=$(ls build/macos/keepsake-[0-9]*.pkg)  # not keepsake-component.pkg
           pkgutil --payload-files "$pkg" | tee files.txt
           grep -q 'plugin/minstall.py' files.txt
           if grep -E 'test_|/eval|HANDOFF|PLAN\.md|index\.db|inbox\.json|config\.json' files.txt; then exit 1; fi
@@ -121,7 +121,7 @@ jobs:
 
       - name: Install from the command line (COMMAND_LINE_INSTALL=1, so no dialogs; no claude CLI here)
         run: |
-          sudo installer -pkg build/macos/keepsake-*.pkg -target / -verboseR
+          sudo installer -pkg build/macos/keepsake-[0-9]*.pkg -target / -verboseR
           sudo tail -40 /var/log/install.log | grep -i keepsake || true
 
       - name: Check the install (user files owned by the user, never root)
@@ -146,4 +146,27 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2 (v4 on 2026-11-24)
         with:
           name: keepsake-macos-installer
-          path: build/macos/keepsake-*.pkg
+          path: build/macos/keepsake-[0-9]*.pkg
+
+  release:
+    # a v* tag: attach both tested installers to that tag's GitHub release (created here if it does not exist yet)
+    if: ${{ !github.event.repository.private && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload the installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --title "keepsake $TAG" --notes "Installers for $TAG."
+          gh release upload "$TAG" dist/* -R "$REPO" --clobber

@@ -72,7 +72,7 @@ var
   OptionsPage: TInputOptionWizardPage;
   NamePage: TInputQueryWizardPage;
   PronounPage: TInputOptionWizardPage;
-  RootsPage: TInputDirWizardPage;
+  RootsPage: TInputQueryWizardPage;
   VaultAskPage: TInputOptionWizardPage;
   VaultDirPage: TInputDirWizardPage;
   ReportPage: TOutputMsgMemoWizardPage;
@@ -203,12 +203,11 @@ begin
   PronounPage.Add('she');
   PronounPage.SelectedValueIndex := 0;
 
-  RootsPage := CreateInputDirPage(PronounPage.ID, 'Project folders', 'Where do your projects live? (optional)',
-    'Folders whose sub-folders are your projects, for example C:\Users\you\code. Leave the boxes empty to skip.',
-    False, '');
-  RootsPage.Add('');
-  RootsPage.Add('');
-  RootsPage.Add('');
+  RootsPage := CreateInputQueryPage(PronounPage.ID, 'Project folders', 'Where do your projects live? (optional)',
+    'Folders whose sub-folders are your projects, for example C:\Users\you\code. Leave the boxes empty to skip.');
+  RootsPage.Add('Project folder 1:', False);
+  RootsPage.Add('Project folder 2:', False);
+  RootsPage.Add('Project folder 3:', False);
 
   VaultAskPage := CreateInputOptionPage(RootsPage.ID, 'Obsidian vault', 'Keep a browsable view of your memory? (optional)',
     'keepsake can keep an Obsidian vault in sync with your memory notes. You can add one later.', True, False);
@@ -235,9 +234,23 @@ begin
     Result := True;
 end;
 
+{ A filled project-folder box must be a full path (C:\... or \\server\share); an empty box is skipped. }
+function RootProblem(Value: string): string;
+var
+  V: string;
+begin
+  Result := '';
+  V := Trim(Value);
+  if V = '' then
+    Exit;
+  if not (((Length(V) >= 3) and (Copy(V, 2, 2) = ':\')) or (Copy(V, 1, 2) = '\\')) then
+    Result := 'Project folders must be full paths, for example C:\Users\you\code. "' + V + '" is not.';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Problem: string;
+  I: Integer;
 begin
   Result := True;
   if CurPageID = NamePage.ID then
@@ -249,6 +262,16 @@ begin
       Result := False;
     end;
   end;
+  if CurPageID = RootsPage.ID then
+    for I := 0 to 2 do
+    begin
+      Problem := RootProblem(RootsPage.Values[I]);
+      if Result and (Problem <> '') then
+      begin
+        MsgBox(Problem, mbError, MB_OK);
+        Result := False;
+      end;
+    end;
   if (CurPageID = VaultDirPage.ID) and (Trim(VaultDirPage.Values[0]) = '') then
   begin
     MsgBox('Choose a folder for the vault, or go back and choose "No vault".', mbError, MB_OK);

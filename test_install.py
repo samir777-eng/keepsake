@@ -951,7 +951,7 @@ class TestInstallerFiles(unittest.TestCase):
         t = self.read("installer/windows/keepsake.iss")
         for s in ("PrivilegesRequired=lowest", "LicenseFile={#RepoDir}\\LICENSE", "DisableWelcomePage=no",
                   "ChangesEnvironment=yes", "python-plan --private", "'Install Ollama and download embeddinggemma'",
-                  "PronounPage.Add('they')", "PronounPage.SelectedValueIndex := 0", "CreateInputDirPage(PronounPage.ID",
+                  "PronounPage.Add('they')", "PronounPage.SelectedValueIndex := 0",
                   "'No vault'", "setup --source", "--answers", "unregister --source", "purge-dialog",
                   "not UninstallSilent()", "SaveStringsToUTF8File"):
             self.assertIn(s, t)
@@ -965,6 +965,22 @@ class TestInstallerFiles(unittest.TestCase):
         # review B4c minor: an upgrade replaces python3.exe and the plugin files, which a running hook may hold
         for s in ("CloseApplications=yes", "CloseApplicationsFilter=*.exe,*.dll,*.pyd,*.py", "RestartApplications=no"):
             self.assertIn(s, t)
+
+    def test_project_folders_may_stay_empty(self):  # v0.2.0 CI: an input DIR page refuses empty boxes
+        t = self.read("installer/windows/keepsake.iss")
+        self.assertIn("RootsPage := CreateInputQueryPage(PronounPage.ID", t)
+        self.assertIn("RootsPage: TInputQueryWizardPage;", t)
+        self.assertNotIn("CreateInputDirPage(PronounPage.ID", t)
+        self.assertIn("RootProblem(RootsPage.Values[I])", t)  # a filled box must be a full path
+
+    def test_installer_workflow_finds_one_pkg_and_publishes_assets(self):
+        t = self.read(".github/workflows/installers.yml")
+        self.assertNotIn("ls build/macos/keepsake-*.pkg", t)  # also matched keepsake-component.pkg
+        self.assertNotIn("-pkg build/macos/keepsake-*.pkg", t)
+        self.assertIn("keepsake-[0-9]*.pkg", t)
+        self.assertIn("gh release upload", t)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", t)
+        self.assertIn("contents: write", t)
 
     def test_windows_build_pins_downloads(self):
         t = self.read("installer/windows/build.ps1")
