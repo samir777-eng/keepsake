@@ -1,9 +1,104 @@
-# keepsake — long-term memory for Claude Code
+<div align="center">
 
-keepsake gives Claude Code a memory that lasts between sessions and stays on your computer. Memories are plain
-markdown notes you can read and edit. When a prompt clearly relates to a note, keepsake adds a one-line pointer to
-it; nothing is added otherwise. New memories are only ever *proposed*: a note is written only after you accept it
-yourself and click **Save** in a dialog.
+# 🧠 keepsake
+
+### Long-term memory **and** a map of your code, for Claude Code. One plugin, and it all stays on your machine.
+
+![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)
+![macOS | Linux | Windows](https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-tested-success)
+![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)
+![Cloud: none](https://img.shields.io/badge/cloud-none-black)
+
+**Claude remembers your decisions. Claude can look up your code. keepsake itself sends nothing off your computer.**
+
+</div>
+
+---
+
+Every new Claude Code session starts from zero. You explain your stack again, your rules again, and why you picked
+X over Y again. Then Claude greps its way through your codebase again to find out who calls what.
+
+**keepsake fixes both.**
+
+## ✨ What you get
+
+| Feature | What it does |
+|---|---|
+| 🧠 **Memory that lasts** | Decisions, rules and project facts are kept as plain markdown notes you can read and edit. When a prompt is about one of them, Claude gets a one-line pointer to it. When no note fits, Claude gets nothing. |
+| 🗺️ **A map of your code** | Functions, classes, methods and files, what imports what and what calls what, for Python, TypeScript and JavaScript (Next.js and JSX included). Rebuilt quietly in the background when a session starts. |
+| 🔗 **Memory linked to code** | A note that mentions `src/lib/db.ts` or `` `createInvoice` `` is tied to that code: `mind graph explain` (or Claude's `graph_explain` tool) on a function also lists the approved notes written about it. |
+| ✋ **You approve every memory** | keepsake only *proposes* memories, quoting your own words, and saves one only after you click **Save**. Notes Claude writes on its own wait for your approval before keepsake shows them. Text injected by a web page or a pasted document cannot save a memory. |
+| 🔒 **Local, for real** | No account, no cloud, no telemetry. Search by meaning runs on a local Ollama model; without one, keepsake searches by keywords. |
+| 🪶 **Zero dependencies** | Standard-library Python 3.9+, nothing to pip install. Wizard installers for macOS and Windows (unsigned), and a plugin install anywhere. |
+
+## 🚀 See it
+
+Ask how two parts of your code are connected (real output on keepsake's own code; line numbers drift as it changes):
+
+```text
+$ mind graph path recall_hook check_cited
+recall_hook (mindex.py:792) -[calls EXTRACTED]-> missing_cited (mind.py:1851)
+missing_cited (mind.py:1851) -[calls EXTRACTED]-> check_cited (mind.py:1668)
+2 hops; weakest: EXTRACTED
+```
+
+Who calls a function, what it calls, what imports its file, and which memory notes talk about it:
+
+```text
+$ mind graph explain recall_hook
+function recall_hook  mindex.py:792
+  community 12 (hub recall_hook)
+  callers (31): …   (trimmed)
+```
+
+Claude gets the same answers through MCP tools (`graph_explain`, `graph_path`, `graph_report`) without running a
+command. And when a prompt touches something you decided weeks ago, a pointer to that note shows up on its own.
+
+## 📊 Numbers, not adjectives
+
+- **Code map:** compared with [Graphify](https://github.com/Graphify-Labs/graphify) (code-only mode) on the same files,
+  keepsake finds 99%+ of the definitions and imports and 97–99.7% of the calls (keepsake's own Python: 99.3% / 100% /
+  99.7%; a Next.js app: 99.9% / 99.9% / 99.0%, and every JSX render; a Python project never used during development:
+  99.5% / 99.8% / 96.7%).
+- **Speed:** keepsake's own 80-file repo maps in under a second on the developer's Mac; a rebuild with no changes takes
+  about 0.03 s; a lookup about 2 ms.
+- **Recall:** on a synthetic 187-question benchmark (read it as optimistic), search by meaning points to the right note
+  for 86% of answerable questions, and 35% of the notes it shows are off-target; Claude Code's own MEMORY.md index lists
+  the right note for 70%. On the public LongMemEval_S set, keyword search alone ranks the right session in its top 5
+  for 97% of questions (top 1: 88%). Details under [Benchmark](#benchmark).
+- **Tested:** every pull request and push to main runs the test suites on Ubuntu, macOS and Windows, with Python 3.9
+  and 3.12.
+
+## 🆚 Why not just CLAUDE.md?
+
+| | CLAUDE.md (you write it) | Claude Code auto memory (MEMORY.md) | **keepsake** (runs alongside both) |
+|---|:-:|:-:|:-:|
+| Remembers across sessions | ✍️ by hand | ✅ Claude saves notes on its own | ✅ proposes, you approve |
+| What loads | the whole file, every session | the first 200 lines / 25 KB of the index, every session | a short project card at start, then at most 2 one-line pointers per prompt, only when one fits |
+| Flags notes whose files are gone | ❌ | ❌ | ✅ |
+| Map of your code | ❌ | ❌ | ✅ Python, TS, JS |
+| Notes linked to the code they mention | ❌ | ❌ | ✅ |
+| Plain markdown you can edit | ✅ | ✅ | ✅ (and an optional Obsidian vault) |
+
+## ⚡ Quick start
+
+Easiest: run the macOS or Windows installer (see [Install](#install)); it asks a few questions and sets everything up.
+As a plugin, with this repository's GitHub `owner/keepsake` or a local clone:
+
+```sh
+claude plugin marketplace add <owner>/keepsake
+claude plugin install keepsake@keepsake
+python3 -I <the plugin's folder>/mind.py init   # the short setup wizard: your name, project folders, optional Ollama
+```
+
+Restart Claude Code and work as usual. Want search by meaning too? `ollama pull embeddinggemma` (details below).
+
+<sub>Parts of the code map (communities and the report's scoring) are adapted from Graphify (Apache-2.0 / MIT); see `NOTICE`. Everything below is the full manual.</sub>
+
+---
+
+# 📖 Manual
 
 ## Install
 
