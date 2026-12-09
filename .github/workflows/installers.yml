@@ -140,7 +140,8 @@ jobs:
       - name: Uninstall steps (the dialog step is skipped on CI)
         run: |
           app="/Library/Application Support/keepsake"
-          python3 -I "$app/plugin/minstall.py" unregister --source "$app/plugin"
+          rc=0; python3 -I "$app/plugin/minstall.py" unregister --source "$app/plugin" || rc=$?
+          test "$rc" = 3  # no claude CLI on this runner: exit 3 = "a step left for you" (the printed commands)
           sudo rm -rf "$app" && sudo pkgutil --forget io.github.keepsake.pkg
           test -f "$HOME/.claude/keepsake/config.json"
 
