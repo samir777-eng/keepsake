@@ -854,7 +854,7 @@ class TestDeadline(ClaudeBase):
         with mock.patch.object(minstall, "run_claude", spy):
             self.assertEqual(minstall.register(self.source, str(self.claude), self.out.append,
                                                deadline=_t.monotonic() + 50), 0, self.text())
-        self.assertTrue(seen and all(0 < x <= 50 for x in seen), seen)
+        self.assertTrue(seen and all(0 < x <= 50 + 1e-6 for x in seen), seen)  # Windows clock: 50.00000000000003
 
     def test_no_time_left_prints_the_commands(self):
         import time as _t
