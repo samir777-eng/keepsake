@@ -234,16 +234,26 @@ begin
     Result := True;
 end;
 
+{ A project-folder box as typed or pasted: trimmed, without Explorer's "Copy as path" quotes, with \ separators. }
+function CleanRoot(Value: string): string;
+begin
+  Result := Trim(Value);
+  StringChangeEx(Result, '"', '', True);
+  StringChangeEx(Result, '/', '\', True);
+  Result := Trim(Result);
+end;
+
 { A filled project-folder box must be a full path (C:\... or \\server\share); an empty box is skipped. }
 function RootProblem(Value: string): string;
 var
   V: string;
 begin
   Result := '';
-  V := Trim(Value);
+  V := CleanRoot(Value);
   if V = '' then
     Exit;
-  if not (((Length(V) >= 3) and (Copy(V, 2, 2) = ':\')) or (Copy(V, 1, 2) = '\\')) then
+  if not (((Length(V) >= 3) and (Copy(V, 2, 2) = ':\') and (Pos(Uppercase(Copy(V, 1, 1)), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') > 0))
+          or (Copy(V, 1, 2) = '\\')) then
     Result := 'Project folders must be full paths, for example C:\Users\you\code. "' + V + '" is not.';
 end;
 
@@ -303,8 +313,8 @@ begin
   if Trim(NamePage.Values[0]) <> '' then
     Put(Lines, 'name=' + Trim(NamePage.Values[0]));
   for I := 0 to 2 do
-    if Trim(RootsPage.Values[I]) <> '' then
-      Put(Lines, 'root=' + Trim(RootsPage.Values[I]));
+    if CleanRoot(RootsPage.Values[I]) <> '' then
+      Put(Lines, 'root=' + CleanRoot(RootsPage.Values[I]));
   if (VaultAskPage.SelectedValueIndex = 1) and (Trim(VaultDirPage.Values[0]) <> '') then
     Put(Lines, 'vault=' + Trim(VaultDirPage.Values[0]));
   if OptionsPage.Values[0] then

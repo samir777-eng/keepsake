@@ -96,6 +96,7 @@ jobs:
         with:
           name: keepsake-windows-installer
           path: build/windows/out/*.exe
+          if-no-files-found: error
 
   macos:
     if: ${{ !github.event.repository.private }}
@@ -147,6 +148,7 @@ jobs:
         with:
           name: keepsake-macos-installer
           path: build/macos/keepsake-[0-9]*.pkg
+          if-no-files-found: error
 
   release:
     # a v* tag: attach both tested installers to that tag's GitHub release (created here if it does not exist yet)
@@ -168,5 +170,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ls -l dist
+          v="${TAG#v}"  # the tag must match the version the installers were built from
+          test -f "dist/keepsake-$v.pkg" && test -f "dist/keepsake-setup-$v.exe" || { echo "tag $TAG does not match the built installers"; exit 1; }
           gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --title "keepsake $TAG" --notes "Installers for $TAG."
           gh release upload "$TAG" dist/* -R "$REPO" --clobber
