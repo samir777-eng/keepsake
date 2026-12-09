@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="330" viewBox="0 0 900 330" role="img" aria-labelledby="t d">
+  <title id="t">mind graph in a terminal</title>
+  <desc id="d">mind graph path recall_hook check_cited prints a two-hop call path; mind graph explain recall_hook lists its callers.</desc>
+  <defs>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset=".5" stop-color="#818cf8"/><stop offset="1" stop-color="#e879f9"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#7c3aed" flood-opacity=".35"/>
+    </filter>
+    <style>
+      .mono { font: 15px ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .p { fill: #4ade80 } .c { fill: #e5e7eb } .fn { fill: #67e8f9 } .loc { fill: #a5b4fc } .rel { fill: #f0abfc } .dim { fill: #94a3b8 }
+      .l { animation-duration: 12s; animation-timing-function: steps(1); animation-iteration-count: infinite; }
+      .l1 { animation-name: s1 } .l2 { animation-name: s2 } .l3 { animation-name: s3 } .l4 { animation-name: s4 }
+      .l5 { animation-name: s5 } .l6 { animation-name: s6 } .l7 { animation-name: s7 } .l8 { animation-name: s8 } .l9 { animation-name: s9 }
+      @keyframes s1 { 0%,100% { opacity: 1 } }
+      @keyframes s2 { 0%,11% { opacity: 0 } 12%,100% { opacity: 1 } }
+      @keyframes s3 { 0%,15% { opacity: 0 } 16%,100% { opacity: 1 } }
+      @keyframes s4 { 0%,19% { opacity: 0 } 20%,100% { opacity: 1 } }
+      @keyframes s5 { 0%,29% { opacity: 0 } 30%,100% { opacity: 1 } }
+      @keyframes s6 { 0%,41% { opacity: 0 } 42%,100% { opacity: 1 } }
+      @keyframes s7 { 0%,45% { opacity: 0 } 46%,100% { opacity: 1 } }
+      @keyframes s8 { 0%,49% { opacity: 0 } 50%,100% { opacity: 1 } }
+      @keyframes s9 { 0%,53% { opacity: 0 } 54%,100% { opacity: 1 } }
+      .type1 { animation: t1 12s steps(38) infinite; }
+      .type2 { animation: t2 12s steps(30) infinite; }
+      @keyframes t1 { 0% { width: 0 } 9%,100% { width: 400px } }
+      @keyframes t2 { 0%,30% { width: 0 } 39%,100% { width: 330px } }
+      .cursor { animation: blink 1s steps(1) infinite; }
+      @keyframes blink { 50% { opacity: 0 } }
+      @media (prefers-reduced-motion: reduce) { .l, .type1, .type2, .cursor { animation: none !important; opacity: 1 } .type1 { width: 400px } .type2 { width: 330px } }
+    </style>
+    <clipPath id="c1"><rect class="type1" x="40" y="64" width="400" height="24"/></clipPath>
+    <clipPath id="c2"><rect class="type2" x="40" y="184" width="330" height="24"/></clipPath>
+  </defs>
+
+  <g filter="url(#shadow)">
+    <rect x="10" y="6" width="880" height="304" rx="14" fill="#0b1020"/>
+    <rect x="10" y="6" width="880" height="304" rx="14" fill="none" stroke="url(#bar)" stroke-opacity=".6"/>
+  </g>
+  <rect x="10" y="6" width="880" height="34" rx="14" fill="#151a2e"/>
+  <rect x="10" y="26" width="880" height="14" fill="#151a2e"/>
+  <circle cx="34" cy="23" r="6" fill="#ff5f57"/><circle cx="54" cy="23" r="6" fill="#febc2e"/><circle cx="74" cy="23" r="6" fill="#28c840"/>
+  <text x="450" y="28" text-anchor="middle" class="mono dim" font-size="13">keepsake — mind graph</text>
+
+  <g class="mono">
+    <g class="l l1"><text x="40" y="80" clip-path="url(#c1)"><tspan class="p">$ </tspan><tspan class="c">mind graph path recall_hook check_cited</tspan></text></g>
+    <g class="l l2"><text x="40" y="110"><tspan class="fn">recall_hook</tspan><tspan class="loc"> (mindex.py:792) </tspan><tspan class="rel">-[calls EXTRACTED]-&gt; </tspan><tspan class="fn">missing_cited</tspan><tspan class="loc"> (mind.py:1851)</tspan></text></g>
+    <g class="l l3"><text x="40" y="134"><tspan class="fn">missing_cited</tspan><tspan class="loc"> (mind.py:1851) </tspan><tspan class="rel">-[calls EXTRACTED]-&gt; </tspan><tspan class="fn">check_cited</tspan><tspan class="loc"> (mind.py:1668)</tspan></text></g>
+    <g class="l l4"><text x="40" y="158" class="dim">2 hops; weakest: EXTRACTED</text></g>
+    <g class="l l5"><text x="40" y="200" clip-path="url(#c2)"><tspan class="p">$ </tspan><tspan class="c">mind graph explain recall_hook</tspan></text></g>
+    <g class="l l6"><text x="40" y="230"><tspan class="dim">function </tspan><tspan class="fn">recall_hook</tspan><tspan class="loc">  mindex.py:792</tspan></text></g>
+    <g class="l l7"><text x="40" y="254" class="dim">  community 12 (hub recall_hook)</text></g>
+    <g class="l l8"><text x="40" y="278"><tspan class="c">  callers (31): </tspan><tspan class="dim">…</tspan></text></g>
+    <g class="l l9"><text x="40" y="298" class="p">$ <tspan class="cursor">▌</tspan></text></g>
+  </g>
+</svg>

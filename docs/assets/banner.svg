@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="t d">
+  <title id="t">keepsake</title>
+  <desc id="d">Long-term memory and a map of your code, for Claude Code.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07071a"/>
+      <stop offset="0.55" stop-color="#140b33"/>
+      <stop offset="1" stop-color="#2a0a3d"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.35" stop-color="#818cf8"/>
+      <stop offset="0.7" stop-color="#e879f9"/>
+      <stop offset="1" stop-color="#fb7185"/>
+      <animateTransform attributeName="gradientTransform" type="translate" values="-0.6 0;0.6 0;-0.6 0" dur="8s" repeatCount="indefinite"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#e879f9" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="blobA"><stop offset="0" stop-color="#7c3aed" stop-opacity="0.55"/><stop offset="1" stop-color="#7c3aed" stop-opacity="0"/></radialGradient>
+    <radialGradient id="blobB"><stop offset="0" stop-color="#06b6d4" stop-opacity="0.45"/><stop offset="1" stop-color="#06b6d4" stop-opacity="0"/></radialGradient>
+    <radialGradient id="blobC"><stop offset="0" stop-color="#ec4899" stop-opacity="0.40"/><stop offset="1" stop-color="#ec4899" stop-opacity="0"/></radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softglow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="frame"><rect width="1200" height="380" rx="24"/></clipPath>
+    <style>
+      .node { fill: #e0e7ff; filter: url(#glow); animation: pulse 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+      .n2 { animation-delay: .4s } .n3 { animation-delay: .8s } .n4 { animation-delay: 1.2s } .n5 { animation-delay: 1.6s }
+      .n6 { animation-delay: 2s } .n7 { animation-delay: 2.4s } .n8 { animation-delay: 2.8s }
+      .link { stroke: url(#edge); stroke-width: 1.6; fill: none; stroke-dasharray: 6 10; animation: flow 2.4s linear infinite; opacity: .75 }
+      .blob { animation: drift 14s ease-in-out infinite alternate; }
+      .b2 { animation-duration: 18s } .b3 { animation-duration: 22s }
+      .title { font: 800 104px ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: -3px; }
+      .tag { font: 600 26px ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #c7d2fe; }
+      .chip { font: 700 15px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 1px; }
+      .spark { fill: #fff; animation: twinkle 2.6s ease-in-out infinite; }
+      .s2 { animation-delay: .9s } .s3 { animation-delay: 1.7s } .s4 { animation-delay: 2.2s }
+      @keyframes pulse { 0%,100% { transform: scale(1); opacity: .85 } 50% { transform: scale(1.6); opacity: 1 } }
+      @keyframes flow { to { stroke-dashoffset: -32 } }
+      @keyframes drift { from { transform: translate(0,0) } to { transform: translate(60px,-30px) } }
+      @keyframes twinkle { 0%,100% { opacity: .1 } 50% { opacity: 1 } }
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+    </style>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="380" fill="url(#bg)"/>
+    <circle class="blob" cx="180" cy="80" r="260" fill="url(#blobA)"/>
+    <circle class="blob b2" cx="1050" cy="320" r="280" fill="url(#blobB)"/>
+    <circle class="blob b3" cx="760" cy="40" r="220" fill="url(#blobC)"/>
+
+    <!-- the code graph constellation -->
+    <g>
+      <path class="link" d="M860 90 L960 150 L1080 110 M960 150 L940 250 L1060 280 M940 250 L840 300 M1080 110 L1120 200 L1060 280 M860 90 L800 190 L840 300"/>
+      <circle class="node" cx="860" cy="90" r="6"/>
+      <circle class="node n2" cx="960" cy="150" r="8"/>
+      <circle class="node n3" cx="1080" cy="110" r="5"/>
+      <circle class="node n4" cx="940" cy="250" r="7"/>
+      <circle class="node n5" cx="1060" cy="280" r="6"/>
+      <circle class="node n6" cx="840" cy="300" r="5"/>
+      <circle class="node n7" cx="1120" cy="200" r="5"/>
+      <circle class="node n8" cx="800" cy="190" r="6"/>
+    </g>
+
+    <circle class="spark" cx="120" cy="320" r="2"/>
+    <circle class="spark s2" cx="640" cy="60" r="1.6"/>
+    <circle class="spark s3" cx="420" cy="340" r="1.8"/>
+    <circle class="spark s4" cx="1150" cy="40" r="1.6"/>
+
+    <text x="70" y="170" class="title" fill="url(#ink)" filter="url(#softglow)">keepsake</text>
+    <text x="74" y="222" class="tag">Long-term memory + a map of your code, for Claude Code.</text>
+
+    <g transform="translate(74 262)">
+      <rect width="150" height="38" rx="19" fill="#22d3ee" fill-opacity=".14" stroke="#22d3ee" stroke-opacity=".7"/>
+      <text x="75" y="25" text-anchor="middle" class="chip" fill="#67e8f9">🧠 REMEMBERS</text>
+      <rect x="166" width="150" height="38" rx="19" fill="#a78bfa" fill-opacity=".14" stroke="#a78bfa" stroke-opacity=".7"/>
+      <text x="241" y="25" text-anchor="middle" class="chip" fill="#c4b5fd">🗺️ MAPS CODE</text>
+      <rect x="332" width="150" height="38" rx="19" fill="#f472b6" fill-opacity=".14" stroke="#f472b6" stroke-opacity=".7"/>
+      <text x="407" y="25" text-anchor="middle" class="chip" fill="#f9a8d4">🔒 LOCAL DATA</text>
+    </g>
+  </g>
+  <rect width="1199" height="379" x=".5" y=".5" rx="24" fill="none" stroke="url(#edge)" stroke-opacity=".5"/>
+</svg>

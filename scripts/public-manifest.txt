@@ -191,6 +191,9 @@ bench/run.py
 bin/mind
 bin/mind.cmd
 check.sh
+docs/assets/banner.svg
+docs/assets/divider.svg
+docs/assets/terminal.svg
 docs/README-user.md
 guard.py
 hooks/hooks.json

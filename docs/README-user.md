@@ -1,14 +1,14 @@
 <div align="center">
 
-# 🧠 keepsake
+<img src="docs/assets/banner.svg" width="100%" alt="keepsake: long-term memory and a map of your code, for Claude Code">
 
 ### Long-term memory **and** a map of your code, for Claude Code. One plugin, and it all stays on your machine.
 
-![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)
-![macOS | Linux | Windows](https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-tested-success)
-![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)
-![Cloud: none](https://img.shields.io/badge/cloud-none-black)
+![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-22d3ee?style=for-the-badge)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-818cf8?style=for-the-badge&logo=python&logoColor=white)
+![macOS | Linux | Windows](https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-tested-a78bfa?style=for-the-badge)
+![Dependencies: 0](https://img.shields.io/badge/dependencies-0-e879f9?style=for-the-badge)
+![Cloud: none](https://img.shields.io/badge/cloud-none-fb7185?style=for-the-badge)
 
 **Claude remembers your decisions. Claude can look up your code. keepsake itself sends nothing off your computer.**
 
@@ -19,7 +19,10 @@
 Every new Claude Code session starts from zero. You explain your stack again, your rules again, and why you picked
 X over Y again. Then Claude greps its way through your codebase again to find out who calls what.
 
-**keepsake fixes both.**
+> [!TIP]
+> **keepsake fixes both.** It remembers what you decided, and it maps your code so Claude can look things up instead of searching.
+
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
 
 ## ✨ What you get
 
@@ -32,7 +35,11 @@ X over Y again. Then Claude greps its way through your codebase again to find ou
 | 🔒 **Local, for real** | No account, no cloud, no telemetry. Search by meaning runs on a local Ollama model; without one, keepsake searches by keywords. |
 | 🪶 **Zero dependencies** | Standard-library Python 3.9+, nothing to pip install. Wizard installers for macOS and Windows (unsigned), and a plugin install anywhere. |
 
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
+
 ## 🚀 See it
+
+<p align="center"><img src="docs/assets/terminal.svg" width="92%" alt="mind graph path and mind graph explain in a terminal"></p>
 
 Ask how two parts of your code are connected (real output on keepsake's own code; line numbers drift as it changes):
 
@@ -55,6 +62,27 @@ function recall_hook  mindex.py:792
 Claude gets the same answers through MCP tools (`graph_explain`, `graph_path`, `graph_report`) without running a
 command. And when a prompt touches something you decided weeks ago, a pointer to that note shows up on its own.
 
+## 🔁 How it works
+
+```mermaid
+flowchart LR
+    P([💬 your prompt]):::you --> R{{🔎 recall}}:::mem
+    N[(🧠 memory notes)]:::mem --> R
+    R -->|only when a note fits| C([🤖 Claude]):::claude
+    S([▶️ session start]):::you --> G[[🗺️ code map build]]:::code
+    G --> M[(📦 graph of your code)]:::code
+    M -->|explain · path · report| C
+    N <-.->|notes linked to code| M
+    E([⏹️ session end]):::you -.->|proposes from your own words| I[/📥 inbox/]:::mem
+    I -->|you click Save| N
+    classDef you fill:#0e7490,stroke:#22d3ee,color:#ecfeff
+    classDef mem fill:#4c1d95,stroke:#a78bfa,color:#f5f3ff
+    classDef code fill:#831843,stroke:#f472b6,color:#fdf2f8
+    classDef claude fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
+```
+
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
+
 ## 📊 Numbers, not adjectives
 
 - **Code map:** compared with [Graphify](https://github.com/Graphify-Labs/graphify) (code-only mode) on the same files,
@@ -70,6 +98,8 @@ command. And when a prompt touches something you decided weeks ago, a pointer to
 - **Tested:** every pull request and push to main runs the test suites on Ubuntu, macOS and Windows, with Python 3.9
   and 3.12.
 
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
+
 ## 🆚 Why not just CLAUDE.md?
 
 | | CLAUDE.md (you write it) | Claude Code auto memory (MEMORY.md) | **keepsake** (runs alongside both) |
@@ -80,6 +110,8 @@ command. And when a prompt touches something you decided weeks ago, a pointer to
 | Map of your code | ❌ | ❌ | ✅ Python, TS, JS |
 | Notes linked to the code they mention | ❌ | ❌ | ✅ |
 | Plain markdown you can edit | ✅ | ✅ | ✅ (and an optional Obsidian vault) |
+
+<p align="center"><img src="docs/assets/divider.svg" width="100%" alt=""></p>
 
 ## ⚡ Quick start
 
