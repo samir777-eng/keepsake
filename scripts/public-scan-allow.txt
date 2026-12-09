@@ -96,3 +96,5 @@ cb1f36221568d672 mcapture.py notes:05d62b2b  # same message, continuation key (B
 da378bb0766bfc31 test_platform.py secret  # pinned SHA-256 of keepsake's own TK_SCRIPT constant (B24, near line 1335 when reviewed)
 9e8748db956a1661 test_platform.py secret  # pinned SHA-256 of keepsake's own WIN_SCRIPT constant (B24, near line 1337 when reviewed)
 b3880aac51abdea4 test_serve.py secret  # a test request with token=False, no secret value (B24, near line 1570 when reviewed)
+9767136a924ae88d test_mgraph_extract.py secret  # fake credentials in a URL import specifier, the test checks they are stripped (near line 272 when reviewed)
+91034cb10ee60477 THREAT-MODEL.md notes:148b2eac  # keepsake's own public privacy sentence (published since 2026-11-25), quoted back in a note (near line 90 when reviewed)

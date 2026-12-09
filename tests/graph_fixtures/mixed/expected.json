@@ -1,0 +1,19 @@
+{
+  "nodes": [
+    ["server/api.py", "file", 1, 5, null],
+    ["server/api.py::handler", "function", 4, 5, "server/api.py"],
+    ["server/store.py", "file", 1, 2, null],
+    ["server/store.py::load", "function", 1, 2, "server/store.py"],
+    ["web/client.ts", "file", 1, 6, null],
+    ["web/client.ts::call", "function", 4, 6, "web/client.ts"]
+  ],
+  "edges": [
+    ["server/api.py", "contains", "server/api.py::handler"],
+    ["server/api.py", "imports_from", "server/store.py"],
+    ["server/api.py", "imports", "server/store.py::load"],
+    ["server/api.py::handler", "calls", "server/store.py::load"],
+    ["server/store.py", "contains", "server/store.py::load"],
+    ["web/client.ts", "contains", "web/client.ts::call"]
+  ],
+  "refs": [["web/client.ts::call", "calls", "handler"]]
+}

@@ -194,7 +194,11 @@ RECALL_DEFAULTS = {"max_notes": 2, "min_prompt_words": 4, "gate_mode": "pct", "t
             # B11: flag a shown note whose cited file is gone ("missing"), or also newer than the note's last check
             # ("changed"); "off" = the old "mentions a missing path" mark only. Default "missing": the owner's choice
             # on b11-verify.html, 2026-11-25 (bench/B11-VERIFY.md)
-            "verify_at_read": "missing"}
+            "verify_at_read": "missing",
+            # B25 step 10: a recalled note that cites a file of the session project's code graph gets one "code:" line
+            # (what the file defines, who imports it; names and paths only; at most 3 notes; 50 ms). Owner's
+            # decision 3 (2026-12-09): on
+            "code_line": True}
 _RECALL_CHOICES = {"verify_at_read": ("off", "missing", "changed")}
 # (low, high, low excluded) for the keyword gate's and other recall numbers; out of range = invalid (default used, reported)
 _RECALL_RANGES = {"bm25_gate_pct": (0, 1, True), "bm25_rel": (0, 1, True), "bm25_gate_floor": (0, None, False),
@@ -223,7 +227,17 @@ _CHECKS = {
     # B21: when Claude Code's auto memory is off, "follow" = keepsake adds and proposes no memory notes there; "ignore"
     # = keepsake keeps working. Absent or invalid = "follow"
     "auto_memory_off": lambda v: isinstance(v, str) and v in ("follow", "ignore"),
+    "graph": lambda v: isinstance(v, dict),  # B25: code graph settings (GRAPH_DEFAULTS)
 }
+# B25 (review round 1 minor 8): auto_build false = session start no longer builds the session project's code graph
+# in the background (`mind graph build` still works by hand)
+GRAPH_DEFAULTS = {"auto_build": True}
+
+
+def graph_setting(key):
+    """One code graph setting from the config file (invalid or absent: its default)."""
+    g = read_clean().get("graph")
+    return g.get(key, GRAPH_DEFAULTS[key]) if isinstance(g, dict) else GRAPH_DEFAULTS[key]
 
 
 def clean(raw, problems=None):
@@ -242,6 +256,12 @@ def clean(raw, problems=None):
                 if not _recall_ok(rk, v[rk]):
                     bad.append(f"recall.{rk}")
                     del v[rk]
+        if k == "graph":
+            v = dict(v)
+            for gk in list(v):
+                if gk in GRAPH_DEFAULTS and not isinstance(v[gk], type(GRAPH_DEFAULTS[gk])):
+                    bad.append(f"graph.{gk}")
+                    del v[gk]
         out[k] = v
     return out
 
@@ -480,8 +500,12 @@ def show(defaults=None):
         out[k] = [str(x) for x in v] if isinstance(v, list) else (str(v) if isinstance(v, Path) else v)
     src = {k: ("default (file value invalid)" if k in bad else "file" if k in raw else "default") for k in KEYS}
     out["auto_memory_off"] = auto_memory_mode(raw)
-    for k in ("embed_model", "capture", "capture_daily_max", "hold_unapproved", "recall", "ui_language", "auto_memory_off"):
-        src[k] = "default (file value invalid)" if k in bad else "file" if k in raw else "default"
+    g = clean(raw).get("graph")
+    out["graph"] = {**GRAPH_DEFAULTS, **(g if isinstance(g, dict) else {})}
+    for k in ("embed_model", "capture", "capture_daily_max", "hold_unapproved", "recall", "ui_language", "auto_memory_off",
+              "graph"):
+        src[k] = "default (file value invalid)" if k in bad or any(b.startswith(k + ".") for b in bad if k == "graph") \
+            else "file" if k in raw else "default"
     out["invalid"] = bad
     src["data_dir"] = ("env MIND_DATA_DIR" if os.environ.get("MIND_DATA_DIR") else
                        "default (file value invalid)" if "data_dir" in bad else

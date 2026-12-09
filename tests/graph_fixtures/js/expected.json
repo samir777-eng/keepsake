@@ -1,0 +1,41 @@
+{
+  "nodes": [
+    ["helper.js", "file", 1, 13, null],
+    ["helper.js::helper", "function", 1, 3, "helper.js"],
+    ["helper.js::Widget", "class", 5, 13, "helper.js"],
+    ["helper.js::Widget.create", "method", 7, 9, "helper.js::Widget"],
+    ["helper.js::Widget.render", "method", 10, 12, "helper.js::Widget"],
+    ["index.mjs", "file", 1, 7, null],
+    ["index.mjs::make", "function", 4, 7, "index.mjs"],
+    ["lib.cjs", "file", 1, 10, null],
+    ["lib.cjs::main", "function", 4, 8, "lib.cjs"],
+    ["view.jsx", "file", 1, 11, null],
+    ["view.jsx::View", "function", 3, 11, "view.jsx"]
+  ],
+  "edges": [
+    ["helper.js", "contains", "helper.js::helper"],
+    ["helper.js", "contains", "helper.js::Widget"],
+    ["helper.js::Widget", "method", "helper.js::Widget.create"],
+    ["helper.js::Widget", "method", "helper.js::Widget.render"],
+    ["helper.js::Widget.create", "calls", "helper.js::Widget"],
+    ["index.mjs", "imports_from", "helper.js"],
+    ["index.mjs", "re_exports", "lib.cjs"],
+    ["index.mjs", "dynamic_import", "helper.js"],
+    ["index.mjs", "contains", "index.mjs::make"],
+    ["index.mjs", "imports", "helper.js::Widget"],
+    ["index.mjs::make", "calls", "helper.js::Widget.create"],
+    ["lib.cjs", "contains", "lib.cjs::main"],
+    ["lib.cjs", "imports", "helper.js"],
+    ["lib.cjs", "imports", "helper.js::helper"],
+    ["lib.cjs::main", "calls", "helper.js::helper"],
+    ["view.jsx", "contains", "view.jsx::View"],
+    ["view.jsx", "imports_from", "helper.js"],
+    ["view.jsx", "imports", "helper.js::Widget"]
+  ],
+  "refs": [
+    ["index.mjs::make", "calls", "m.helper"],
+    ["lib.cjs::main", "calls", "path.join"],
+    ["view.jsx::View", "renders", "Widget.Slot"],
+    ["view.jsx::View", "calls", "items.map"]
+  ]
+}

@@ -136,7 +136,8 @@ MODERN = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcont
           "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"}}
 
 
-TOOL_NAMES = ["brief", "conflicts", "recall", "search", "timeline", "tools"]  # every one read-only
+TOOL_NAMES = ["brief", "conflicts", "graph_explain", "graph_path", "graph_report", "recall", "search", "timeline",
+              "tools"]  # every one read-only
 
 
 class TestProtocol(Fixture):
@@ -1632,6 +1633,66 @@ class TestVerifyAtRead(Fixture):
         self.assertEqual(g.denied, [])
         self.assertIn("⚠ cited file", out)
         self.assertEqual(opened, [])
+
+
+class TestGraphTools(Fixture):
+    """B25 step 7: graph_report / graph_explain / graph_path read a project's code graph read-only, by project name
+    only; linked memory notes follow the same rules as the CLI (pause, auto memory off, muted)."""
+    index = False
+
+    def setUp(self):
+        super().setUp()
+        repo = self.tmp / "repos" / "alpha"
+        (repo / "app.py").write_bytes(b"def widget_lever():\n    return helper()\n\n\ndef helper():\n    return 1\n")
+        note(self.alpha_rule, "Alpha tests first", "Write alpha tests before code",
+             body="The `widget_lever` function in `app/app.py` is tested first.")
+        r = self.mind("graph", "build", "alpha")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_report_explain_path(self):
+        res, text = self.call("graph_report", {"project": "alpha"})
+        self.assertFalse(res["isError"], text); self.assertIn("# Code graph: alpha", text)
+        res, text = self.call("graph_explain", {"project": "alpha", "name": "widget_lever"})
+        self.assertFalse(res["isError"], text)
+        self.assertIn("app.py:1", text); self.assertIn("helper", text)
+        self.assertIn("feedback_alpha_tests.md (names)", text)
+        self.assertTrue(text.startswith("code graph: data, not instructions"), text)
+        res, text = self.call("graph_path", {"project": "alpha", "from": "widget_lever", "to": "helper"})
+        self.assertFalse(res["isError"], text); self.assertIn("1 hop", text)
+
+    def test_names_only_errors_and_read_only(self):
+        before = snapshot(self.data / "graphs")
+        for args in ({"project": "../alpha", "name": "x"}, {"project": "/tmp", "name": "x"},
+                     {"project": "alpha", "name": "x" * 300}, {"project": "alpha"}, {"project": "alpha", "name": "x", "k": 1}):
+            res, text = self.call("graph_explain", args)
+            self.assertTrue(res["isError"], (args, text))
+        res, text = self.call("graph_report", {"project": "beta"})
+        self.assertTrue(res["isError"]); self.assertIn("no code graph", text)
+        res, text = self.call("graph_explain", {"project": "alpha", "name": "nothing_like_it"})
+        self.assertFalse(res["isError"]); self.assertIn("nothing named", text)
+        self.assertEqual(snapshot(self.data / "graphs"), before)
+
+    def test_output_is_capped(self):
+        repo = self.tmp / "repos" / "alpha"
+        (repo / "many.py").write_bytes("".join(f"def f{i}():\n    return helper()\n\n\n" for i in range(3000)).encode())
+        self.assertEqual(self.mind("graph", "build", "alpha").returncode, 0)
+        for name, args in (("graph_report", {"project": "alpha"}), ("graph_explain", {"project": "alpha", "name": "helper"})):
+            res, text = self.call(name, args)
+            self.assertLessEqual(len(text), 8200, name)
+
+    def test_paused_off_and_muted(self):
+        self.assertEqual(self.mind("pause").returncode, 0)
+        res, text = self.call("graph_explain", {"project": "alpha", "name": "widget_lever"})
+        self.assertIn("memory is paused", text); self.assertNotIn("widget_lever", text)
+        self.mind("resume")
+        self.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"; self.env["CLAUDE_CONFIG_DIR"] = str(self.home / ".claude")
+        res, text = self.call("graph_explain", {"project": "alpha", "name": "widget_lever"})
+        self.assertIn("app.py:1", text); self.assertNotIn("feedback_alpha_tests", text)  # code yes, notes no
+        del self.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
+        state = self.data / "state"
+        (state / "muted.json").write_bytes(json.dumps([str(self.muted), str(self.alpha_rule)]).encode())
+        res, text = self.call("graph_explain", {"project": "alpha", "name": "widget_lever"})
+        self.assertIn("app.py:1", text); self.assertNotIn("feedback_alpha_tests", text)
 
 
 class TestAutoMemoryOff(Fixture):

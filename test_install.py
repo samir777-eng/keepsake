@@ -15,7 +15,8 @@ EXPECTED_PAYLOAD = {
     ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json", "bin/mind", "bin/mind.cmd",
     "guard.py", "mapproved.py", "mcapture.py", "mconfig.py", "mconflicts.py", "mcp_server.py", "mexport.py", "mind.py",
     "mindex.py", "minit.py", "minstall.py", "mmiss.py", "moffload.py", "mplatform.py", "mserve.py", "mstate.py", "mtimeline.py", "mtools.py", "mversion.py",
-    "serve.html", "VERSION", "README.md", "LICENSE",
+    "serve.html", "VERSION", "README.md", "LICENSE", "mgraph.py", "mgraph_extract.py", "NOTICE",
+    "licenses/LICENSE-graphify-MIT.txt", "licenses/LICENSE-networkx-BSD3.txt",
     "skills/inbox/SKILL.md", "skills/recall/SKILL.md", "skills/serve/SKILL.md", "skills/status/SKILL.md"}
 
 

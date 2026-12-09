@@ -89,7 +89,7 @@ the cited paths that are gone, by the same rule.
 - macOS: in Terminal, as yourself: `sh "/Library/Application Support/keepsake/uninstall.sh"`, then the `sudo` command it
   prints (it removes the app folder and runs `pkgutil --forget io.github.keepsake.pkg`).
 - By hand: `claude plugin uninstall keepsake@keepsake`; then, in your own terminal, `mind uninstall --purge` if you also
-  want keepsake's data files gone.
+  want keepsake's data files gone (they include the code graphs).
 
 Uninstalling never deletes your memory notes, your vault or a backup repository.
 
@@ -104,6 +104,10 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind conflicts` | notes that look contradictory, with the reason (nothing is changed; fix through the inbox) |
 | `mind timeline [project]` | decisions by date, newest first (`--since 2026-11-01`) |
 | `mind mcp` | let other AI agents read your memory, read-only (see below) |
+| `mind graph build [PROJECT]` | build or refresh a project's code graph (see "Code graph" below); `--path DIR` for any folder, `--full` to parse everything again |
+| `mind graph explain NAME` | where a function, class or file is defined, what calls it and what it calls, what imports it, and the memory notes that mention it (`-p PROJECT` from outside the project) |
+| `mind graph path A B` / `mind graph report PROJECT` | how two definitions connect; a project overview (most connected code, groups, import cycles) |
+| `mind graph status` / `mind graph forget PROJECT` | every code graph's size and age; delete one |
 | `mind export agents-md` | your standing rules as a block for an `AGENTS.md` file (see below) |
 | `mind offload add ORIG DEST` | record that files moved to another drive (DEST is the copy); memory then calls them offloaded, not missing, and Claude is told where they went when you name their path (or a distinctive name such as `my_site-2`), once per session. `--copy` records a backup copy (the original stays); `--tar-root DIR` names the folder an archive was made from. Also `list`, `where PATH`, `check`, `remove ORIG` (after you restore) |
 | `mind inbox` | list proposed memories (you accept or reject them yourself) |
@@ -211,12 +215,40 @@ write both files. Like the notes above, this guards against Claude
 writing the file by itself (keepsake's guard also blocks the usual commands that copy, download or unpack files into its
 data folder); it is not a security boundary: a script running as you can still write these files.
 
+## Code graph
+
+keepsake can also keep a map of a project's code: its functions, classes, methods and files, what imports what, and
+what calls what (Python, TypeScript and JavaScript). It is built on your computer from the files in your project
+folders and never sent anywhere.
+
+- **When it is built.** At each session start, keepsake parses the project the session runs in, locally and in the
+  background (the session does not wait for it). Only that project; it re-reads only the files that changed, or every
+  file when one was added, removed or renamed.
+  `mind graph build` does the same by hand. To stop the automatic build, add `"graph": {"auto_build": false}` to
+  `config.json`; `mind config --show` shows the setting.
+- **What it reads.** Only `.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs` (and `.mts`, `.cts`) files and
+  `tsconfig`/`jsconfig` files, inside the project folder. It never runs any of the project's code or git, never
+  follows links out of the folder, and skips `node_modules`, build output, virtual environments, secret-looking files,
+  what `.gitignore` excludes and other checkouts inside the folder (such as agent worktrees). Very large or generated
+  files are skipped, and a very large project is built in part (`mind graph status` says so).
+- **What it keeps.** Names, file paths and line numbers, never comments or text from your code, in keepsake's own
+  folder (`graphs/`), not in your project. `mind graph forget PROJECT` deletes a project's graph.
+- **What Claude sees.** At session start, one line saying the project has a code graph. Claude can ask
+  `mind graph explain NAME`, or use the `graph_explain`, `graph_path` and `graph_report` tools (below). When a memory
+  note keepsake recalls names a code file of the project, one short `code:` line under it says what that file defines
+  and what imports it (`"recall": {"code_line": false}` turns that off). Names and paths are cleaned before Claude
+  sees them: anything but letters, digits and `_ . / @ ( ) [ ] + - $ #` is replaced.
+- **Notes and code.** Each build notes which of the project's approved memory notes cite its files or name its
+  functions in backticks; `mind graph explain` lists them. A note waiting for your approval is named only by its file
+  name.
+
 ## Other agents (Codex, Cursor, Gemini CLI, ...)
 
 **Read your memory from another agent.** `mind mcp` is a small MCP server that other agents start for themselves. It
-has six tools, and none of them can change anything: `recall` (the notes that best answer a question), `search`
+has nine tools, and none of them can change anything: `recall` (the notes that best answer a question), `search`
 (exact words), `brief` (one project's notes, handoff and recent commits), `conflicts` (notes that look contradictory),
-`timeline` (decisions by date) and `tools` (the in-house tools you approved). Every note is also a resource the agent can attach (`keepsake://note/global/<name>`
+`timeline` (decisions by date), `tools` (the in-house tools you approved), and `graph_explain`, `graph_path` and
+`graph_report` (a project's code graph, by project name; see "Code graph"). Every note is also a resource the agent can attach (`keepsake://note/global/<name>`
 or `keepsake://note/<project>/<name>`), and there are three prompts: `catchup <project>` (what changed in the last two
 weeks), `brief <project>` and `rules` (your standing rules). Run `mind mcp --config` to see the exact
 command for your computer, then register it, for example:
@@ -265,6 +297,8 @@ you that the block will be shared with whoever can read that repository.
 - Proposed memories come only from text you typed yourself (never tool output, pasted documents or web pages), and
   each must quote your own words.
 - Logs record which notes were used and their scores, never your prompts.
+- Code graphs are built from your project folders on your computer (in the background at session start, for the
+  session's project) and stay in keepsake's folder; nothing from your code is sent anywhere by keepsake.
 - keepsake's own files live in `~/.claude/keepsake` (Windows `%USERPROFILE%\.claude\keepsake`); memory notes live in
   Claude Code's memory folders (`~/.claude/projects/*/memory/`).
 

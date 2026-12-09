@@ -24,6 +24,9 @@ DATA_FILES = ("config.json", "index.db", "index.db-wal", "index.db-shm", "index.
               "offload.json", ".offload.lock", ".index.lock", ".mind.lock", ".mind-sync.log", ".mind-sync.log.1", ".mind-review-stamp")
 DATA_GLOBS = ("config.json.bak-*", "inbox.json.*", ".inbox.json.*", ".config.json.*", ".offload.json.*")
 DATA_DIRS = ("state",)
+# B25: code graphs (mgraph): <safe name>-<8 hex>.db, its -wal/-shm/-journal and .lock; graphs/ goes whole only when
+# every entry in it is one of these
+GRAPH_ENTRY = re.compile(r"[a-z0-9_][a-z0-9._-]*-[0-9a-f]{8}\.(?:db(?:-wal|-shm|-journal)?|lock)")
 # keepsake's own entries in a state dir that MIND_STATE_DIR puts outside the data dir (inside it, state/ goes whole)
 STATE_FILES = ("mind.log", "mind.log.1", "hooks.err", "injections.jsonl", "injections.jsonl.1", "misses.jsonl", "misses.jsonl.1", "muted.json",
                "pause.json", "schema.json", "decisions.jsonl", "nosession.json", ".decisions.lock", ".migrate.lock",
@@ -509,6 +512,13 @@ def purge_targets(data_dir):
             found.append(p)
     for g in DATA_GLOBS:
         found += [p for p in sorted(d.glob(g)) if p not in found]
+    graphs = d / "graphs"
+    if graphs.is_symlink():
+        found.append(graphs)  # unlinked, never followed
+    elif graphs.is_dir():
+        entries = sorted(graphs.iterdir())
+        ours = [p for p in entries if GRAPH_ENTRY.fullmatch(p.name) and (p.is_symlink() or p.is_file())]
+        found += [graphs] if len(ours) == len(entries) else ours
     return found
 
 

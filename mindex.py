@@ -852,12 +852,13 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         keep = read(gate(hits))
         sid = payload.get("session_id")
         state_file = _state(mstate.root(state_dir), sid) if sid else None
-        shown, used, spent_logged = set(), 0, False
+        shown, used, spent_logged, code_used = set(), 0, False, 0
         if state_file:
             try:
                 st = json.loads(mstate.read_text(state_file, encoding="utf-8"))  # B19: never blocks on a FIFO
                 st = {"shown": st} if isinstance(st, list) else st  # older state files: a plain list of paths
                 shown, used = set(st.get("shown", [])), int(st.get("tokens", 0))
+                code_used = int(st.get("code_tokens", 0))  # B25: code lines, kept apart so notes are picked as before
                 spent_logged = bool(st.get("budget_logged"))
             except (OSError, ValueError, AttributeError, TypeError):
                 pass
@@ -886,6 +887,7 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
         deadline = time.perf_counter() + mind.VERIFY_BUDGET
         at = mind.repo_at(cfg, payload.get("cwd")) if payload.get("cwd") else None
         session_repo = at[0] / at[1] if at else None
+        at_line = {}  # note path -> index of its line (B25: its code line goes right under it)
         for h in keep:
             head = f"- [{esc(h['type'] or 'note')}] {esc(h['name'])} — "
             tail = f" ({esc(h['path'])})"
@@ -912,10 +914,12 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
                 room = max(room, min(DESC_KEEP, len(d)))  # (the note's own path is never shortened: agents read it)
             d = d if len(d) <= room else d[: max(room - 1, 0)] + "…"
             lines.append(head + d + tail)
+            at_line[h["path"]] = len(lines) - 1
         budget = lambda: int(s.get("session_token_budget") or 10 ** 9)  # read only with a session, as before B18
         def save(st):
             state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = state_file.with_suffix(f".{os.getpid()}.tmp")
+            st = {**st, "code_tokens": st.get("code_tokens", code_used)} if code_used or "code_tokens" in st else st
             tmp.write_bytes(json.dumps({**st, "budget_logged": spent_logged} if spent_logged else st).encode("utf-8"))
             os.replace(tmp, state_file)
         if keep:  # the approved lines face the budget exactly as before B18: a pointer never costs them their place
@@ -936,12 +940,24 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
             if not keep:
                 return ""  # nothing approved and no room for the pointer: silent, as before B18
         lines.append("</memory-recall>")
+        notes_cost = mstate.approx_tokens("\n".join(lines))
+        code_for = _code_lines(cfg, at, keep, texts) if keep and at and s.get("code_line") else {}
+        if code_for:  # B25 step 10: under each note it applies to; dropped whole when the session budget has no room
+            with_code = list(lines)
+            for path in sorted(code_for, key=lambda p: at_line[p], reverse=True):
+                with_code.insert(at_line[path] + 1, "  " + esc(code_for[path][1]))
+            extra = mstate.approx_tokens("\n".join(with_code)) - notes_cost
+            if state_file and used + notes_cost + code_used + extra > budget():
+                code_for = {}
+            else:
+                lines = with_code
         block = "\n".join(lines)
         cost = mstate.approx_tokens(block)
         if state_file:
             save({"shown": sorted(shown | {h["path"] for h in keep} | {HELD_KEY + h["path"] for h in pointed}),
-                  "tokens": used + cost})
-        mstate.record_injection(sid or log_session, hook, rid, keep + [dict(h, held=True) for h in pointed], cost,
+                  "tokens": used + notes_cost, "code_tokens": code_used + cost - notes_cost})
+        keep_rec = [dict(h, code=code_for[h["path"]][0]) if h["path"] in code_for else h for h in keep]
+        mstate.record_injection(sid or log_session, hook, rid, keep_rec + [dict(h, held=True) for h in pointed], cost,
                                 cwd_project=proj, keyword_only=bool(diag.get("degraded")), state_dir=state_dir)
         diag["shown"] = [h["path"] for h in keep]
         diag["pointed"] = [h["path"] for h in pointed]
@@ -957,6 +973,33 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
     except Exception as err:
         mstate.log_error("recall hook", err, state_dir)
         return ""
+
+
+CODE_LINE_SECONDS = 0.05  # B25 step 10: the code lines' whole budget per prompt, import and reads included
+
+
+def _code_lines(cfg, at, keep, texts):
+    """{note path: (file, line)} for at most 3 of the picked notes: a note that cites a file the session project's
+    code graph knows. {} when there is no graph, it is slow (50 ms) or anything fails: recall goes on without it."""
+    try:
+        t0 = time.perf_counter()
+        graphs = Path(getattr(cfg, "data_dir", None) or mconfig.data_dir()) / "graphs"
+        if not graphs.is_dir():
+            return {}
+        import mgraph  # only now: a hook without graphs never loads it
+        if not mgraph.db_path(at[1], graphs.parent, at[0] / at[1]).is_file():
+            return {}
+        own = mind._norm(at[1])  # a relative citation means a file of the note's own project (review round 1 minor 2)
+        got = mgraph.code_lines(at[1], graphs.parent, at[0] / at[1], [texts.get(h["path"]) or "" for h in keep],
+                                t0 + CODE_LINE_SECONDS, [mind._norm(h.get("project") or "") == own for h in keep])
+        out = {}
+        for h, g in zip(keep, got):
+            if g and len(out) < 3:
+                out[h["path"]] = g
+        return out
+    except Exception as err:
+        mstate.log_error("recall code line", err)
+        return {}
 
 
 def project_card(cfg, cwd):
@@ -976,18 +1019,31 @@ def project_card(cfg, cwd):
                 lines.append(f"{label}: {esc(f)} (updated {time.strftime('%Y-%m-%d', time.localtime(st.st_mtime))}, {mind._age(f)}d ago)")
                 if label == "HANDOFF":
                     lines.append(f"Opening line: {esc(mind._clean(mind._summary_line(f)))}")
+        graph = _graph_line(cfg, hit[1], hit[0] / hit[1])  # B25: code, not memory: shown with auto memory off too
         if auto_memory_off(cwd):  # B21 R1 M7: the HANDOFF pointer stays; no memory note is counted or named
+            lines += [esc(graph)] if graph else []
             lines.append("</project-card>")
-            return "\n".join(lines[:11] + lines[-1:])
+            return "\n".join(lines if len(lines) <= 12 else lines[:11] + lines[-1:])  # closed once, 12 lines at most
         notes = mind.project_notes(cfg, name)
         view = mapproved.View(cfg)  # B19 R3 M1: matched by path; a waiting note by held_name's rule (the hook's output)
         due = [esc(mstate.held_name(f) if view.waiting(f) else f.name) for f in mind.due_notes(cfg, notes)]
         lines.append(f"Memory: {len(notes)} notes" + (f"; due for re-verify: {', '.join(due[:4])}" if due else "") +
                      f". Full context: `mind brief {esc(name)}`")
+        lines += [esc(graph)] if graph else []
         lines.append("</project-card>")
         return "\n".join(lines[:12])
     except Exception as err:
         mstate.log_error("project card", err)
+        return ""
+
+
+def _graph_line(cfg, folder, root):
+    """B25: the code graph's card line for a project folder, or "" (no graph yet, or it cannot be read)."""
+    try:
+        import mgraph
+        return mgraph.card_line(folder, getattr(cfg, "data_dir", None), root)
+    except Exception as err:
+        mstate.log_error("project card graph", err)
         return ""
 
 

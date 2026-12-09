@@ -1,0 +1,44 @@
+{
+  "nodes": [
+    ["app.tsx", "file", 1, 22, null],
+    ["app.tsx::App", "function", 6, 18, "app.tsx"],
+    ["app.tsx::App.handle", "function", 9, 9, "app.tsx::App"],
+    ["app.tsx::Footer", "function", 20, 22, "app.tsx"],
+    ["components/Button.tsx", "file", 1, 19, null],
+    ["components/Button.tsx::ButtonProps", "interface", 3, 6, "components/Button.tsx"],
+    ["components/Button.tsx::Button", "function", 8, 10, "components/Button.tsx"],
+    ["components/Button.tsx::Icon", "function", 12, 14, "components/Button.tsx"],
+    ["components/Button.tsx::identity", "function", 16, 16, "components/Button.tsx"],
+    ["components/Button.tsx::Ui", "variable", 18, 18, "components/Button.tsx"],
+    ["components/Parts.tsx", "file", 1, 12, null],
+    ["components/Parts.tsx::Header", "function", 1, 10, "components/Parts.tsx"],
+    ["components/Parts.tsx::Badge", "function", 12, 12, "components/Parts.tsx"]
+  ],
+  "edges": [
+    ["app.tsx", "imports_from", "components/Button.tsx"],
+    ["app.tsx", "imports_from", "components/Parts.tsx"],
+    ["app.tsx", "imports", "components/Button.tsx::Button"],
+    ["app.tsx", "imports", "components/Button.tsx::Ui"],
+    ["app.tsx", "contains", "app.tsx::App"],
+    ["app.tsx", "contains", "app.tsx::Footer"],
+    ["app.tsx::App", "contains", "app.tsx::App.handle"],
+    ["app.tsx::App", "renders", "components/Parts.tsx::Header"],
+    ["app.tsx::App", "renders", "components/Button.tsx::Button"],
+    ["app.tsx::App", "renders", "components/Parts.tsx::Badge"],
+    ["components/Button.tsx", "contains", "components/Button.tsx::ButtonProps"],
+    ["components/Button.tsx", "contains", "components/Button.tsx::Button"],
+    ["components/Button.tsx", "contains", "components/Button.tsx::Icon"],
+    ["components/Button.tsx", "contains", "components/Button.tsx::identity"],
+    ["components/Button.tsx", "contains", "components/Button.tsx::Ui"],
+    ["components/Parts.tsx", "contains", "components/Parts.tsx::Header"],
+    ["components/Parts.tsx", "contains", "components/Parts.tsx::Badge"],
+    ["components/Parts.tsx::Header", "renders", "components/Parts.tsx::Badge"]
+  ],
+  "refs": [
+    ["app.tsx::App", "calls", "useState"],
+    ["app.tsx::App.handle", "calls", "setN"],
+    ["app.tsx::App", "renders", "Ui.Card"],
+    ["components/Button.tsx::Icon", "calls", "String"]
+  ],
+  "absent": ["Fake"]
+}

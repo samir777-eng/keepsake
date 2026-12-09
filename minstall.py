@@ -35,8 +35,9 @@ CLAUDE_TIMEOUT = 180
 PAYLOAD_FILES = (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json", "bin/mind",
                  "bin/mind.cmd", "guard.py", "mapproved.py", "mcapture.py", "mconfig.py", "mconflicts.py", "mcp_server.py", "mexport.py",
                  "mind.py", "mindex.py", "minit.py", "minstall.py", "mmiss.py", "mplatform.py", "mserve.py", "mstate.py",
-                 "mtimeline.py", "moffload.py", "mtools.py", "mversion.py", "serve.html", "README.md", "LICENSE",
-                 "VERSION")
+                 "mtimeline.py", "moffload.py", "mtools.py", "mversion.py", "mgraph.py", "mgraph_extract.py",
+                 "serve.html", "README.md", "LICENSE", "NOTICE", "licenses/LICENSE-graphify-MIT.txt",
+                 "licenses/LICENSE-networkx-BSD3.txt", "VERSION")
 PAYLOAD_GLOBS = ("skills/*/SKILL.md",)
 # shipped path -> source path, where they differ: users get a generic README, never the owner's dev README (B4c I4)
 PAYLOAD_SOURCES = {"README.md": "docs/README-user.md"}

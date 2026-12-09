@@ -216,7 +216,8 @@ def record_injection(session, hook, rid, notes, approx, cwd_project=None, keywor
     rnd = lambda x: round(x, 4) if isinstance(x, float) else x
     keep = lambda n: {**{k: rnd(n.get(k)) for k in ("path", "cos", "gate", "z", "project", "bm25")},
                       **({"copy": bool(n["copy"])} if "copy" in n else {}),
-                      **({"held": bool(n["held"])} if "held" in n else {})}
+                      **({"held": bool(n["held"])} if "held" in n else {}),
+                      **({"code": str(n["code"])[:160]} if n.get("code") else {})}  # B25: the file a code line described
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": str(session or "")[:80], "hook": hook, "id": rid,
            "notes": [keep(n) for n in notes],
            "approx_tokens": int(approx), "cwd_project": cwd_project, "keyword_only": bool(keyword_only)}
@@ -273,7 +274,19 @@ def tool_shown(path):
 
 
 def explain(rec):
-    """One plain sentence per note of a receipt."""
+    """One plain sentence per note of a receipt (B25: and the code line, when one was shown under it)."""
+    out = _explain(rec)
+    notes = rec.get("notes", [])
+    if len(out) == len(notes):
+        for i, n in enumerate(notes):
+            code = n.get("code")
+            if code:
+                shown = code if re.fullmatch(r"[\w./ -]{1,160}", str(code)) else "a file"
+                out[i] += f" A code line under it described {shown} from the project's code graph."
+    return out
+
+
+def _explain(rec):
     out = []
     for n in rec.get("notes", []):
         name = held_name(n.get("path"))  # B19: a plain, harmless stem, else "a note" (tools/offload: their own wording)
@@ -394,7 +407,9 @@ def session_tokens(state_dir, session):
     if not sid:
         return 0
     st = _read_json(root(state_dir) / f"{sid}.json", {})
-    return int(st.get("tokens", 0)) if isinstance(st, dict) else 0
+    if not isinstance(st, dict):
+        return 0
+    return int(st.get("tokens", 0)) + int(st.get("code_tokens", 0))  # B25: code lines count in the session too
 
 
 MAIN_HOOKS = ("recall", "offload")  # injected into the main conversation; the others go into subagent contexts

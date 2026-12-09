@@ -99,7 +99,7 @@ MANIFEST = "scripts/public-manifest.txt"
 
 # Tracked files that are left out, with the reason shown in the report.
 EXCLUDE = [
-    (r"NEXT-SESSION-PROMPT\.md|PLAN\.md|HANDOFF\.md", "private design history, review rounds and session notes"),
+    (r"NEXT-SESSION-PROMPT\.md|PLAN\.md|HANDOFF\.md|ROADMAP\.md", "private design history, roadmap, review rounds and session notes"),
     (r"README\.md", "the owner's developer README (his own setup); the public README is docs/README-user.md"),
     (r"AGENTS\.md\.bak.*", "old private agent instructions"),
     (r"(?!serve\.html$)[^/]+\.html", "decision and report pages written for the owner"),

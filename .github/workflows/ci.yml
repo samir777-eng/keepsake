@@ -68,7 +68,8 @@ jobs:
           $failed = @()
           foreach ($t in 'test_mind', 'test_mindex', 'test_mcapture', 'test_phase_a', 'test_serve', 'test_config',
                          'test_platform', 'test_guard', 'test_version', 'test_plugin', 'test_install', 'test_mcp',
-                         'test_approved', 'test_bench', 'test_offload', 'test_tools', 'test_make_public') {
+                         'test_approved', 'test_bench', 'test_offload', 'test_tools', 'test_make_public',
+                         'test_mgraph_extract', 'test_mgraph') {
             Write-Output "== $t"
             python -I "$t.py"
             if ($LASTEXITCODE -ne 0) { $failed += $t }

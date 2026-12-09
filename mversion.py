@@ -9,8 +9,10 @@ place. A store NEWER than this code is never written: readers keep working, writ
 import json, os, re, shutil, sqlite3, tempfile, time, urllib.parse
 from pathlib import Path
 
-CURRENT = {"index": 1, "inbox": 1, "state": 1, "approved": 1, "offload": 1, "tools": 1}
-STORES = ("index", "inbox", "state", "approved", "offload", "tools")  # approved: after state (it lives in state/); tools: B13
+CURRENT = {"index": 1, "inbox": 1, "state": 1, "approved": 1, "offload": 1, "tools": 1, "graph": 2}  # graph 2: edges.lazy (B25)
+STORES = ("index", "inbox", "state", "approved", "offload", "tools", "graph")  # approved: after state (it lives in state/); tools: B13
+# graph (B25): one derived cache per project in <data dir>/graphs/; never migrated: an older one is dropped and rebuilt
+# by mgraph, a newer one is read but not written. Listed for status and doctor only (not in _paths / migrate).
 KEEP_BACKUPS = 3
 MARKER = "schema.json"
 _BACKUP_RE = re.compile(r"^(index|inbox|state|approved|offload|tools)-v(\d+|x)-(\d{8}-\d{6})Z?(?:-(\d+))?(?:\.\w+)?$")  # vx: not JSON
@@ -612,6 +614,11 @@ def _backup_date(p):
 
 def doctor_issues(cfg=None, state_dir=None):
     out = []
+    try:
+        import mgraph
+        out += mgraph.doctor_issues(cfg)
+    except Exception as err:  # a graph problem never hides the other stores' issues
+        out.append(("warn", f"code graph check failed ({type(err).__name__})"))
     for r in status(cfg, state_dir):
         s = r["store"]
         restore = _restore_advice(s, r["path"], backups(s, state_dir))

@@ -36,6 +36,9 @@ In scope: anything that breaks a guarantee in `THREAT-MODEL.md`. For example:
 - the review page (`mind serve`) reachable from another machine or usable by a web page without its token;
 - keepsake sending your notes or prompts anywhere other than what `THREAT-MODEL.md` describes;
 - prompts or note text appearing in keepsake's logs.
+- the code graph running anything from a repository, following a link out of the project folder, reading outside
+  it, storing comments or string literals, hanging past its budgets, or letting a name or path reach Claude outside
+  the allow-list `THREAT-MODEL.md` describes.
 
 Out of scope (documented non-guarantees, see `THREAT-MODEL.md`): a program or agent that already runs code as your
 user account (it can edit any file keepsake can), the Bash guard missing an indirect command form (it is a tripwire,

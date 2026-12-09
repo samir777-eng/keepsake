@@ -1,0 +1,11 @@
+{
+  // JSONC: comments and trailing commas are allowed here
+  "compilerOptions": {
+    "baseUrl": ".",
+    /* a block comment with "quotes" and a // slash */
+    "paths": {
+      "@/*": ["./src/*"],
+      "@lib/*": ["./src/lib/*",],
+    },
+  },
+}

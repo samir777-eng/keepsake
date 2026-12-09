@@ -356,6 +356,8 @@ class TestAutoMemoryFollow(StateBase):
         card = mindex.project_card(self.cfg, str(repo))
         self.assertIn("HANDOFF", card); self.assertIn("Next: ship the widget", card)
         self.assertNotIn("Memory:", card); self.assertNotIn("widget.md", card)
+        self.assertEqual(card.count("</project-card>"), 1)  # a short card closes once
+        self.assertTrue(card.endswith("</project-card>"))
 
     def test_session_start_says_it_once(self):
         auto_memory_env(self, disable="1")
@@ -1051,14 +1053,14 @@ class TestUnknownScope(InboxBase):
 
 class TestOutsideProject(unittest.TestCase):
     """A project-dir note in a session outside every project (a project's handoff note was once
-    injected into a home-folder 'get all docs ready including readme and handoff' prompt)."""
+    injected into a home-folder 'tidy every doc plus the readme and the handoff' prompt)."""
     def h(self, stem, project, cos=0.5, gate=0.48, vec_rank=0):
         return {"stem": stem, "project": project, "cos": cos, "gate": gate, "vec_rank": vec_rank}
 
     def test_lone_project_note_needs_margin(self):
         a = self.h("shift-handoff", "robot-lab")
         hits = [a, self.h("x", "-Users-lina", vec_rank=1)]
-        self.assertFalse(mindex.outside_project_ok(a, hits, "get all docs ready including readme and handoff", 0.05))
+        self.assertFalse(mindex.outside_project_ok(a, hits, "tidy every doc plus the readme and the handoff", 0.05))
         self.assertTrue(mindex.outside_project_ok(dict(a, cos=0.54), hits, "write the handoff", 0.05))
 
     def test_sibling_or_named_project_passes(self):

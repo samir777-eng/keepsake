@@ -2184,6 +2184,43 @@ def _spawn_index():
         pass
 
 
+def _graph_parser(sub):
+    """`mind graph ...` (B25, mgraph.run). Defined here so that no other command imports mgraph."""
+    g = sub.add_parser("graph", help="code graph of a project (definitions, imports, calls); local only, never sent "
+                                     "anywhere")
+    gs = g.add_subparsers(dest="action", required=True)
+    b = gs.add_parser("build", help="build or refresh the graph of PROJECT (a folder under a project root), of the "
+                                    "project you are in, or of --path DIR")
+    b.add_argument("project", nargs="?"); b.add_argument("--path", metavar="DIR")
+    b.add_argument("--full", action="store_true", help="parse every file again")
+    b.add_argument("--auto", action="store_true", help="as session start runs it: a graph that stopped at a budget "
+                                                       "is rebuilt at most once a day")
+    gs.add_parser("status", help="every graph: files, symbols, edges, age")
+    r = gs.add_parser("report", help="the graph report (god nodes, communities, import cycles, surprises)")
+    r.add_argument("project")
+    e = gs.add_parser("explain", help="where NAME is defined, its callers, callees, importers, bases, members")
+    e.add_argument("name"); e.add_argument("-p", "--project")
+    p = gs.add_parser("path", help="the shortest path from A to B through calls, imports and bases")
+    p.add_argument("a"); p.add_argument("b"); p.add_argument("-p", "--project")
+    f = gs.add_parser("forget", help="delete a project's graph"); f.add_argument("project")
+
+
+def _spawn_graph(cfg, payload):
+    """B25: build the code graph of the session's project in the background (`mind graph build NAME`), so session
+    start only pays for the spawn. Nothing outside a project folder; a build already running exits at its lock."""
+    try:
+        import mconfig
+        if not mconfig.graph_setting("auto_build"):  # config graph.auto_build: false (review round 1 minor 8)
+            return
+        at = repo_at(cfg, (payload or {}).get("cwd") or _cwd())
+        if at:
+            import mplatform
+            mplatform.spawn_detached([sys.executable, "-I", str(Path(__file__).resolve()), "graph", "build", "--auto", "--path",
+                                      str(at[0] / at[1])])  # the folder the session is in (review round 1 minor 5)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="mind", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2311,6 +2348,7 @@ def main(argv=None):
     ow = osub.add_parser("where", help="where PATH (or a name) went, and how to restore it"); ow.add_argument("path")
     osub.add_parser("check", help="is each copy there? (exit 1 when a copy is gone from an attached drive)")
     orm = osub.add_parser("remove", help="forget ORIG after it was restored"); orm.add_argument("orig")
+    _graph_parser(sub)  # B25: mgraph itself is imported only by `mind graph` (every hook stays as fast)
     a = ap.parse_args(argv)
     if a.cmd == "mcp":
         import mcp_server
@@ -2357,6 +2395,9 @@ def main(argv=None):
         raise SystemExit(mexport.run(cfg, project=a.project, out=a.out))
     if a.cmd == "tools":
         raise SystemExit(tools_cmd(a))
+    if a.cmd == "graph":
+        import mgraph
+        raise SystemExit(mgraph.run(cfg, a))
     if a.cmd == "migrate":
         import mversion
         rows = mversion.migrate(cfg, dry_run=a.dry_run)
@@ -2375,6 +2416,7 @@ def main(argv=None):
                 for line in session_start_lines(cfg, payload):
                     print(line)
                 _spawn_index()
+                _spawn_graph(cfg, payload)
         except Exception as e:  # never break session start
             if not (a.quiet or a.hook):
                 raise

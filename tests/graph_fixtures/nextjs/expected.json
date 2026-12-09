@@ -1,0 +1,49 @@
+{
+  "nodes": [
+    ["app/(marketing)/about/page.tsx", "file", 1, 11, null],
+    ["app/(marketing)/about/page.tsx::AboutPage", "function", 6, 11, "app/(marketing)/about/page.tsx"],
+    ["app/api/items/[id]/route.ts", "file", 1, 7, null],
+    ["app/api/items/[id]/route.ts::GET", "function", 3, 5, "app/api/items/[id]/route.ts"],
+    ["app/api/items/[id]/route.ts::POST", "function", 7, 7, "app/api/items/[id]/route.ts"],
+    ["app/layout.tsx", "file", 1, 12, null],
+    ["app/layout.tsx::RootLayout", "function", 3, 12, "app/layout.tsx"],
+    ["components/Nav.tsx", "file", 1, 10, null],
+    ["components/Nav.tsx::Nav", "function", 4, 8, "components/Nav.tsx"],
+    ["lib/db.ts", "file", 1, 10, null],
+    ["lib/db.ts::listItems", "function", 3, 5, "lib/db.ts"],
+    ["lib/db.ts::getItem", "function", 7, 10, "lib/db.ts"]
+  ],
+  "edges": [
+    ["app/(marketing)/about/page.tsx", "contains", "app/(marketing)/about/page.tsx::AboutPage"],
+    ["app/(marketing)/about/page.tsx", "imports_from", "lib/db.ts"],
+    ["app/(marketing)/about/page.tsx", "imports", "lib/db.ts::listItems"],
+    ["app/(marketing)/about/page.tsx::AboutPage", "calls", "lib/db.ts::listItems"],
+    ["app/api/items/[id]/route.ts", "contains", "app/api/items/[id]/route.ts::GET"],
+    ["app/api/items/[id]/route.ts", "contains", "app/api/items/[id]/route.ts::POST"],
+    ["app/api/items/[id]/route.ts", "imports_from", "lib/db.ts"],
+    ["app/api/items/[id]/route.ts", "imports", "lib/db.ts::getItem"],
+    ["app/api/items/[id]/route.ts::GET", "calls", "lib/db.ts::getItem"],
+    ["app/layout.tsx", "contains", "app/layout.tsx::RootLayout"],
+    ["app/layout.tsx", "imports_from", "components/Nav.tsx"],
+    ["app/layout.tsx", "imports", "components/Nav.tsx::Nav"],
+    ["app/layout.tsx::RootLayout", "renders", "components/Nav.tsx::Nav"],
+    ["components/Nav.tsx", "contains", "components/Nav.tsx::Nav"],
+    ["lib/db.ts", "contains", "lib/db.ts::listItems"],
+    ["lib/db.ts", "contains", "lib/db.ts::getItem"],
+    ["lib/db.ts::getItem", "calls", "lib/db.ts::listItems"]
+  ],
+  "refs": [
+    ["app/(marketing)/about/page.tsx::AboutPage", "calls", "useEffect"],
+    ["app/api/items/[id]/route.ts::GET", "calls", "Response.json"],
+    ["app/api/items/[id]/route.ts::POST", "calls", "Response"],
+    ["components/Nav.tsx::Nav", "renders", "Link"],
+    ["lib/db.ts::getItem", "calls", "all.find"]
+  ],
+  "files": {
+    "app/layout.tsx": {"route": "/", "route_kind": "layout"},
+    "app/(marketing)/about/page.tsx": {"route": "/about", "route_kind": "page", "directive": "use client"},
+    "app/api/items/[id]/route.ts": {"route": "/api/items/[id]", "route_kind": "route"},
+    "components/Nav.tsx": {"directive": "use client"},
+    "lib/db.ts": {"directive": "use server"}
+  }
+}

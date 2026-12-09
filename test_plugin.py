@@ -392,7 +392,8 @@ class TestPluginFiles(unittest.TestCase):
         self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "keepsake")
         self.assertEqual(replies[1]["result"]["serverInfo"]["version"], (HERE / "VERSION").read_text(encoding="utf-8").strip())
         names = sorted(t["name"] for t in replies[2]["result"]["tools"])
-        self.assertEqual(names, ["brief", "conflicts", "recall", "search", "timeline", "tools"])
+        self.assertEqual(names, ["brief", "conflicts", "graph_explain", "graph_path", "graph_report", "recall", "search",
+                                 "timeline", "tools"])
         self.assertEqual(sorted(p.name for p in home.rglob("*")), [])  # read-only: a fresh HOME stays empty
 
     def test_every_hook_mode_is_a_hook_mode(self):  # so it gets the exit-0 + hooks.err treatment

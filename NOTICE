@@ -1,0 +1,33 @@
+keepsake
+Copyright 2026 the keepsake contributors.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It contains code adapted from Graphify 0.9.129, whose NOTICE follows (verbatim):
+
+-----
+Graphify
+Copyright 2026 Safi Shamsi and the Graphify contributors.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Portions of this software were contributed under the MIT License prior to the
+relicensing and remain available under those terms. The original MIT license
+text is retained in LICENSE-MIT.
+-----
+
+The Graphify MIT license text is in licenses/LICENSE-graphify-MIT.txt.
+
+Files with adapted parts:
+- mgraph.py: the Louvain community detection (after graphify/_louvain.py, which mirrors
+  networkx's louvain_communities step for step), community naming by hub and the
+  cohesion score (graphify/cluster.py), the god-node filter and the surprising-connection
+  score (graphify/analyze.py). The Louvain algorithm follows NetworkX, distributed under
+  the 3-clause BSD license: licenses/LICENSE-networkx-BSD3.txt
+  (Copyright (c) 2004-2026, NetworkX Developers).
+- mgraph_extract.py: written for keepsake; it follows Graphify's graph model (node and
+  edge kinds, file/class/function/method nodes, contains/method/imports/calls/inherits
+  edges) but contains no Graphify code.
+
+Changes: standard library only, adjacency dicts instead of networkx, integer node
+indices, communities ordered by size then member ids.
