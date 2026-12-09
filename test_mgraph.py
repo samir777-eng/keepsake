@@ -144,7 +144,8 @@ class TestWalk(Base):
     def test_a_watchdog_ends_a_build_that_runs_away(self):  # review round 1 I2; round 2 minor 3: also inside a C call
         import signal
         want = -signal.SIGALRM if POSIX else mgraph.WATCHDOG_EXIT
-        for stuck in ("time.sleep(20)", "re.match(r'(a*)*b', 'a' * 40)"):  # the regex spins in C, holding the GIL
+        stucks = ("time.sleep(20)",) + (("re.match(r'(a*)*b', 'a' * 40)",) if POSIX else ())  # the regex spins in C,
+        for stuck in stucks:  # holding the GIL: only SIGALRM ends that, so Windows' timer thread is tested on sleep only
             code = "import re, sys, time; sys.path.insert(0, sys.argv[1]); import mgraph; mgraph.watchdog(0.3); " + stuck
             t = time.monotonic()
             try:

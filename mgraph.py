@@ -322,7 +322,7 @@ def walk(root, budgets=None, t0=None):
     seen = set()
     stack = [("", [])]
     while stack and partial is None:
-        if time.monotonic() - t0 > b.max_seconds:
+        if time.monotonic() - t0 >= b.max_seconds:
             partial = "time: over %g s" % b.max_seconds
             break
         rel, rules = stack.pop()
@@ -342,7 +342,7 @@ def walk(root, budgets=None, t0=None):
                 pass
         subdirs = []
         for e in items:
-            if time.monotonic() - t0 > b.max_seconds:
+            if time.monotonic() - t0 >= b.max_seconds:
                 partial = "time: over %g s" % b.max_seconds
                 break
             name = e.name
@@ -556,7 +556,7 @@ def _build_into(db, state, root, project, full, b, t0):
     symbols = 0
     for e in code:
         path = e["path"]
-        if time.monotonic() - t0 > b.max_seconds:
+        if time.monotonic() - t0 >= b.max_seconds:
             partial = partial or "time: over %g s" % b.max_seconds
             break
         if symbols > b.max_symbols:

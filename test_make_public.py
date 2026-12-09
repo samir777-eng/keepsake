@@ -1074,7 +1074,7 @@ class TestUpdateRefusals(UpdateBase):
                            ("gc.recentObjectsHook", "touch " + nx), ("http.proxy", "http://127.0.0.1:9"),
                            ("http.sslVerify", "false"), ("remote.origin.proxy", "http://127.0.0.1:9"),
                            ("core.useReplaceRefs", "true"), ("ssh.variant", "simple"), ("core.ignoreStat", "true"),
-                           ("hook.x.event", "pre-commit"), ("remote.pushDefault", "evil"),
+                           ("hook.x.command", "touch " + nx), ("remote.pushDefault", "evil"),
                            ("branch.main.pushRemote", "evil"), ("fetch.bundleURI", "https://example.invalid/b"),
                            ("user.name", "Someone")):
             with self.subTest(key=key):
