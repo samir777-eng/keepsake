@@ -152,7 +152,7 @@ flowchart LR
 
 | Step | Do this | You'll see |
 |:-:|---|---|
-| **1** | Run the macOS or Windows installer (see [Install](#install)), **or** add the plugin: `claude plugin marketplace add <owner>/keepsake` then `claude plugin install keepsake@keepsake` | keepsake in Claude Code's plugin list |
+| **1** | Download the macOS `.pkg` or Windows `.exe` from this repository's **Releases** page and run it (see [Install](#install)), **or** add the plugin: `claude plugin marketplace add <owner>/keepsake` then `claude plugin install keepsake@keepsake` | keepsake in Claude Code's plugin list |
 | **2** | Answer the short setup wizard (the installer runs it; after a plugin install run `python3 -I <the plugin's folder>/mind.py init`) | your name, your project folders, optional Ollama |
 | **3** | Restart Claude Code and just work | nothing extra to learn: keepsake stays quiet until a note fits |
 | **4** | When proposals are waiting (keepsake tells Claude at session start; `/keepsake:status` counts them), open `/keepsake:serve` (or `/keepsake:inbox`, then type `memory accept N`) | your own words, quoted. **Save** what's worth keeping |
@@ -225,7 +225,7 @@ see [CONTRIBUTING.md](CONTRIBUTING.md). If it saves you from re-explaining your 
 
 ## Install
 
-**Install with the wizard (Windows, macOS).** Close Claude Code, run the installer, answer the few questions (your name,
+**Install with the wizard (Windows, macOS).** Download `keepsake-setup-<version>.exe` (Windows) or `keepsake-<version>.pkg` (macOS) from this repository's **Releases** page. Close Claude Code, run the installer, answer the few questions (your name,
 the pronoun keepsake uses for you, project folders, an optional Obsidian vault, optional Ollama), then restart
 Claude Code and open a new terminal.
 
