@@ -1,11 +1,15 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" width="100%" alt="keepsake: long-term memory and a map of your code, for Claude Code">
+<img src="docs/assets/banner.svg" width="100%" alt="keepsake: long-term memory and a code knowledge graph for Claude Code, a local-first plugin and MCP server">
 
-## 👋 Give Claude a memory, and a map of your code.
+# 👋 Give Claude Code a long-term memory, and a map of your code.
 
 **Stop re-explaining your project every morning.** keepsake remembers the decisions you approve and maps how your code
 fits together, so a new Claude Code session doesn't start from zero.
+
+keepsake is an open-source **Claude Code plugin** and **MCP server** that gives Claude **persistent memory** across
+sessions and a **code knowledge graph** of your Python, TypeScript and JavaScript projects, stored locally as plain
+markdown and SQLite.
 
 [![Get started](https://img.shields.io/badge/%E2%9A%A1%20Get%20started-in%205%20minutes-22d3ee?style=for-the-badge)](#-your-first-5-minutes)
 [![See how it works](https://img.shields.io/badge/%F0%9F%94%81%20See-how%20it%20works-a78bfa?style=for-the-badge)](#-how-it-works)
