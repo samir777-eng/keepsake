@@ -168,6 +168,14 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
       <label class="sr" for="f-proj" data-t="proj_label"></label>
       <select id="f-proj"></select>
     </div>
+    <section id="c-box" hidden aria-labelledby="c-h">
+      <h2 id="c-h" data-t="c_h"></h2>
+      <p class="intro" data-t="c_intro"></p>
+      <div id="c-bar" class="actions" hidden>
+        <button type="button" class="primary" id="c-undo-sel" disabled></button>
+      </div>
+      <div id="changes"></div>
+    </section>
     <section id="w-box" hidden aria-labelledby="w-h">
       <h2 id="w-h" data-t="w_h"></h2>
       <p class="intro" data-t="w_intro"></p>
@@ -216,7 +224,7 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "tab_inbox": "الوارد",
   "tab_mem": "الذكريات",
   "tab_act": "النشاط",
-  "intro_inbox": "دي حاجات Claude اقترح يفتكرها من كلامك، ولسه ولا حاجة منها اتحفظت. علّم على اللي عايزه، وتقدر تعدّل الجملة قبل ما تحفظ.",
+  "intro_inbox": "دي حاجات Claude اقترح يفتكرها من كلامك، ولسه مفيش حاجة منها اتحفظت. علّم على اللي عايزه، وتقدر تعدّل الجملة قبل ما تحفظ.",
   "h_decisions": "آخر قراراتك من الصفحة دي",
   "intro_decisions": "تقدر تتراجع عن أي حفظ أو رفض لحد 30 يوم. التراجع برضه بيطلعلك مربع على الماك.",
   "intro_mem": "كل الملاحظات اللي Claude فاكرها. «اكتمها» يعني متتذكّرش تاني بس تفضل محفوظة. «انساها» بتوديها السلة 30 يوم.",
@@ -401,7 +409,20 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "kw_only": "بالكلمات بس",
   "no_receipt_notes": "مفيش ملاحظات اتحطت في الإيصال ده.",
   "paused_toast": "الذاكرة وقفت.",
-  "resumed_toast": "الذاكرة اشتغلت تاني."
+  "resumed_toast": "الذاكرة اشتغلت تاني.",
+  "c_h": "اتغيّرت لوحدها الأسبوع ده",
+  "c_intro": "الحقائق واللينكات اللي تخص مشاريعك بتشتغل على طول من غير ما تستنى موافقتك. القواعد (إزاي Claude يتصرّف، أو حاجات عنك) لسه مستنية موافقتك تحت. أي تغيير هنا تقدر تتراجع عنه بزرار «تراجع».",
+  "c_empty": "مفيش حاجة اتغيّرت لوحدها الأسبوع ده.",
+  "c_new": "ملاحظة جديدة",
+  "c_changed": "اتغيّرت",
+  "c_on": "يوم {d}",
+  "c_changed_again": "اتغيّرت تاني بعد كده؛ حمّل الصفحة تاني قبل ما تتراجع عنها.",
+  "c_select": "اختار #{n} عشان تتراجع عنها مع غيرها",
+  "undo_sel": "اتراجع عن اللي اخترته ({n})",
+  "reverted_toast": "اتراجعت عن {n}. النص اللي كان فيها راح السلة 30 يوم، وأي تغيير جاي فيها هيستنى موافقتك.",
+  "show_change": "اعرض التغيير",
+  "hide_change": "اقفل التغيير",
+  "c_no_diff": "مفيش نسخة قديمة أقارن بيها؛ اقرا النص كله."
 },
 "en": {
   "title": "Claude's memory",
@@ -596,7 +617,20 @@ html[lang="en"] { --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-ser
   "kw_only": "Keywords only",
   "no_receipt_notes": "No notes were added in this receipt.",
   "paused_toast": "Memory paused.",
-  "resumed_toast": "Memory is back on."
+  "resumed_toast": "Memory is back on.",
+  "c_h": "Changed by itself this week",
+  "c_intro": "Facts and links about your projects go live at once, without waiting for you. Rules (how Claude should behave, or things about you) still wait for you below. You can undo any change here with “Undo”.",
+  "c_empty": "Nothing changed by itself this week.",
+  "c_new": "New note",
+  "c_changed": "Changed",
+  "c_on": "on {d}",
+  "c_changed_again": "It changed again since; reload the page before you undo it.",
+  "c_select": "Select #{n} to undo it with others",
+  "undo_sel": "Undo selected ({n})",
+  "reverted_toast": "Undone: {n}. The text it had is in the trash for 30 days, and later changes to it wait for your OK.",
+  "show_change": "Show the change",
+  "hide_change": "Hide the change",
+  "c_no_diff": "No earlier copy to compare; read the whole text."
 }
 }
 </script>
@@ -738,7 +772,7 @@ async function decide(key, fn, onErr) {
   finally { waitKey = ""; setBusy(false); }
 }
 let busy = false;
-function setBusy(b) { busy = b; document.body.setAttribute("aria-busy", b ? "true" : "false"); updateBar(); if (waiting.group_max) updateWBar(); }
+function setBusy(b) { busy = b; document.body.setAttribute("aria-busy", b ? "true" : "false"); updateBar(); if (waiting.group_max) updateWBar(); updateCBar(); }
 
 const opName = (op) => tOr("op_" + op, op);
 const typeName = (ty) => (ty ? tOr("type_" + ty, ty) : t("type_none"));
@@ -980,8 +1014,79 @@ async function loadMemories() {
   fillSelect($("f-type"), t("all_types"), data.types.map((ty) => [ty, typeName(ty)]));
   fillSelect($("f-proj"), t("all_projects"), data.projects.map((p) => [p, scopeName(p)]));
   renderMemories();
+  loadChanges();
   loadWaiting();
   loadTrash();
+}
+
+/* B26: facts and links about the owner's projects go live at once; this list shows the ones that changed by
+   themselves in the last 7 days, each with Undo (one short dialog, also for "Undo selected"). Rules still wait below. */
+let changes = { items: [] };
+const cPicked = new Set();
+const undoable = (c) => c.n && !c.undone && !c.changed_again;
+
+function updateCBar() {
+  const sel = changes.items.filter((c) => cPicked.has(c.id));
+  $("c-bar").hidden = changes.items.filter(undoable).length < 2;
+  $("c-undo-sel").textContent = t("undo_sel", { n: sel.length });
+  $("c-undo-sel").disabled = busy || !sel.length || sel.length > 10;
+}
+
+$("c-undo-sel").addEventListener("click", async () => {
+  const sel = changes.items.filter((c) => cPicked.has(c.id) && undoable(c));
+  if (!sel.length) return;
+  const out = await decide("wait_undo",
+    () => api("POST", "/api/changes/undo", { items: sel.map((c) => ({ id: c.id, base: c.sha })) }));
+  if (out) { cPicked.clear(); toast(t("reverted_toast", { n: out.undone.length })); loadMemories(); }
+});
+
+async function loadChanges() {
+  let data;
+  try { data = await api("GET", "/api/changes"); } catch (e) { return; }
+  changes = data;
+  const ids = new Set(data.items.filter(undoable).map((c) => c.id));
+  for (const id of [...cPicked]) if (!ids.has(id)) cPicked.delete(id);
+  const box = clear($("changes"));
+  $("c-box").hidden = data.ledger !== "ok" && data.ledger !== "fallback";
+  updateCBar();
+  if (!data.items.length) { box.append(h("p", { class: "help" }, t("c_empty"))); return; }
+  for (const c of data.items) {
+    const pick = undoable(c) ? h("input", { type: "checkbox", "data-id": c.id, checked: cPicked.has(c.id),
+                                            "aria-label": t("c_select", { n: c.n }) }) : null;
+    if (pick) pick.addEventListener("change", () => {
+      if (pick.checked) cPicked.add(c.id); else cPicked.delete(c.id);
+      updateCBar();
+    });
+    const fold = h("div", {});
+    const show = h("button", { type: "button", "aria-expanded": "false" }, t(c.kind === "new" ? "show_full" : "show_change"));
+    show.addEventListener("click", () => {
+      const open = show.getAttribute("aria-expanded") === "true";
+      clear(fold);
+      if (!open) fold.append(c.diff ? h("pre", { class: "body", dir: "ltr" }, c.diff)
+        : [c.kind === "changed" ? h("p", { class: "help" }, t("c_no_diff")) : null, h("pre", { class: "body", dir: "auto" }, c.text)]);
+      show.setAttribute("aria-expanded", open ? "false" : "true");
+      show.textContent = open ? t(c.kind === "new" ? "show_full" : "show_change") : t(c.kind === "new" ? "hide_full" : "hide_change");
+    });
+    const undo = undoable(c) ? h("button", { type: "button" }, t("undo_btn")) : null;
+    if (undo) undo.addEventListener("click", () => undoChange(c));
+    box.append(h("article", { class: "card" },
+      h("div", { class: "tags" },
+        pick,
+        h("span", { class: "note-name" }, c.n ? ["#", String(c.n), " "] : null, ltr(c.name)),
+        h("span", { class: "tag" }, c.project === "global" ? t("scope_global") : ltr(c.project)),
+        h("span", { class: "tag" }, c.kind === "new" ? t("c_new") : t("c_changed")),
+        h("span", { class: "age" }, tn("c_on", { d: ltr(c.date) })),
+        c.undone ? h("span", { class: "tag" }, t("undone_tag")) : null),
+      c.changed_again && !c.undone ? h("p", { class: "help" }, t("c_changed_again")) : null,
+      h("div", { class: "actions" }, undo, show),
+      fold));
+  }
+}
+
+async function undoChange(c) {
+  const out = await decide("wait_undo",
+    () => api("POST", "/api/changes/undo", { items: [{ id: c.id, base: c.sha }] }));
+  if (out) { toast(t("reverted_toast", { n: out.undone.length })); loadMemories(); }
 }
 
 /* B24: approving waiting notes in groups. The server sizes each note with the dialog's own code (`group`, an upper

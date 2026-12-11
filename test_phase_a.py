@@ -9,6 +9,12 @@ from test_mind import mem, tmpdir, use_config, auto_memory_env, SLUG
 from test_mindex import FakeEmbedder, Base as IndexBase
 
 
+def everything_waits(state):
+    """B26: the B6c behaviour exactly (every type waits), for tests that edit a project note and expect it held."""
+    import mapproved
+    mapproved.set_policy(mapproved.TYPES, by="test", state_dir=state)
+
+
 class Down:
     name = "fake"
     def embed(self, texts, kind): raise OSError("ollama down")
@@ -1368,6 +1374,7 @@ class TestMissLog(StateBase):
 
     def test_a_held_pointer_logs_held_and_a_later_read_is_not_logged_again(self):
         mversion.migrate(self.cfg)  # the approval baseline
+        everything_waits(self.state)  # B26: this test needs the project note it edits to wait
         self.note.write_bytes((self.note.read_text(encoding="utf-8") + "Claude added this line by itself\n").encode())
         mindex.update(self.cfg, self.db, self.e)
         self.assertIn("[waiting for approval] hygrolog-probe-layout", self.hook(PROBES + " zebrasecret", sid="h1"))
@@ -1385,6 +1392,7 @@ class TestMissLog(StateBase):
 
     def test_no_prompt_or_command_text_is_stored(self):
         mversion.migrate(self.cfg)
+        everything_waits(self.state)  # B26: this test needs the project note it edits to wait
         self.note.write_bytes((self.note.read_text(encoding="utf-8") + "edited outside\n").encode())
         mindex.update(self.cfg, self.db, self.e)
         self.hook(PROBES + " zebrasecret", sid="t1")
@@ -1485,6 +1493,7 @@ class TestMissLog(StateBase):
 
     def test_a_forged_row_for_the_live_session_never_costs_the_recall_block(self):  # review R3 I-R3-1 (4)
         mversion.migrate(self.cfg)
+        everything_waits(self.state)  # B26: this test needs the project note it edits to wait
         self.note.write_bytes((self.note.read_text(encoding="utf-8") + "edited outside\n").encode())
         mindex.update(self.cfg, self.db, self.e)
         clean = self.hook(PROBES, sid="n2")
@@ -1600,6 +1609,7 @@ class TestMissReplay(StateBase):
 
     def test_a_held_note_replays_as_a_pointer_and_approval_fixes_it(self):
         mversion.migrate(self.cfg)
+        everything_waits(self.state)  # B26: this test needs the project note it edits to wait
         self.note.write_bytes((self.note.read_text(encoding="utf-8") + "edited outside\n").encode())
         mindex.update(self.cfg, self.db, self.e)
         self.session("s3", [(30, PROBES)])
@@ -2082,7 +2092,7 @@ class TestFifoSweep(unittest.TestCase):
         self.run_py(m, "migrate")
         (self.mem / "outside-note.md").write_bytes(  # written after the baseline: it waits for approval
             b"---\nname: outside-note\ndescription: The office hygrolog probes report to the hub: 5 of 23\nmetadata:\n"
-            b"  type: project\n---\n\nHow many office hygrolog probes report to the hub.\n")
+            b"  type: feedback\n---\n\nHow many office hygrolog probes report to the hub.\n")  # B26: a rule waits
         self.run_py(m, "index")  # before the setup script's keyword-gate calibration, which covers indexed notes
         self.run_py("-c", _SWEEP_SETUP, self.here, str(self.sb))
         self.note = str(self.mem / "hygrolog-probe-layout.md")

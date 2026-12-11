@@ -72,8 +72,9 @@ def rules(cfg, project=None):
                 skipped.append(f"{f.stem} (reads like a prompt injection)")
                 continue
             line = f"- {name}: {desc}" if desc else f"- {name}"
-            if approval.tag(f):
-                line += f" ({mapproved.TAG})"
+            tag = approval.tag(f)
+            if tag:
+                line += f" ({tag})"
             kind = mind.secret_kind(line)
             if kind:
                 raise Refused(f"{f.stem} looks like it holds a secret ({kind}); nothing exported. "

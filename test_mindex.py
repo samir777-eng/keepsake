@@ -1075,7 +1075,7 @@ class TestSupersede(Base):
         mindex.calibrate(self.cfg, self.db, e, ["write a haiku about autumn leaves", "tell me a joke about cats",
                                                 "what is the capital of australia", "refactor this loop please"] * 5)
         seen_full = 0
-        with mock.patch.object(mapproved.View, "tag", lambda self, p: True), \
+        with mock.patch.object(mapproved.View, "tag", lambda self, p: mapproved.TAG), \
                 mock.patch.object(mind, "VERIFY_BUDGET", 1.0):
             for i, extra in enumerate(range(0, 200, 4)):  # walk the description length across the boundary
                 text = p.read_text(encoding="utf-8")

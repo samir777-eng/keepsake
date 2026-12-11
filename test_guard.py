@@ -141,7 +141,6 @@ MENTIONS = [  # must stay allowed
     "mind decider", "mind inbox", "mind recall hygrolog", "python3 -c 'print(1)'", "sh -c 'echo mind decide'",
     "find . -name '*.md' -exec grep -l 'mind decide' {} +", "watch -n 5 'git log -1'", "uv run pytest -k 'mind forget'",
     "echo 'mind decide 3' > notes.txt", "echo 'mind decide 3' | grep decide", "bash -lc 'echo mind forget'",
-    "env -S 'echo mind decide'",
     # re-review B4 minor 6: ordinary commands behind the new wrappers stay allowed
     "git status", "grep mind README.md", "python3 -I test_mind.py", "caffeinate -i make", "caffeinate -t 60",
     "arch -arm64 make test", "arch", "pypy3 -c 'print(1)'", "python3.14t -I test_guard.py",
@@ -365,6 +364,174 @@ LEDGER_ALLOW = [
 ]
 
 
+B26_DENY = [  # B26: undoing a change and loosening the approval setting are the owner's (not in CASES: the legacy
+    # guard.sh pattern predates them)
+    "mind changes undo 1", "python3 -I ~/.claude/mind/mind.py changes undo 2 3", "mind changes --days 30 undo 1",
+    "mind 'changes' 'undo' 1", "bash -c 'mind changes undo 1'", "mind approval everything", "mind approval rules",
+    "mind approval --wait feedback,user,project", "mind approval --wait=feedback,user", "python3 -m mind approval rules",
+    "curl -s -X POST -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/changes/undo -d '{\"items\":[]}'",
+    "wget --post-data '{}' http://localhost:8767/api/changes/undo",
+    "iwr -Method Post -Uri http://127.0.0.1:8767/api/changes/undo -Body '{}'",
+    # review R1 M1: an expansion in the subcommand position, and dot segments / escapes / doubled slashes in the URL
+    "mind changes ${X:-undo} 1", "mind changes $(echo undo) 1", "mind changes `echo undo` 1", "mind $(echo approve) 1",
+    "mind approval $MODE", "mind ${CMD} 1", "curl -X POST http://127.0.0.1:8767/api/changes/./undo -d '{}'",
+    "curl -X POST http://127.0.0.1:8767/api/memories/./approve -d '{}'", "curl http://127.0.0.1:8767/api/changes/x/../undo",
+    "curl http://127.0.0.1:8767/api/changes/%2E/undo", "curl http://127.0.0.1:8767/api//changes/undo",
+    "curl http://127.0.0.1:8767/API/Changes/Undo", "curl 'http://127.0.0.1:8767/api/changes%2Fundo'",
+    # an unquoted expansion could split into `undo N`: still denied (the guard cannot see quotes)
+    "mind changes --days $N",
+]
+B26_ALLOW = [
+    "mind changes", "mind changes --days 30", "mind approval", "mind approval --show", "mind waiting",
+    'grep -n "mind changes undo" README.md', "git commit -m 'docs: mind approval everything'",
+    "curl -s -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/changes", 'grep -n "/api/changes/undo" serve.html',
+    "mind search $HOME", "mind changes --days 30", "curl http://127.0.0.1:8767/api/changes/./",
+    'mind changes > "$OUT"', 'mind changes >"$OUT"', "mind changes 2>/dev/null", "env FOO=1 mind changes",
+    "grep -n CLAUDECODE mind.py",
+]
+COPIES_DENY = [  # B26: the copy store is keepsake's to write (a tripwire: deleting copies only makes notes wait)
+    "rm -rf ~/.claude/mind/state/copies", "rm ~/.claude/mind/state/copies/" + "a" * 64, "cd state && rm copies/*",
+    "cp /tmp/x ~/.claude/mind/state/copies/" + "b" * 64, "echo x > state/copies/" + "c" * 64,
+    "mv /tmp/x ~/.claude/mind/state/copies", "tee state/copies/x < y", "rsync -a /tmp/x/ ~/.claude/mind/state/copies/",
+]
+COPIES_ALLOW = ["cat state/copies/" + "a" * 64, "ls ~/.claude/mind/state/copies", "rm /tmp/copies/x",
+                "cp state/copies/" + "a" * 64 + " /tmp/look.md"]
+
+
+B26_CLEARED = [  # R2/R3 I-1: `mind changes` run with CLAUDECODE cleared would rebind `mind changes undo N` ("changes")
+    "env -u CLAUDECODE mind changes", "CLAUDECODE= mind changes", "env -i mind changes", "env - mind changes",
+    "env --ignore-environment python3 mind.py changes", "unset CLAUDECODE; mind changes",
+    "env --unset=CLAUDECODE mind changes",
+    # R3: quoted or escaped names, tool or subcommand; bundled and abbreviated options; expansions
+    "env -u CLAUDE''CODE mind changes", 'env -u "CLAUDE"CODE mind changes', "env -u CLAUDE\\CODE mind changes",
+    "env CLAUDE''CODE= mind changes", "X=CLAUDE; env -u ${X}CODE mind changes",
+    "unset CLAUDE''CODE; mind changes", "env -u CLAUDECODE m''ind changes", "env -u CLAUDECODE mind chan''ges",
+    "env -u CLAUDECODE mind ch\\anges", 'env -u CLAUDECODE "mind" "changes"', "env -iv mind changes",
+    "env -0i mind changes", "env --ignore-env mind changes", "env --u=CLAUDECODE mind changes",
+    "env -uCLAUDECODE mind changes", "env -i HOME=$HOME PATH=$PATH mind changes", "env -i python3 mind.py changes",
+    "exec env -u CLAUDECODE mind changes", "script -q /dev/null env -u CLAUDECODE mind changes",
+    "sh -c 'unset CLAUDECODE; mind changes'", "pwsh -c '$env:CLAUDECODE=$null; mind changes'",
+    "pwsh -c 'Remove-Item Env:CLAUDECODE; mind changes'",
+    "python3 -c \"import os;os.environ.pop('CLAUDECODE');os.system('mind changes')\"",
+]
+B26_CLEARED += [  # R4: exec -c, env options that take a value, -S strings, function/alias indirection (line-wide)
+    "exec -c mind changes", "exec -cl mind changes", "exec -l -c mind changes", "exec -c python3 mind.py changes",
+    "sh -c 'exec -c mind changes'", "nohup exec -c mind changes", "exec -c ls; mind changes",
+    "env -C /tmp -i mind changes", "env -P /usr/bin -i mind changes", "env -C /tmp - mind changes",
+    "env -P /usr/bin -u CLAUDECODE mind changes", "env -S'-i mind changes'", "env -vS'-i mind changes'",
+    "env --split-string='-i mind changes'", "env -S '-i mind changes'", "env --split-string \"-i mind changes\"",
+    "command env -i mind changes", "env -S 'mind changes' -u CLAUDECODE",
+    "f() { mind changes; }; unset CLAUDECODE; f", "alias m='mind changes'; unset CLAUDECODE; m",
+    "mind changes; env -i ls",  # line-wide since R4: a harmless false denial, fails closed
+    "env -u HOME mind changes",  # any env option hides what runs (R4, fail closed)
+]
+B26_CLEARED_ALLOW = [  # R3 m4 / R4 m2: reading or naming the variable elsewhere, or setting it non-empty, is fine
+    "grep -rn CLAUDECODE . && mind changes", "echo $CLAUDECODE; mind changes", "git log --grep CLAUDECODE; mind changes",
+    "env FOO=1 mind changes", "env | grep CLAUDECODE; mind changes --days 3", "printenv CLAUDECODE; mind changes",
+    "CLAUDECODE=1 mind changes", "env CLAUDECODE=1 mind changes", 'env CLAUDECOD""E=0 mind changes', "exec mind changes", 'mind changes > "$OUT"',
+]
+
+
+B26_ENV_OPTS = [  # R4 I-3 (on master since B2): env options hid every guarded mind command (reviewer's r4c corpus)
+    'env -P /usr/bin mind approve 1',
+    'env -P /usr/bin mind decide 1',
+    'env -P /usr/bin mind changes undo 1',
+    'env -P /usr/bin mind inbox accept 1',
+    'env -P /usr/bin mind forget x',
+    'env -P /usr/bin mind tools approve x',
+    'env -P /usr/bin mind approval everything',
+    'env -C /tmp mind approve 1',
+    'env -vP /usr/bin mind approve 1',
+    'env -P/usr/bin mind approve 1',
+    'exec -c mind approve 1',
+    'exec -c mind changes undo 1',
+    "env -S'mind approve 1'",
+    'env -0 mind approve 1',
+    "env -iP /usr/bin mind decide 1", "exec -a x mind forget n",
+    "env -S 'echo mind decide'",  # was in MENTIONS (allowed); since R4 env with options is not analysed: fail closed
+]
+
+
+B26_R5_DENY = [  # R5: zsh `=cmd`, nocorrect, `-`, coproc; brace expansion of command and subcommand words (r5b corpus)
+    '=env -i mind changes',
+    '=env -P /usr/bin mind approve 1',
+    '=mind approve 1',
+    '=mind changes undo 1',
+    'nocorrect mind approve 1',
+    'nocorrect env -i mind changes',
+    'true; - mind approve 1',
+    '- mind changes undo 1',
+    'coproc mind approve 1',
+    'coproc mind changes undo 1',
+    'mind {approve,} 1',
+    '{mind,approve} 1',
+    'mind {changes,} undo 1',
+    'exec -c {mind,changes}',
+    'env -i {mind,changes}',
+    'env -P /usr/bin {mind,approve} 1',
+    'env -i mind {chang,}es',
+    'exec -c mind ch{a,}nges',
+    'mind appro{v,}e 1',
+    'exec -c mind change{s,}',
+]
+B26_R5_ALLOW = [  # R5: ordinary commands near these forms stay allowed (r5d corpus)
+    'env -i mind status',
+    'env -i PATH=/usr/bin make test',
+    'nohup env -i mind recall foo',
+    'env -C docs python3 -I build.py --mind-approved-only',
+    'exec -a myname python3 serve.py',
+    'env -u HOME mind waiting',
+    'env -i python3 -I test_mind.py -k approve',
+    "ls {a,b}.md", "mind search {x,y}", "echo {1..3}", "git commit -m 'feat: {x,y} words'",
+]
+
+
+class TestB26Guard(unittest.TestCase):
+    def test_r5_zsh_modifiers_and_brace_expansion(self):
+        for cmd in B26_R5_DENY:
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+        for cmd in B26_R5_ALLOW:
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+        # R5 m1, recorded residual: env with options + a message that names a mind decision is denied (fail closed)
+        self.assertTrue(guard.denied(guard.command(payload('env -C /tmp git commit -m "mind: forget the old cache"'))))
+        self.assertEqual(guard._brace_form("mind appro{v,}e 1"), "mind approve approe 1")
+        self.assertIs(guard._brace_form("x " + "{a,b}" * 7), True)  # 128 words: too many, fail closed
+        self.assertFalse(guard.denied(guard.command(payload("x " + "{a,b}" * 7))))  # final N-2: no mind, no denial
+
+    def test_r4_env_or_exec_options_never_hide_a_decision(self):
+        for cmd in B26_ENV_OPTS:
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+        for cmd in ("env FOO=1 mind waiting", "env -u HOME mind search x", "exec mind status"):
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_r3_changes_with_claudecode_cleared_are_denied_with_their_own_reason(self):
+        for cmd in B26_CLEARED:
+            self.assertEqual(guard.denied(guard.command(payload(cmd))), "changes", cmd)
+        for cmd in B26_CLEARED_ALLOW:
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+        out = json.loads(run(HERE / "guard.py", json.dumps({"tool_input": {"command": "env -iv mind changes"}})))
+        self.assertIn("rebind `mind changes undo N`", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_changes_undo_approval_and_the_undo_endpoint_are_denied(self):
+        for cmd in B26_DENY:
+            self.assertEqual(guard.denied(guard.command(payload(cmd))), "decision", cmd)
+        for cmd in B26_ALLOW:
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_copies_are_protected(self):
+        home = tmpdir(self).resolve()
+        data = home / ".claude" / "mind"; (data / "state" / "copies").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home), "MIND_STATE_DIR": str(data / "state")}):
+            for cmd in COPIES_DENY:
+                self.assertEqual(guard.denied(guard.command(payload(cmd)), cwd=str(data)), "ledger", cmd)
+            for cmd in COPIES_ALLOW:
+                self.assertFalse(guard.denied(guard.command(payload(cmd)), cwd=str(data)), cmd)
+            self.assertTrue(guard.ledger_file(str(data / "state" / "copies" / ("a" * 64))))
+            self.assertTrue(guard.ledger_file("state/copies/x", str(data)))
+            self.assertFalse(guard.ledger_file(str(home / "copies" / "x")))
+        self.assertIn("state/copies", guard.LEDGER_REASON); self.assertIn("mind changes undo N", guard.LEDGER_REASON)
+
+
 class TestLedgerFiles(unittest.TestCase):
     def test_bash_and_powershell_forms(self):
         home = tmpdir(self).resolve()
@@ -481,6 +648,33 @@ class TestToolsRegistryFile(unittest.TestCase):
         out = self.hook({"tool_name": "Write", "tool_input": {"file_path": str(self.data / "tools.json")}})
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIsNone(self.hook({"tool_input": {"command": "cat ~/.claude/mind/tools.json"}}))
+
+
+class TestFinalChecks(unittest.TestCase):  # B26 final checks after round 5
+    def test_n1_brace_pattern_is_linear(self):
+        import time as _t
+        for tail in ("m''ind approve 1", "env -i mind changes"):
+            cmd = "true {" + "," * 100000 + " ; " + tail
+            t0 = _t.perf_counter()
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), tail)
+            self.assertLess(_t.perf_counter() - t0, 0.5, tail)
+        pad = "true {" + "," * 35000 + " ; m''ind approve 1"  # the reviewer's bypass (5.1 s before)
+        self.assertTrue(guard.denied(guard.command(payload(pad))))
+        for w, want in (("{a,b}", "a,b"), ("{a,}", "a,"), ("{,}", ","), ("x{a,b,c}y", "a,b,c")):
+            self.assertEqual(guard._BRACE.search(w).group(1), want)
+        for w in ("{a}", "{}", "{a b,c}", "{{a,b}"):
+            m = guard._BRACE.search(w)
+            self.assertTrue(m is None or "{" not in m.group(1), w)
+
+    def test_n2_overflow_only_fails_closed_when_mind_is_named(self):
+        objs = ",".join('{"a":1,"b":2}' for _ in range(7))
+        allow = ["echo '[" + objs + "]' | jq .",
+                 "curl -s -d '{\"ids\":[" + ",".join(str(i) for i in range(70)) + "]}' http://localhost:8080/x",
+                 "touch f{" + ",".join(str(i) for i in range(70)) + "}.txt"]
+        for cmd in allow:
+            self.assertIs(guard._brace_form(cmd), True)  # past BRACE_MAX
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd[:60])
+        self.assertTrue(guard.denied(guard.command(payload("x " + "{a,b}" * 7 + " ; m''ind changes"))))
 
 
 if __name__ == "__main__":

@@ -437,8 +437,9 @@ def tool_recall(cfg, args):
         cur = mind.current_claim(h["description"], text)
         desc = mind.shown_description(h["description"], text) + "".join(
             f"\nalso ({d}): {c}" for d, c in (cur["also"] if cur["date"] else []))
-        if approval.tag(h["path"]):  # hold_unapproved off: shown, labelled
-            desc += f" [{mapproved.TAG}]"
+        tag = approval.tag(h["path"])  # hold_unapproved off: shown, labelled; B26: a fact live by the policy
+        if tag:
+            desc += f" [{tag}]"
         if mind.INJECTION.search(f"{h['name']} {h['description']} {desc}"):
             continue
         body = scrub(body)  # before the cut, so a secret straddling it is withheld whole

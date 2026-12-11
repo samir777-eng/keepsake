@@ -98,6 +98,11 @@ class MindServer(ThreadingHTTPServer):
             return None
         return lambda info: self.confirm([{"id": info.get("name", ""), "claim": info.get("diff") or info.get("description", "")}], verb)
 
+    def undo_confirm(self):  # B26: one stub call for the Undo of one change or a group
+        if not self.confirm:
+            return None
+        return lambda info: self.confirm([{"id": p, "claim": info["text"]} for p in info["paths"]], "undo_change")
+
     def group_confirm(self):  # B24: one stub call for the whole group
         if not self.confirm:
             return None
@@ -319,7 +324,7 @@ def api_waiting(srv, q):
         text = data.decode("utf-8", "replace")
         diff = old = None
         if x["kind"] == "changed":
-            old = mapproved.previous_text(cfg, f, v.ledger.notes.get(mapproved.key(f)))
+            old = mapproved.previous_text(cfg, f, v.ledger.notes.get(mapproved.key(f)), state_dir=srv.state_dir)
             if old is not None:
                 rows = list(difflib.unified_diff(old.splitlines(), text.splitlines(), "approved", "now", n=1, lineterm=""))
                 diff = "\n".join(rows[2:202]) + ("\n…" if len(rows) > 202 else "")
@@ -359,6 +364,77 @@ def api_approve_batch(srv, b):
     done = mcapture.approve_batch(srv.cfg, paths, bases=bases, confirm=srv.group_confirm(), state_dir=srv.state_dir,
                                   lock_timeout=1)
     return {"approved": [{"id": note_id(p), "name": p.stem} for p in done]}
+
+
+CHANGE_ID = re.compile(r"c-[0-9a-f]{8}")
+CHANGE_DAYS = 7
+
+
+def _change_diff(cfg, f, c, state_dir):
+    """The change itself: the earlier version against the version the policy accepted (both from the sha-verified
+    copy store, the earlier one else from the backup git). None when either is gone."""
+    import difflib
+    new = mapproved.get_copy(c["sha"], state_dir)
+    old = mapproved.get_copy(c["prev"], state_dir) if c.get("prev") else None
+    if old is None and c.get("prev"):
+        old = mapproved.previous_bytes(cfg, f, c["prev"])
+    if new is None or old is None:
+        return None
+    rows = list(difflib.unified_diff(old.decode("utf-8", "replace").splitlines(),
+                                     new.decode("utf-8", "replace").splitlines(), "before", "after", n=1, lineterm=""))
+    return "\n".join(rows[2:202]) + ("\n…" if len(rows) > 202 else "")
+
+
+def api_changes(srv, q):
+    """B26: the fact/link notes the approval policy let go live in the last CHANGE_DAYS days, one row per note
+    (mapproved.changes_rows), with the change's diff, the note's text and the sha its Undo must match. Records first
+    (record_policy), so a note written a moment ago is listed."""
+    cfg = srv.cfg
+    try:
+        mapproved.record_policy(cfg, srv.state_dir)
+    except Exception as err:
+        mstate.log_error("approval record", err, srv.state_dir)
+    led = mapproved.load(srv.state_dir)
+    files = {mapproved.key(f): f for f in mind.memory_files(cfg)}
+    items = []
+    for c in mapproved.changes_rows(cfg, CHANGE_DAYS, ledger=led):
+        f = files.get(c["path"])  # review R1 M3: only a current memory note is read, never a path from the ledger
+        data = None
+        if f is not None and mcapture.is_memory_note(cfg, f) and not f.is_symlink():
+            try:
+                data = mstate.read_bytes(f)
+            except OSError:
+                data = None
+        text = data.decode("utf-8", "replace") if data is not None else ""
+        fm = mind.frontmatter_all(text)
+        name = f.stem if f is not None else mstate.held_name(c["path"])
+        f = f if f is not None else Path(c["path"])
+        items.append({"id": c["id"], "n": c["n"], "note": note_id(f), "name": name,
+                      "title": _unq(fm.get("name")) or f.stem, "project": _project(cfg, f), "kind": c["kind"],
+                      "type": c["type"], "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(c["ts"])),
+                      "sha": c["sha"], "undone": c.get("undone") is not None,
+                      "changed_again": data is None or mapproved.digest(data) != c["sha"],
+                      "diff": _change_diff(cfg, f, c, srv.state_dir) if c["kind"] == "changed" and data is not None
+                      else None, "text": text})
+    return {"items": items, "days": CHANGE_DAYS, "ledger": led.status,
+            "policy": mapproved.policy_name(led.wait_for()) if led.status in ("ok", "fallback") else None}
+
+
+def api_changes_undo(srv, b):
+    """B26: undo 1 to 10 changes after ONE short dialog; body {"items": [{"id": "c-…", "base": sha256}, ...]}."""
+    items = b.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= mcapture.BATCH_MAX:
+        raise ValueError(f"'items' must list 1 to {mcapture.BATCH_MAX} changes")
+    if not all(isinstance(x, dict) for x in items):
+        raise ValueError("each item must be an object with 'id' and 'base'")
+    pairs = []
+    for x in items:
+        cid, base = _str(x, "id", 12), _str(x, "base", 64)
+        if not CHANGE_ID.fullmatch(cid) or not re.fullmatch(r"[0-9a-f]{64}", base):
+            raise ValueError("bad change id or base")
+        pairs.append((cid, base))
+    done = mcapture.undo_changes(srv.cfg, pairs, confirm=srv.undo_confirm(), state_dir=srv.state_dir, lock_timeout=1)
+    return {"undone": [{"name": p.stem} for p in done]}
 
 
 def api_mute(srv, b):
@@ -614,12 +690,12 @@ def api_resume(srv, b):
 
 GET_ROUTES = {"/api/inbox": api_inbox, "/api/decisions": api_decisions, "/api/memories": api_memories,
               "/api/memories/search": api_search, "/api/memories/body": api_body, "/api/trash": api_trash,
-              "/api/activity": api_activity, "/api/waiting": api_waiting}
+              "/api/activity": api_activity, "/api/waiting": api_waiting, "/api/changes": api_changes}
 POST_ROUTES = {"/api/inbox/accept": api_accept, "/api/inbox/reject": api_reject, "/api/inbox/scope": api_scope,
                "/api/undo": api_undo, "/api/memories/edit": api_edit, "/api/memories/mute": api_mute,
                "/api/memories/forget": api_forget, "/api/trash/restore": api_restore, "/api/pause": api_pause,
                "/api/resume": api_resume, "/api/memories/approve": api_approve,
-               "/api/memories/approve-batch": api_approve_batch}
+               "/api/memories/approve-batch": api_approve_batch, "/api/changes/undo": api_changes_undo}
 
 
 # ------------------------------------------------------------------ HTTP

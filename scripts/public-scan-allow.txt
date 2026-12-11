@@ -99,3 +99,7 @@ b3880aac51abdea4 test_serve.py secret  # a test request with token=False, no sec
 9767136a924ae88d test_mgraph_extract.py secret  # fake credentials in a URL import specifier, the test checks they are stripped (near line 272 when reviewed)
 91034cb10ee60477 THREAT-MODEL.md notes:148b2eac  # keepsake's own public privacy sentence (published since 2026-11-25), quoted back in a note (near line 90 when reviewed)
 72213c6bf26dab1e .github/workflows/installers.yml secret  # an action pinned by its public commit SHA (near line 160 when reviewed)
+86462edb0d64c341 THREAT-MODEL.md notes:bb3d176a  # keepsake's own threat-model wording, quoted back by a project note about keepsake (near line 205 when reviewed)
+baf5daecd40e9b26 mcp_server.py notes:269eeebd  # keepsake's own MCP server instructions, quoted back by a project note about keepsake (near line 58 when reviewed)
+baf5daecd40e9b26 mcp_server.py notes:7923b2d3  # keepsake's own MCP server instructions, quoted back by a project note about keepsake (near line 58 when reviewed)
+e25616a7b2863352 mind.py notes:1a8d27d2  # keepsake's own `mind waiting` docstring, quoted back by a project note about keepsake (near line 2809 when reviewed)

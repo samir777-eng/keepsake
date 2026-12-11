@@ -49,9 +49,9 @@ def command(raw):
 # command built at run time (x=decide; mind $x) or written to a script file is not seen.
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "(", ")", "{", "}", "`", "$(", "\n"}
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "builtin", "nohup", "unbuffer", "noglob",
-            "chronic"}
+            "chronic", "nocorrect", "-", "coproc"}  # B26 R5: zsh precommand modifiers, coproc
 ARG_OPTS = {  # prefix commands: options that take a value (skipped with it); options are skipped, then the command
-    "env": {"-u", "--unset", "-C", "--chdir"}, "sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-r", "-t"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-P"}, "sudo": {"-u", "-g", "-C", "-h", "-p", "-U", "-r", "-t"},
     "doas": {"-u", "-C"}, "xargs": {"-n", "-I", "-i", "-P", "-L", "-l", "-d", "-a", "-E", "-e", "-s", "-J", "-R"},
     "nice": {"-n"}, "timeout": {"-s", "-k", "--signal", "--kill-after"}, "stdbuf": {"-i", "-o", "-e"},
     "ionice": {"-c", "-n", "-p"}, "exec": {"-a"}, "command": set(), "time": {"-o", "-f"},
@@ -72,6 +72,7 @@ POSIX_C = re.compile(r"-[A-Za-z]*c[A-Za-z]*")  # -c, -lc, -ec, -xc, -ic …
 
 
 def _base(word):
+    word = word[1:] if word.startswith("=") and len(word) > 1 else word  # B26 R5: zsh `=cmd` is cmd's full path
     b = re.split(r"[/\\]", word)[-1].lower()
     return b[:-4] if b.endswith((".exe", ".cmd", ".bat", ".ps1")) else b  # mind.cmd is the plugin's Windows shim
 
@@ -95,8 +96,22 @@ def _segments(words):
 
 
 HTTP_TOOLS = {"curl", "wget", "http", "https", "xh", "invoke-webrequest", "invoke-restmethod", "iwr", "irm"}
-APPROVE_ENDPOINT = "/api/memories/approve"
+APPROVE_ENDPOINT = ("/api/memories/approve", "/api/changes/undo")  # B26: the review page's Undo of a change too
 TOOLS = ("mind", "minstall")  # minstall: the installer steps (review B4c I1)
+
+
+def _url_path(w):
+    """B26 R1 M1: a word as the server would see its path: %-escapes decoded, doubled slashes and `.`/`..` segments
+    resolved (curl does that itself), lower case, so /api/changes/./undo or /api//memories/approve still match."""
+    import urllib.parse
+    w = urllib.parse.unquote(urllib.parse.unquote(w)).replace("\\", "/").lower()
+    w = re.sub(r"(?<!:)/{2,}", "/", w)
+    prev = None
+    while prev != w:
+        prev = w
+        w = re.sub(r"/\.(?=/|$|[?#])", "", w)
+        w = re.sub(r"/[^/?#]+/\.\.(?=/|$|[?#])", "", w)
+    return w
 
 
 def _tool(word):
@@ -153,11 +168,39 @@ def _decision(args, tool="mind"):
     if words[0] in ("forget", "decide", "approve", "rebaseline") or (words[0] == "inbox" and len(words) > 1 and words[1] in ("accept", "reject")) \
             or (words[0] == "tools" and len(words) > 1 and words[1] == "approve"):  # B13: an in-house tool for every session
         return "decision"
+    if words[0] == "changes" and "undo" in words[1:]:  # B26: undoing a change the approval policy accepted
+        return "decision"
+    if _expands(words[0]) or (words[0] in ("changes", "approval") and any(_expands(a) for a in _no_redirects(args))):
+        return "decision"  # B26 R1 M1: `mind changes ${X:-undo} 1`, `mind $(echo approve) 1`: fail closed
+    if words[0] == "approval" and any(a not in ("approval", "--show") for a in args):  # B26: only showing is allowed
+        return "decision"
     if words[0] in ("config", "init") and any(_auto_memory_flag(a) for a in args):  # B21: the user's own choice
         return "automemory"
     if words[0] == "uninstall" or (words[0] == "init" and any(_adopt_flag(a) for a in args)):
         return "settings"
     return False
+
+
+def _no_redirects(args):
+    """The arguments without redirections (`> "$OUT"`, `2>err`): a redirect target is a file name, never an argument
+    (an unquoted one with spaces is an "ambiguous redirect" error, not more words)."""
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in REDIRECTS or re.fullmatch(r"\d?[<>]{1,2}[&|]?", a):
+            skip = True
+            continue
+        if re.match(r"\d?[<>]{1,2}", a):  # `>"$OUT"` written as one word
+            continue
+        out.append(a)
+    return out
+
+
+def _expands(w):
+    """A word the shell would still expand: a parameter, command or arithmetic substitution, or a backquote."""
+    return "$" in w or "`" in w
 
 
 def _auto_memory_flag(o):
@@ -171,7 +214,10 @@ def _auto_memory_flag(o):
 # <state>/schema.json are written by keepsake only. A command that removes, moves, truncates or writes onto one of them
 # is denied; reading them (cat, jq, cp FROM them) is not. Still a tripwire: `cd state && rm schema.json`, a script or
 # `python -c` that writes them are not seen.
-LEDGER_NAMES = ("approved.json", "approved.json.bak", "tools-approvals.jsonl")  # B13: the tools approval records (M4)
+LEDGER_NAMES = ("approved.json", "approved.json.bak", "tools-approvals.jsonl",  # B13: the tools approval records (M4)
+                "changes-shown.json")  # B26 R1 M5: the numbers `mind changes undo N` binds to
+COPIES = "copies"  # B26: state/copies/<sha256>, the exact bytes of every approved version (a tripwire: deleting them
+# only makes notes wait, so this is not the gate; the dialog is)
 WRITERS_ANY = {"rm", "unlink", "truncate", "shred", "tee", "mv", "ln", "rmdir", "del", "erase", "rd", "remove-item", "ri",
                "move-item", "mi", "rename-item", "rni", "set-content", "sc", "add-content", "ac", "out-file",
                "clear-content", "clc", "new-item", "ni", "sponge"}
@@ -210,7 +256,9 @@ def _in_state(p, follow=False):
         forms.append(os.path.realpath(p))
     fold = (lambda x: os.path.normcase(x).lower()) if sys.platform in ("darwin", "win32") else (lambda x: x)
     names = {fold(n) for n in LEDGER_NAMES + ("schema.json",)}  # macOS and Windows: STATE/Approved.json is the file
-    return any(fold(os.path.dirname(f)) == fold(state) and fold(os.path.basename(f)) in names for f in forms)
+    copies = fold(os.path.join(state, COPIES))  # B26: the copy store, any file in it and the folder itself
+    return any((fold(os.path.dirname(f)) == fold(state) and fold(os.path.basename(f)) in names)
+               or fold(os.path.dirname(f)) == copies or fold(f) == copies for f in forms)
 
 
 REGISTRY = "tools.json"  # B13: <data dir>/tools.json, written by `mind tools add|update|remove` only
@@ -248,6 +296,8 @@ def _ledger_path(w):
     try:
         if base in LEDGER_NAMES + ("schema.json",):
             return "ledger" if _in_state(_abs(w)) else False
+        if w.strip() and _in_state(_abs(w.rstrip("/"))):  # B26: a file in state/copies, or that folder
+            return "ledger"
         if base == REGISTRY:
             return "registry" if _in_data(_abs(w)) else False
     except (OSError, ValueError):
@@ -269,7 +319,8 @@ def _protected_dir(w):
     except (OSError, ValueError):
         return False
     fold = (lambda x: os.path.normcase(x).lower()) if sys.platform in ("darwin", "win32") else (lambda x: x)
-    for kind, d in (("ledger", _state_dir()), ("registry", _data_dir())):
+    st = _state_dir()
+    for kind, d in (("ledger", st), ("ledger", os.path.join(st, COPIES) if st else None), ("registry", _data_dir())):
         if d and fold(p) == fold(d):
             return kind
     return False
@@ -447,6 +498,31 @@ def registry_file(path, cwd=None):
     return _in_data(p, follow=True)
 
 
+_DECISION_TEXT = re.compile(r"\bmind(?:\.py|\.exe|\.cmd)?\b.*?\b(approve|decide|forget|rebaseline|accept|reject|undo|"
+                            r"approval|changes)\b", re.S)
+
+
+def _has_options(seg, j):
+    """Does the env/exec prefix starting at seg[j] carry any option word (before or among its NAME=VALUE words)?"""
+    while j < len(seg) and (seg[j].startswith("-") or ASSIGN.match(seg[j])):
+        if seg[j].startswith("-"):
+            return True
+        j += 1
+    return False
+
+
+def _mentions_decision(words):
+    """B26 R4 (fail closed): an env/exec whose options hide the command it runs: denied when its words mention a mind
+    decision subcommand or `mind … changes` anywhere (de-quoted, also inside an -S string)."""
+    m = _DECISION_TEXT.search(" ".join(words))
+    if not m:
+        return False
+    found = {x.group(1) for x in _DECISION_TEXT.finditer(" ".join(words))}
+    rest = " ".join(words)[m.start():]
+    return "changes" if found <= {"changes"} and not re.search(
+        r"\b(approve|decide|forget|rebaseline|accept|reject|undo|approval)\b", rest) else "decision"
+
+
 def _seg_denied(seg, prev, last, depth):
     """One simple command: strip what only wraps a command, follow the ones that carry a command (env -S, bash -c,
     eval, find -exec, watch, script -c, `… | sh`), then look for a mind decision."""
@@ -458,6 +534,10 @@ def _seg_denied(seg, prev, last, depth):
     i = 0
     while i < len(seg):
         w, b = seg[i], _base(seg[i])
+        if b in ("env", "exec") and _has_options(seg, i + 1):
+            hit = _mentions_decision(seg[i:])  # B26 R4: options can hide what runs (-P DIR, -C DIR -i, -S'…', exec -c)
+            if hit:
+                return hit
         if ASSIGN.match(w) or w in KEYWORDS:
             i += 1
         elif b == "env":
@@ -534,8 +614,8 @@ def _seg_denied(seg, prev, last, depth):
         if prev in ("|", "|&") and last and _base(last[0]) in ("echo", "printf"):
             return _check(" ".join(last[1:]), depth + 1)  # `echo '…' | sh` runs the echoed text
         return False
-    if b in HTTP_TOOLS and any(APPROVE_ENDPOINT in w for w in seg[1:]):
-        return "decision"  # the review page's Approve endpoint called from a tool (B6c)
+    if b in HTTP_TOOLS and any(e in _url_path(w) for w in seg[1:] for e in APPROVE_ENDPOINT):
+        return "decision"  # the review page's Approve (B6c) or Undo (B26) endpoint called from a tool
     found = _mind_args(seg)
     if found is None:
         return False
@@ -544,6 +624,8 @@ def _seg_denied(seg, prev, last, depth):
     if kind or tool != "mind":
         return kind
     words = [a for a in args if not a.startswith("-")]
+    if _CLEARED[0] and words and words[0] == "changes":
+        return "changes"  # B26 R3 I-1: as if from the user's own terminal, it would rebind `mind changes undo N`
     return bool(words) and words[0] == "recall" and "--hook" in args and (prev in ("|", "|&") or "<" in args)
 
 
@@ -553,15 +635,25 @@ def _check(cmd, depth=0):
     except ValueError:
         return False  # unbalanced quotes: the old pattern still applies
     last = None
-    for prev, seg in _segments(words):
+    segs = list(_segments(words))
+    if any(_clears(s) for _, s in segs):  # B26 R4: line-wide, so `f(){ mind changes; }; unset CLAUDECODE; f` is seen
+        _CLEARED[0] = True
+        if _CHANGES_TEXT.search(" ".join(words)):
+            return "changes"
+    for prev, seg in segs:
         if seg and _base(seg[0]) in ("cd", "pushd", "set-location", "sl") and len(seg) > 1:
             try:
                 _CWD[0] = os.path.normpath(_abs(seg[-1].replace("\\", "/")))  # later relative paths are from there
             except (OSError, ValueError):
                 pass
+        if _clears(seg):
+            _CLEARED[0] = True  # this and every later command of the line run without it
         hit = _seg_denied(seg, prev, last, depth)
         if hit:
             return hit
+        if _CLEARED[0] and (any(_tool(w) == "mind" and "changes" in seg[k + 1:] for k, w in enumerate(seg))
+                            or _CHANGES_TEXT.search(" ".join(seg))):  # e.g. inside a `python -c` string that runs mind changes
+            return "changes"  # B26 R3 I-1: also when the tokens around it are odd (`env -u ${X}CODE mind changes`)
         last = seg
     return False
 
@@ -570,13 +662,126 @@ def _parsed_denied(cmd):
     return _check(cmd)
 
 
+_CHANGES_TEXT = re.compile(r"\bmind(?:\.py)?\b[^;&|]*?\bchanges\b")
+_CLEARED = [False]  # B26 R3 I-1: an earlier (or this) segment of the command cleared CLAUDECODE
+_READ_ONLY = {"grep", "egrep", "fgrep", "rg", "echo", "printf", "cat", "less", "more", "head", "tail", "ls", "git", "man",
+              "wc", "sort", "jq", "test", "[", "printenv"}
+
+
+def _bad_name(v):
+    """An env/unset argument that is, or may expand to, CLAUDECODE (fail closed on any expansion)."""
+    v = str(v)
+    return "claudecode" in v.lower() or "$" in v or "`" in v or v == ""
+
+
+def _clears(seg):
+    """B26 R3 I-1: does this simple command (de-quoted words, as the parser sees them) run something with CLAUDECODE
+    unset or emptied, or unset it for later commands? An assignment prefix `CLAUDECODE=…`; `env` with -i (also bundled:
+    -iv, -0i), `-`, a prefix of --ignore-environment, or -u/--unset (any prefix, joined or separate) naming CLAUDECODE or
+    an expansion; `unset`/`export`/`declare`/`typeset` naming it or an expansion; PowerShell `$env:CLAUDECODE` /
+    `Env:CLAUDECODE`; any other command word naming CLAUDECODE unless the command only reads (grep, echo, git, ...)."""
+    for k, w in enumerate(seg):
+        lw = w.lower()
+        if ASSIGN.match(w) and w.split("=", 1)[0].upper() == "CLAUDECODE":
+            v = w.split("=", 1)[1]
+            if not v or "$" in v or "`" in v:  # R4 m2: a non-empty literal keeps it set (harmless)
+                return True
+            continue
+        if _base(w) == "exec" and any(x.startswith("-") and not x.startswith("--") and "c" in x[1:]
+                                      for x in seg[k + 1:] if x.startswith("-")):
+            return True  # R4 I-1: `exec -c` (also -cl, -l -c) runs with an empty environment
+        if "env:claudecode" in lw:
+            return True
+        b = _base(w)
+        if b in ("unset", "export", "declare", "typeset", "local", "readonly"):
+            if any(_bad_name(x) for x in seg[k + 1:] if not x.startswith("-")) or b == "unset" and len(seg) == k + 1:
+                return True
+        if b == "env":
+            j = k + 1
+            while j < len(seg) and (seg[j].startswith("-") or ASSIGN.match(seg[j])):
+                o = seg[j]
+                if ASSIGN.match(o):
+                    if o.split("=", 1)[0].upper() == "CLAUDECODE" and (
+                            not o.split("=", 1)[1] or "$" in o or "`" in o):
+                        return True
+                elif o == "-":
+                    return True
+                elif o.startswith("--"):
+                    name, _, val = o.partition("=")
+                    if len(name) >= 3 and "--ignore-environment".startswith(name):
+                        return True
+                    if len(name) >= 3 and "--unset".startswith(name):
+                        if _bad_name(val if _ else (seg[j + 1] if j + 1 < len(seg) else "")):
+                            return True
+                        j += 0 if _ else 1
+                else:
+                    letters = o[1:]
+                    for m, ch in enumerate(letters):
+                        if ch == "i":
+                            return True
+                        if ch == "u":
+                            val = letters[m + 1:] or (seg[j + 1] if j + 1 < len(seg) else "")
+                            if _bad_name(val):
+                                return True
+                            if not letters[m + 1:]:
+                                j += 1
+                            break
+                        if ch in "SCP":  # options with a value: the rest is that value
+                            break
+                j += 1
+    words = [w for w in seg if not ASSIGN.match(w)]
+    if words and _base(words[0]) not in _READ_ONLY and any("claudecode" in w.lower() for w in words):
+        return True  # e.g. python -c "os.environ.pop('CLAUDECODE')": fail closed
+    return False
+
+
+CHANGES_REASON = ("`mind changes` run with CLAUDECODE cleared would act as the user's own list and rebind `mind changes "
+                  "undo N`; run it plainly (Claude's list is fine), or the user runs it in their own terminal.")
+
+
+_BRACE = re.compile(r"\{([^{}\s,]*(?:,[^{}\s,]*)+)\}")  # the same groups, linear (final checks N-1: no backtracking)
+BRACE_MAX = 64
+_MIND_WORD = re.compile(r"(?i)m\W*i\W*n\W*d")  # any spelling of "mind", even split by quotes or escapes
+
+
+def _brace_form(cmd):
+    """The command with every word holding a simple `{a,b}` / `{a,}` group replaced by its expansions, in order, as one
+    line (bash and zsh put them all on the same command: `mind appro{v,}e 1` runs `mind approve approe 1`). None when
+    there is no group; True when a word would expand past BRACE_MAX (the caller fails closed). Quotes are not honoured:
+    expanding inside one only adds a form to check."""
+    if not _BRACE.search(cmd):
+        return None
+    out = []
+    for w in re.split(r"(\s+)", cmd):
+        alts = [w]
+        while any(_BRACE.search(a) for a in alts):
+            nxt = []
+            for a in alts:
+                m = _BRACE.search(a)
+                if not m:
+                    nxt.append(a)
+                    continue
+                nxt += [a[:m.start()] + x + a[m.end():] for x in m.group(1).split(",")]
+            alts = nxt
+            if len(alts) > BRACE_MAX:
+                return True
+        out.append(" ".join(a for a in alts if a != "") if len(alts) > 1 else alts[0])
+    return "".join(out)
+
+
 def denied(cmd, cwd=None):
     """The old guard.sh pattern (so guard.py never allows what guard.sh denies) or the stricter parser, on the
     command as written, with Windows backslash paths read as paths, and with PowerShell's backtick escapes removed
     (`de`cide` is `decide` there). `cwd` (the hook input's) resolves relative paths for the ledger check."""
     if DENY.search(cmd):
         return True
-    forms = [cmd] + ([cmd.replace("\\", "/")] if "\\" in cmd else [])
+    braced = _brace_form(cmd)  # B26 R5: `{mind,approve} 1`, `mind {approve,} 1`, `ch{a,}nges` as the shell runs them
+    if braced is True:
+        if _MIND_WORD.search(cmd):
+            return "decision"  # too many to expand and it mentions mind: fail closed
+        braced = None  # final checks N-2: JSON, curl -d payloads, touch f{0..69} are not keepsake's business
+    forms = [cmd] + ([braced] if braced else [])
+    forms += [f.replace("\\", "/") for f in forms if "\\" in f]
     forms += [f.replace("`", "") for f in forms if "`" in f]
     for f in forms:
         _CWD[0] = cwd if isinstance(cwd, str) and cwd else None
@@ -584,6 +789,7 @@ def denied(cmd, cwd=None):
         if hit:
             return hit
         _CWD[0] = cwd if isinstance(cwd, str) and cwd else None
+        _CLEARED[0] = False
         hit = _parsed_denied(f)
         if hit:
             return hit  # "decision", "settings" or True: always truthy when denied
@@ -601,9 +807,11 @@ REGISTRY_REASON = ("keepsake's tools registry (tools.json in the data dir) is wr
 
 
 LEDGER_REASON = ("keepsake's approval ledger (state/approved.json, its copy approved.json.bak, the baseline marker "
-                 "state/schema.json and the tools approval records state/tools-approvals.jsonl) is written by keepsake "
-                 "only. Notes written outside keepsake are approved by the user on the review page (`mind serve`) or by "
-                 "typing `memory approve N`; tools by `mind tools approve NAME` in their own terminal.")
+                 "state/schema.json, the copies of approved notes in state/copies and the tools approval records "
+                 "state/tools-approvals.jsonl) is written by keepsake only. Notes written outside keepsake are approved by "
+                 "the user on the review page (`mind serve`) or by typing `memory approve N`; changes are undone and the "
+                 "approval setting is changed by the user (`mind changes undo N`, `mind approval`) in their own terminal; "
+                 "tools by `mind tools approve NAME`.")
 
 
 AUTO_MEMORY_FALLBACK = "`--auto-memory-off` is the user's own choice: they run it in their own terminal."
@@ -683,7 +891,8 @@ def main():
         if kind is None:  # a Bash/PowerShell call
             kind = denied(command(raw), _payload_cwd(raw))
         if kind:
-            why = {"settings": SETTINGS_REASON, "ledger": LEDGER_REASON, "registry": REGISTRY_REASON}.get(kind) or (
+            why = {"settings": SETTINGS_REASON, "ledger": LEDGER_REASON, "registry": REGISTRY_REASON,
+                   "changes": CHANGES_REASON}.get(kind) or (
                 auto_memory_reason() if kind == "automemory" else reason())
             out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                           "permissionDecisionReason": why}}

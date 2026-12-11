@@ -9,7 +9,7 @@ place. A store NEWER than this code is never written: readers keep working, writ
 import json, os, re, shutil, sqlite3, tempfile, time, urllib.parse
 from pathlib import Path
 
-CURRENT = {"index": 1, "inbox": 1, "state": 1, "approved": 1, "offload": 1, "tools": 1, "graph": 2}  # graph 2: edges.lazy (B25)
+CURRENT = {"index": 1, "inbox": 1, "state": 1, "approved": 2, "offload": 1, "tools": 1, "graph": 2}  # graph 2: edges.lazy (B25)
 STORES = ("index", "inbox", "state", "approved", "offload", "tools", "graph")  # approved: after state (it lives in state/); tools: B13
 # graph (B25): one derived cache per project in <data dir>/graphs/; never migrated: an older one is dropped and rebuilt
 # by mgraph, a newer one is read but not written. Listed for status and doctor only (not in _paths / migrate).
@@ -433,8 +433,9 @@ def _migrate_state(root, dry_run, state_dir):
 
 def _migrate_approved(path, dry_run, state_dir, cfg=None):
     """No ledger: the one-time baseline (every current note counts as approved). Never for an unreadable or newer one
-    (migrate() stops before this): re-baselining would approve every note written outside keepsake."""
-    import mapproved
+    (migrate() stops before this): re-baselining would approve every note written outside keepsake. B26 (v1 -> v2):
+    backup first, then mapproved.upgrade, then record_policy (today's fact/link notes become `changes`)."""
+    import mapproved, mstate
     if not path.exists():
         if not dry_run:
             mapproved.baseline(cfg, state_dir)
@@ -445,10 +446,16 @@ def _migrate_approved(path, dry_run, state_dir, cfg=None):
     b = backup_file("approved", path, v, state_dir)
     try:
         _run_steps("approved", path, v)
-        mapproved.stamp(state_dir)  # the current schema_version, so the next migrate finds it current
+        mapproved.upgrade(cfg, state_dir)  # B26 v1 -> v2: types and copies of every recorded version, the policy
     except BaseException as err:
         err.backup = b
         raise
+    try:  # B26: fact and link notes changed meanwhile are accepted now, listed in `mind changes` (undo there)
+        n = len(mapproved.record_policy(cfg, state_dir))
+        mstate.log_event("info", f"approval policy: only rules wait; {n} fact/link notes accepted, listed in "
+                         "`mind changes`", state_dir)
+    except Exception as err:
+        mstate.log_error("approval record", err, state_dir)
     return v, b
 
 

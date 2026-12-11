@@ -893,7 +893,8 @@ def recall_hook(cfg, payload, db=None, embedder=None, state_dir=None, settings=N
             tail = f" ({esc(h['path'])})"
             d = esc(summary(h))
             warn = ""
-            label = f" [{mapproved.TAG}]" if approval.tag(h["path"]) else ""  # hold_unapproved off: injected, labelled
+            tag = approval.tag(h["path"])  # hold_unapproved off: injected, labelled; B26: a fact live by the policy
+            label = f" [{tag}]" if tag else ""
             if verify:  # still injected, but flagged: the note may be stale
                 got = mind.verify_checks(cfg, h["path"], texts.get(h["path"]), h.get("project"), session_repo,
                                          verify, deadline)
@@ -1144,8 +1145,9 @@ def rule_notes(cfg, state_dir=None):
         # (review B6c-1 I2, B6c-2 M4: also with hold_unapproved off and before the baseline). A slug name
         # (feedback-pr-labels) says little, so the start of the note's own description stands in for it.
         title = name if " " in name.strip() or not desc else _title_cut(desc)
-        if approval.tag(f):
-            desc, title = f"{desc} [{mapproved.TAG}]", f"{title} [{mapproved.TAG}]"
+        tag = approval.tag(f)
+        if tag:
+            desc, title = f"{desc} [{tag}]", f"{title} [{tag}]"
         out.append({"path": str(f), "stem": f.stem, "title": title, "name": name, "description": desc})
     return out
 

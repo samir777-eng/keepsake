@@ -50,5 +50,36 @@ check deny  "mind tools 'approve' x"
 check allow 'mind tools list'
 check allow 'mind tools add x --summary s --use u'
 check allow 'grep -n "mind tools approve" README.md'
+check deny  'mind changes undo 1'
+check deny  'python3 -I ~/.claude/mind/mind.py changes undo 2 3'
+check deny  'mind approval everything'
+check deny  'mind approval --wait feedback,user,project'
+check deny  "curl -s -X POST -H 'X-Mind-Token: t' http://127.0.0.1:8767/api/changes/undo -d '{}'"
+check deny  'mind changes ${X:-undo} 1'
+check deny  'mind changes $(echo undo) 1'
+check deny  "curl -X POST http://127.0.0.1:8767/api/changes/./undo -d '{}'"
+check deny  "curl -X POST http://127.0.0.1:8767/api/memories/./approve -d '{}'"
+check deny  "env -u CLAUDE''CODE mind changes"
+check deny  "env -u CLAUDECODE m''ind changes"
+check deny  'env -iv mind changes'
+check deny  'env --ignore-env mind changes'
+check allow 'grep -rn CLAUDECODE . && mind changes'
+check deny  'exec -c mind changes'
+check deny  'env -C /tmp -i mind changes'
+check deny  'env -P /usr/bin -i mind changes'
+check deny  "env -S'-i mind changes'"
+check deny  'env -P /usr/bin mind approve 1'
+check deny  'f() { mind changes; }; unset CLAUDECODE; f'
+check allow 'printenv CLAUDECODE; mind changes'
+check deny  '=mind approve 1'
+check deny  'nocorrect env -i mind changes'
+check deny  'coproc mind approve 1'
+check deny  'mind {approve,} 1'
+check deny  'exec -c mind ch{a,}nges'
+check allow 'ls {a,b}.md'
+check allow 'mind changes'
+check allow 'mind approval'
+check allow 'mind approval --show'
+check allow 'grep -n "mind changes undo" README.md'
 [ $fail = 0 ] && echo "guard tests OK (${1:-guard.py})"
 exit $fail

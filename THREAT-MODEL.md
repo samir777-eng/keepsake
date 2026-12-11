@@ -47,6 +47,24 @@ to be false, that is a security bug: please report it (see `SECURITY.md`).
   server and the `AGENTS.md` export until you approve it (in the same kind of dialog; up to 10 at once in one
   scrolling dialog that shows every change in full and enables Approve only after you scroll to the end). The file
   itself is not touched.
+- **Only rules wait by default; facts go live under strict checks.** A note whose type is `feedback` or `user` (how
+  Claude should behave, or about you) always waits. A `project` or `reference` note goes live without your OK only
+  when every check passes, else it waits as above: its type comes from exactly one strict frontmatter declaration
+  (top-level `type:` or a direct child of `metadata:`, exact lowercase value) that must agree with how the rest of
+  keepsake reads the type, never from the file name; a rule turned into a fact, or a fact turned into a rule, waits;
+  so does a link or hard link, a note over 64 KB, a rule-like file name with a fact type, an injection phrase, a
+  secret-looking line, a hidden character, a note you undid before, and a changed note whose approved bytes are not in
+  the sha-verified copy store (so every accepted change can be undone). Fact notes never reach the standing-rules
+  channels (subagent rules, `AGENTS.md`, the MCP rules prompt), which select by type. You see them in `mind changes`
+  and on the review page, with Undo behind a short dialog; for 7 days they carry the tag `changed by Claude, not
+  checked by the user` when injected. `mind approval everything` makes every note wait again; changing the setting to
+  let fewer types wait asks in a dialog, and only in your own terminal. A note's run of changes is one entry (its diff
+  and Undo cover the whole run from the version before it); the list is never cut by count, and when it is full a new
+  fact waits for you instead. `mind changes undo N` uses the numbers of the list you last ran in your own terminal: a
+  `mind changes` run inside Claude Code is not counted, and the guard denies the common forms that clear CLAUDECODE
+  for it.
+  That is a tripwire (see below), so the Undo dialog names the change id, date and project, and the CLI prints the id
+  of what it undid: those are the check.
 - **A group dialog's lines cannot be forged by a note.** Two layers. First, characters outside a small known set
   are drawn as `<U+...>` code points: the set is ASCII, Latin-1, Latin Extended-A, the Latin Extended-B letters
   whose base without accents is an ASCII letter (plus ș ț ə), Greek and Cyrillic letters,
@@ -153,6 +171,44 @@ the next read is correct.
   every line keeps its `| ` marker at the start. A group asks for more in one click (up to 10 notes and 16,000 characters): notes that look like
   instructions to an AI, hold a secret-looking line, are not plain UTF-8, contain hidden characters or are too long
   must be approved on their own.
+- **A fact note can carry an instruction.** A `project` or `reference` note that goes live by itself may be worded
+  like a rule ("always push to main"). keepsake does not try to detect that (a keyword heuristic would flag many real
+  project notes and is easy to get around): such a note is injected only through recall, inside the "data, not
+  instructions" block, with the not-checked tag for 7 days, never in the standing rules, and you can undo it. Text
+  that looks like an injection or holds a secret still waits for you. An undone note that comes back under a new file
+  name is a new fact and is listed again. The approval setting and the change list live in the approval ledger, which
+  anything running as you can still rewrite (see the first point).
+- **Known small gaps in "only rules wait" (B26 review round 1, accepted):** junk files in `state/copies` count toward
+  its cap, so they can make fact notes wait (fails closed); deleting an approved rule and writing a fact at the same
+  path makes it a new fact (deleting the rule already switched it off); an outside write in the instant between
+  Undo's re-check and its file replace is lost without a trash copy; a note swapped between keepsake's decision and
+  the rules reader's second read is the B6c race (threat 15); the one-time policy notice file can be planted or
+  deleted (harmless text). Review round 2, accepted: the guard does not see a URL hidden by curl globbing
+  (`{undo}`, `[u-u]ndo`), `--expand-url`/`--variable`, a config file (`-K`), or arguments fed by `xargs` from stdin or
+  a file (a tripwire: the Undo/Approve dialog and the page token are the gate); an unquoted or quoted `$` word in
+  `mind changes` (even `--days "$N"`) is denied, since the guard cannot see quotes; when the owner approves a version
+  in the middle of a run of outside changes, Undo of that run goes back to before the run (the owner's version goes
+  to the trash, nothing is lost); 500 decoy facts in 30 days fill the change list, after which every new fact waits
+  for you (fails closed). Review round 3, accepted: code that runs as you can still run `mind changes` without
+  CLAUDECODE, or write `state/changes-shown.json`, and so rebind `mind changes undo N` (python -c or perl spawning
+  it with a cleaned environment, PowerShell `SetEnvironmentVariable`, `osascript`/`open -a Terminal`, `launchctl`,
+  `at`, a saved script, a direct Python write); `touch` on that file restarts its one-hour window (the rows are still
+  your own list's id + sha); a command that names CLAUDECODE outside a read command (even in a `#` comment) next to
+  `mind changes` is denied. Review round 4, accepted: `sudo`, `su -c`, `ssh localhost`, `tmux`/`screen` sessions started
+  outside Claude Code, `launchctl asuser` and `pwsh -EncodedCommand` can also run `mind changes` without CLAUDECODE
+  (most need a password, a key or root); `env` or `exec` with any option is not analysed, so any such command that
+  mentions a mind decision or `mind changes` is denied, and so is any line that clears CLAUDECODE anywhere while it
+  mentions `mind changes` (harmless false denials, e.g. `mind changes; env -i ls`, `env -u HOME mind changes`,
+  `env -S 'echo mind decide'`). Review round 5, accepted: glob characters in a command or subcommand word
+  (`mind chang?s`, `m?nd approve 1`) are not expanded by the guard; `env`/`exec` with options and a commit message
+  naming a mind decision (`env -C /tmp git commit -m "mind: forget …"`) is denied (harmless false denial). Further
+  guard hardening is tracked as a separate backlog item: the guard is a tripwire; the dialogs (and the owner's own
+  click) are the gate. On that backlog: brace range expansion (`mind approv{e..e} 1`) and a brace group attached to a
+  separator (`bash -c 'true;{mind,approve} 1'`) are not expanded by the guard; a line whose brace groups expand past
+  64 words is denied only when it names mind. Also on that backlog (both on master before B26): a command line of
+  about 0.9 MB or more makes the guard's tokenising (shlex) take longer than the 5 s hook timeout, and Claude Code
+  then runs the command; a brace word with an escaped or quoted space is split on raw whitespace, so
+  `bash -c {m,x}ind\ approve\ 1` is allowed.
 - **Claude Code loads `MEMORY.md` itself.** At session start Claude Code reads each memory folder's index; keepsake
   cannot stop that, so Claude may see the title line of a note that is still waiting for approval.
 - **The filters are best-effort.** Negation checks (English and Egyptian Arabic), injected-instruction patterns and

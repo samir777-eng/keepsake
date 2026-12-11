@@ -1079,7 +1079,7 @@ def write_hubs(cfg, changes):
                 write_block(p, f"# {p.stem}\n\n*Project no longer found by mind sync.*", changes, "")
 
 
-def hook_line(issues, review_due=False, inbox_n=0, waiting_n=0, ledger="", missed_n=0):
+def hook_line(issues, review_due=False, inbox_n=0, waiting_n=0, ledger="", missed_n=0, changed_n=0):
     n = sum(level in ("warn", "error") for level, _ in issues)
     parts = [ledger + ("" if n else ", run `mind doctor`")] if ledger else []  # named, not just counted (B6c-2 M1);
     # one `mind doctor` hint per line (B6c-3 M2): the vault-issue part below carries it when there is one
@@ -1090,6 +1090,8 @@ def hook_line(issues, review_due=False, inbox_n=0, waiting_n=0, ledger="", misse
         import mconfig
         parts.append(f"{waiting_n} note(s) wait for {mconfig.possessive(mconfig.user_name())} approval (written outside "
                      "keepsake), run `mind waiting`")
+    if changed_n:  # B26: fact/link notes that went live by themselves
+        parts.append(f"{changed_n} fact note(s) changed without asking this week, run `mind changes`")
     if missed_n is None:  # B18 review R3: the miss log could not be read
         parts.append("missed notes this week: unknown, run `mind misses`")
     elif missed_n:  # B18: notes a session needed that recall withheld or did not show
@@ -1125,7 +1127,11 @@ def session_start_lines(cfg, payload):
             if led.status in mapproved.BROKEN + ("fallback",) else ""
         import mmiss
         out.append(hook_line(doctor(cfg, health=False, cleaned=True), review_due(cfg), len(box.pending()),
-                             len(mapproved.waiting_list(cfg)), broken, mmiss.week_count()))
+                             len(mapproved.waiting_list(cfg)), broken, mmiss.week_count(),
+                             mapproved.changed_count(ledger=led)))
+        news = policy_news(led)
+        if news:
+            out.append(news)
     except Exception as err:
         mstate.log_error("session-start line", err)
     off = mindex.auto_memory_off(payload.get("cwd") or _cwd())
@@ -1142,6 +1148,37 @@ def session_start_lines(cfg, payload):
     except Exception as err:
         mstate.log_error("tools block", err)
     return [l for l in out if l]
+
+
+POLICY_NEWS = ("mind: keepsake changed how approval works: facts and links about your projects (project and reference "
+               "notes) now go live without your OK, listed in `mind changes` with Undo; rules (feedback and user notes) "
+               "still wait for you (`mind waiting`). `mind approval everything` in your own terminal brings back the "
+               "old way.")
+
+
+def policy_news(led, state_dir=None):
+    """B26 (owner Q5 A): said once, at the first session start after an existing install moved to the new approval
+    policy (mapproved.upgrade leaves the NEWS file; a new install has none). Not said when the owner already chose."""
+    import mapproved, mstate
+    mark = mstate.root(state_dir) / mapproved.NEWS
+    if not mark.exists():
+        return ""
+    try:
+        mark.unlink()
+    except OSError:
+        return ""
+    ok = led.status == "ok" and led.version == mapproved.CURRENT and led.policy.get("by") == "default"
+    return POLICY_NEWS if ok else ""
+
+
+def _record_policy(cfg):
+    """B26: record the fact/link notes that went live by the policy (SessionStart, `mind index`). Never raises."""
+    try:
+        import mapproved
+        mapproved.record_policy(cfg)
+    except Exception as err:
+        import mstate
+        mstate.log_error("approval record", err)
 
 
 def review_due(cfg):
@@ -2237,6 +2274,15 @@ def main(argv=None):
     ap_ = sub.add_parser("approve", help=f"approve waiting note N (`mind waiting`) after a {dlg}; several numbers "
                          "(up to 10) share one scrolling dialog that shows every change in full")
     ap_.add_argument("n", type=int, nargs="+")
+    apv = sub.add_parser("approval", help="which notes wait for your OK: `rules` (default: feedback and user notes) or "
+                         "`everything` (the old way); --wait T,... picks the types (your own terminal)")
+    apv.add_argument("mode", nargs="?", choices=["rules", "everything"])
+    apv.add_argument("--wait", help="comma-separated types that wait: feedback,user always, plus project and/or reference")
+    apv.add_argument("--show", action="store_true", help="show the setting (the default)")
+    chg = sub.add_parser("changes", help="facts and links about your projects that changed without your OK (they go live "
+                         f"at once); `mind changes undo N [N ...]` puts one back after a {dlg} (your own terminal)")
+    chg.add_argument("--days", type=int, default=7, help="how far back to list (default 7)")
+    chg.add_argument("rest", nargs="*", help="undo N [N ...]")
     b = sub.add_parser("brief"); b.add_argument("project")
     v = sub.add_parser("verify", help="stamp metadata.verified=today on a memory note"); v.add_argument("note")
     fg = sub.add_parser("forget", help=f"delete a memory note ({dlg}; undo for 30 days)"); fg.add_argument("note")
@@ -2375,7 +2421,17 @@ def main(argv=None):
         return
     if a.cmd == "config":
         import json, mconfig
-        print(json.dumps(mconfig.show(), indent=1, ensure_ascii=False))
+        out = mconfig.show()
+        try:  # B26: the approval setting lives in the approval ledger, never in config.json
+            import mapproved
+            led = mapproved.load()
+            out["approval"] = ({"wait_for": [t for t in mapproved.ORDER if t in led.wait_for()],
+                                "name": mapproved.policy_name(led.wait_for()),
+                                "source": "approval ledger (change it with `mind approval` in your own terminal)"}
+                               if led.status in ("ok", "fallback") else {"error": led.error or led.status})
+        except Exception as err:
+            out["approval"] = {"error": type(err).__name__}
+        print(json.dumps(out, indent=1, ensure_ascii=False))
         return
     cfg = default_config()
     if a.cmd == "conflicts":
@@ -2409,6 +2465,7 @@ def main(argv=None):
     if a.cmd == "sync":
         if a.hook:
             _migrate_quietly(cfg)
+            _record_policy(cfg)
         try:
             sync(cfg, quiet=a.quiet or a.hook)
             if a.hook:
@@ -2445,6 +2502,10 @@ def main(argv=None):
                     hide=(lambda f: approval.waiting(f)) if _in_claude_code() else None))
     elif a.cmd == "waiting":
         print(waiting_text(cfg))
+    elif a.cmd == "changes":
+        raise SystemExit(changes_cmd(cfg, a))
+    elif a.cmd == "approval":
+        raise SystemExit(approval_cmd(cfg, a))
     elif a.cmd == "rebaseline":
         import mcapture
         try:
@@ -2529,6 +2590,7 @@ def main(argv=None):
             mversion.migrate(cfg)  # failures are logged; a still-older index is not written (see below)
         except OSError as err:  # B19: a lock file that is a FIFO (or folder) is refused, never waited on
             _log(cfg, f"index: migration skipped ({type(err).__name__})")
+        _record_policy(cfg)
         e = mindex.embedder_from_config()
         try:
             db = mindex.default_db(cfg, busy_ms=5000)
@@ -2745,7 +2807,8 @@ def tools_cmd(a):
 
 
 def waiting_text(cfg):
-    """`mind waiting`: the notes written outside keepsake that wait for the owner's approval, numbered."""
+    """`mind waiting`: the notes that wait for the owner's approval, numbered. B26: rules (feedback, user) and the
+    notes keepsake could not accept by itself, each with its reason in plain words."""
     import mapproved
     v = mapproved.View(cfg)
     if v.ledger.status in ("corrupt", "newer"):
@@ -2766,12 +2829,149 @@ def waiting_text(cfg):
             import mstate
             name = mstate.held_name(f)
             where = f if name != "a note" and _shown_ok(str(f)) else "(path withheld; see the review page)"
-        out.append(f"#{x['n']} {name} ({what}) [{mapproved.LABEL}]\n     {desc}\n     {where}")
+        why = x.get("why")
+        because = f"\n     waits because {mapproved.WHY[why]}" if why and why != "rule" and why in mapproved.WHY else ""
+        out.append(f"#{x['n']} {name} ({what}) [{mapproved.LABEL}]{because}\n     {desc}\n     {where}")
     if not rows:
         return "no note waits for your approval"
     hold = "" if v.hold else " (hold_unapproved is off: they are injected with a label)"
-    return "\n".join(out + [f"{len(rows)} note(s) wait for your approval{hold}: approve on the review page "
-                             "(`mind serve`) or type `memory approve N` in the chat"])
+    rules = sum(1 for x in rows if x.get("why") == "rule")
+    if rules == len(rows):
+        head = f"{len(rows)} rule(s) wait for your OK (how Claude should behave, or about you){hold}"
+    else:
+        head = (f"{len(rows)} note(s) wait for your approval{hold}: {rules} rule(s) (how Claude should behave, or about "
+                f"you), {len(rows) - rules} for the reason shown")
+    return "\n".join(out + [f"{head}: approve on the review page (`mind serve`) or type `memory approve N` in the chat"])
+
+
+def changes_text(cfg, days=7):
+    """`mind changes`: the fact/link notes that went live without the owner's OK, one row per note, numbered."""
+    import mapproved, mcapture, mstate
+    mapproved.record_policy(cfg)
+    led = mapproved.load()
+    rows = mapproved.changes_rows(cfg, days, ledger=led)
+    inside = _in_claude_code()
+    files = {mapproved.key(x): x for x in memory_files(cfg)}  # R3 m1: the note as cfg names it, as the dialog does
+    out = []
+    for c in rows:
+        f = files.get(c["path"], Path(c["path"]))
+        name = mstate.held_name(f) if inside else f.stem
+        what = "new note" if c["kind"] == "new" else "changed"
+        day = time.strftime("%Y-%m-%d", time.localtime(c["ts"]))
+        try:
+            project = mcapture._group_project(cfg, f)  # the same function and path as the Undo dialog (R3 m1)
+        except Exception:
+            project = "?"
+        if c["n"] is None:
+            out.append(f"   {name} — {what} {day}, undone {time.strftime('%Y-%m-%d', time.localtime(c['undone']))}")
+            continue
+        desc = HIDDEN
+        if not inside:
+            try:
+                fm = frontmatter_all(mstate.read_text(f, encoding="utf-8", errors="replace"))
+                desc = _clean(safe_cut(fm.get("description", "").strip(chr(39) + chr(34)), 160))
+            except OSError:
+                desc = "(the note is gone)"
+        out.append(f"#{c['n']} {name} — {what} {day} ({c['type']}, project {project}) change {c['id']}\n     {desc}")
+    n = sum(1 for c in rows if c["n"])
+    if not inside:  # review R1 M5, R2 I-1: only the owner's own list binds `mind changes undo N` (Claude's never does)
+        try:
+            mstate._write_json(mstate.root() / mapproved.SHOWN, {"ts": time.time(), "days": days, "rows": {
+                str(c["n"]): [c["id"], c["sha"]] for c in rows if c["n"]}})
+        except OSError as err:
+            mstate.log_error("changes list", err)
+    k = len(mapproved.waiting_list(cfg))
+    head = (f"{n} fact or link note(s) changed without your OK in the last {days} day(s):" if n else
+            f"No fact or link note changed by itself in the last {days} day(s).")
+    foot = ("These are facts and links about your projects; they do not need your OK. To undo one: `mind changes undo "
+            "N` in your own terminal (N from the list you last ran there, within an hour), or the review page "
+            f"(`mind serve`). Rules still wait for you: `mind waiting` ({k}).")
+    return "\n".join([head] + out + [foot])
+
+
+def approval_text(cfg):
+    """`mind approval` / `--show`: the setting in plain words."""
+    import mapproved
+    led = mapproved.load()
+    if led.status not in ("ok", "fallback"):
+        return f"approval: unknown, the approval ledger is {led.error or led.status} (`mind doctor`)"
+    w = led.wait_for()
+    lines = [f"approval: {mapproved.policy_name(w)}"]
+    if w >= set(mapproved.TYPES):
+        lines.append("Every note Claude writes or changes outside keepsake waits for your OK (`mind waiting`).")
+    else:
+        live = ", ".join(t for t in mapproved.ORDER if t not in w)
+        lines.append(f"Rules (feedback, user) wait for your OK (`mind waiting`). {live} notes go live at once and are "
+                     "listed in `mind changes`, where you can undo each one.")
+    lines.append("Change it in your own terminal: `mind approval rules` | `mind approval everything` | "
+                 "`mind approval --wait feedback,user,project`.")
+    return "\n".join(lines)
+
+
+def approval_cmd(cfg, a):
+    """`mind approval [rules|everything|--wait T,...|--show]`. Returns the exit code."""
+    import mapproved, mcapture
+    if a.show or (not a.mode and not a.wait):
+        print(approval_text(cfg))
+        return 0
+    if a.mode and a.wait:
+        print("usage: mind approval rules | everything | --wait T,..."); return 2
+    want = (list(mapproved.RULE_TYPES) if a.mode == "rules" else list(mapproved.TYPES) if a.mode == "everything"
+            else [t for t in a.wait.split(",")])
+    try:
+        before, after = mcapture.set_approval(cfg, want)  # shows the dialog itself when fewer types would wait
+    except mcapture.InClaudeCode as err:
+        print(err); return 1
+    except mcapture.Busy:
+        print("not changed: another approval dialog is open; try again in a minute"); return 1
+    except mcapture.NeedsUser as err:
+        print(err); return 1
+    except (ValueError, OSError) as err:
+        print(f"not changed: {err}"); return 1
+    if set(before) == set(after):
+        print(f"approval: {mapproved.policy_name(after)} (unchanged)")
+    else:
+        print(f"approval: {mapproved.policy_name(after)} (was: {mapproved.policy_name(before)}). Notes already accepted "
+              "stay accepted; this applies to changes from now on.")
+    return 0
+
+
+def changes_cmd(cfg, a):
+    """`mind changes [--days N]` and `mind changes undo N [N ...]`. Returns the exit code."""
+    rest = list(a.rest or [])
+    if not rest:
+        print(changes_text(cfg, a.days))
+        return 0
+    if rest[0] != "undo" or len(rest) < 2 or not all(x.isdigit() for x in rest[1:]):
+        print("usage: mind changes [--days N] | mind changes undo N [N ...]")
+        return 2
+    import json, mapproved, mcapture, mstate
+    try:
+        try:  # review R1 M5: the numbers of the last `mind changes` list, with the version each row showed
+            f = mstate.root() / mapproved.SHOWN
+            shown = json.loads(mstate.read_text(f, encoding="utf-8"))
+            rows, ts = shown["rows"], f.stat().st_mtime  # review R2 m5: the file's own time, not a value inside it
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ValueError("run `mind changes` first: N is a number from its list") from None
+        if not isinstance(rows, dict) or time.time() - ts > mapproved.SHOWN_MAX_AGE:
+            raise ValueError("the list is more than an hour old: run `mind changes` again and use its numbers")
+        pairs = []
+        for x in rest[1:]:
+            got = rows.get(str(int(x)))
+            if not (isinstance(got, list) and len(got) == 2 and all(isinstance(v, str) for v in got)):
+                raise ValueError(f"no change #{x} in the last `mind changes` list")
+            pairs.append((got[0], got[1]))
+        done = mcapture.undo_changes(cfg, pairs)  # shows the dialog itself; refuses a change that moved on
+        done = [f"{mstate.held_name(p) if _in_claude_code() else p.stem} ({cid})" for p, (cid, _) in zip(done, pairs)]
+    except mcapture.Busy:
+        print("not undone: another approval dialog is open; try again in a minute"); return 1
+    except mcapture.NeedsUser as err:
+        print(err); return 1
+    except (ValueError, OSError) as err:
+        print(f"not undone: {err}"); return 1
+    print(f"undone: {', '.join(done)} (the current text is in the trash for 30 days; "
+          "later changes to these notes wait for your OK)")
+    return 0
 
 
 def format_stats(st):

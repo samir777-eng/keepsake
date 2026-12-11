@@ -1405,7 +1405,7 @@ def approve(cfg, path, confirm=None, base=None, state_dir=None, lock_timeout=Non
             now = None
         if now != data:
             raise ValueError(f"{mstate.held_name(p)} changed while the dialog was open; not approved (look again first)")
-        if not mapproved.approve_many({key0: mapproved.digest(data)}, state_dir):
+        if not mapproved.approve_many({key0: (mapproved.digest(data), data)}, state_dir):
             raise ValueError("the approval ledger could not be written; nothing approved (`mind doctor`)")
     _record("approve", [{"path": str(p), "sha": mapproved.digest(data), "kind": kind}], state_dir)
     return p
@@ -1549,7 +1549,7 @@ def approve_batch(cfg, paths, bases=None, confirm=None, state_dir=None, lock_tim
         notes.append((p, data, kind, keys[i], numbers.get(keys[i], 0)))
     rows = []
     for k, (p, data, kind, key0, n) in enumerate(notes, 1):
-        old = mapproved.previous_text(cfg, p, view.ledger.notes.get(key0)) if kind == "changed" else None
+        old = mapproved.previous_text(cfg, p, view.ledger.notes.get(key0), state_dir=state_dir) if kind == "changed" else None
         try:
             rows.append(approve_row(cfg, p, data, kind, n, k, len(notes), old))
         except NotGroupable as err:
@@ -1580,7 +1580,8 @@ def approve_batch(cfg, paths, bases=None, confirm=None, state_dir=None, lock_tim
             if now != data:
                 raise ValueError(f"{mstate.held_name(p)} changed while the dialog was open; nothing approved "
                                  "(look again first)")
-        if not mapproved.approve_many({key0: mapproved.digest(data) for p, data, kind, key0, n in notes}, state_dir):
+        if not mapproved.approve_many({key0: (mapproved.digest(data), data) for p, data, kind, key0, n in notes},
+                                      state_dir):
             raise ValueError("the approval ledger could not be written; nothing approved (`mind doctor`)")
     _record("approve", [{"path": str(p), "sha": mapproved.digest(data), "kind": kind} for p, data, kind, *_ in notes],
             state_dir)
@@ -1605,7 +1606,7 @@ def rebaseline(cfg, confirm=None, state_dir=None):
     keep, kw = files, {}
     if led.status == "fallback":  # review B6c-3 I: from the good copy; its waiting notes stay waiting
         keep = {f: d for f, d in files.items() if led.notes.get(mapproved.key(f)) == mapproved.digest(d)}
-        kw = {"baseline": led.baseline, "forgotten": led.forgotten}
+        kw = {"baseline": led.baseline, "forgotten": led.forgotten, "policy": led.policy, "ask": led.ask}
         n, k = len(keep), len(files) - len(keep)
         msg = (f"Rebuild the approval ledger from its copy (approved.json.bak)?\n\nThe ledger is {led.error}. "
                f"{n} approved, {k} stay waiting: notes written or changed outside keepsake since the copy stay waiting; "
@@ -1624,7 +1625,7 @@ def rebaseline(cfg, confirm=None, state_dir=None):
         now = {f for f in mind.memory_files(cfg) if not f.is_symlink()}
         if now != set(files) or any(_read_or_none(f) != data for f, data in files.items()):
             raise ValueError("memory notes changed while the dialog was open; nothing approved (run it again)")
-        mapproved.rebaseline({str(f): mapproved.digest(d) for f, d in keep.items()}, state_dir, **kw)
+        mapproved.rebaseline({str(f): (mapproved.digest(d), d) for f, d in keep.items()}, state_dir, **kw)
     _record("rebaseline", [{"count": n}], state_dir)
     return n
 
@@ -1694,6 +1695,216 @@ def prompt_approve(cfg, prompt, confirm=None):
         return f"mind memory: #{n} not approved: {err}"
     import mstate
     return f"mind memory ({_whos()} typed decision): #{n} {mstate.held_name(p)} approved; keepsake uses it again"
+
+
+# ------------------------------------------------------------------ undoing a change the policy accepted (B26)
+
+def _undo_plan(cfg, led, cid, base, state_dir=None):
+    """Every check before the dialog for one change: it exists, it is the note's latest one not undone, the file and
+    the ledger still hold its sha (and `base`, the sha the page showed), and, for a changed note, the earlier bytes
+    exist (the sha-verified copy store, else the private backup git). Nothing is written."""
+    import mapproved, mstate
+    c = next((x for x in led.changes if x["id"] == str(cid)), None)
+    if c is None:
+        raise ValueError("that change is not in the list any more (older than 30 days, or never recorded); reload")
+    p = next((f for f in mind.memory_files(cfg) if mapproved.key(f) == c["path"]), Path(c["path"]))  # as cfg names it
+    name = mstate.held_name(p)
+    if c.get("undone") is not None:
+        raise ValueError(f"{name}: that change was already undone")
+    latest = [x for x in led.changes if x["path"] == c["path"] and x.get("undone") is None][-1]
+    if latest["id"] != c["id"]:
+        raise ValueError(f"{name}: undo the newer change first")
+    if not is_memory_note(cfg, p) or p.is_symlink() or not p.is_file() or mapproved.key(p) != c["path"]:
+        raise ValueError(f"{name} is not a memory note any more; nothing undone")
+    try:
+        data = mstate.read_bytes(p)
+    except OSError:
+        data = None
+    if data is None or mapproved.digest(data) != c["sha"] or led.notes.get(c["path"]) != c["sha"] or (
+            base is not None and not hmac.compare_digest(str(base), c["sha"])):
+        raise NoteChanged(f"{name} changed again since; reload and look again (nothing undone)")
+    prev = None
+    if c["kind"] == "changed":
+        prev = mapproved.get_copy(c["prev"], state_dir) or mapproved.previous_bytes(cfg, p, c["prev"])
+        if prev is None or mapproved.digest(prev) != c["prev"]:
+            raise ValueError(f"{name}: keepsake has no copy of the earlier version, so it cannot go back; nothing undone")
+    before = [x for x in led.changes if x["path"] == c["path"] and x["sha"] == c["prev"] and x["ts"] < c["ts"]]
+    day = time.strftime("%Y-%m-%d", time.localtime(before[-1]["ts"])) if before else None
+    return {"change": c, "path": p, "name": name, "data": data, "prev": prev, "day": day}
+
+
+def undo_change_text(plans, cfg=None):
+    """The Undo dialog: short, one screen. One change, or a group (one dialog lists every name). Review R2 I-1: each
+    note is named with its change id, kind, date and project too, so two notes shown as "a note" differ."""
+    def ident(x):
+        c = x["change"]
+        project = _group_project(cfg, x["path"]) if cfg is not None else "?"
+        return (f"{c['id']}, {'new note' if c['kind'] == 'new' else 'changed'} "
+                f"{time.strftime('%Y-%m-%d', time.localtime(c['ts']))}, project {project}")
+
+    def what(x):
+        if x["change"]["kind"] == "new":
+            return "This new note is removed."
+        return f"It goes back to the version from {x['day']}." if x["day"] else "It goes back to the version you approved."
+    tail = ("The current text goes to the trash for 30 days (review page, Memories tab). Future changes to "
+            + ("this note" if len(plans) == 1 else "these notes") + " will wait for your OK.")
+    if len(plans) == 1:
+        x = plans[0]
+        head = (f"Undo {x['name']}? " if x["change"]["kind"] == "new" else f"Undo the change to {x['name']}? ")
+        return head + what(x) + f"\n({ident(x)})\n\n" + tail
+    rows = "\n".join(f"- {x['name']} ({ident(x)}): {what(x)}" for x in plans)
+    return f"Undo these {len(plans)} changes?\n\n{rows}\n\n" + tail
+
+
+def undo_changes(cfg, items, confirm=None, state_dir=None, lock_timeout=None):
+    """B26: undo up to BATCH_MAX changes the policy accepted, after ONE short dialog (shown here; `confirm(info)` only
+    for tests). items: [(change id, base sha or None)]. All or nothing. Changed note: its current text goes to the
+    trash (not `forgotten`: a restore waits for approval) and the earlier version is written back; new note: it goes
+    to the trash and leaves memory. Either way its later outside changes wait for the owner (`ask`). Returns the
+    paths."""
+    import mapproved, mstate
+    items = list(items or [])
+    if not 1 <= len(items) <= BATCH_MAX:
+        raise ValueError(f"undo 1 to {BATCH_MAX} changes at a time")
+    led = mapproved.load(state_dir)
+    if led.status != "ok" or led.version != mapproved.CURRENT:
+        raise ValueError(f"the approval ledger is {led.error or led.status}; nothing undone (`mind doctor`)")
+    plans = [_undo_plan(cfg, led, cid, base, state_dir) for cid, base in items]
+    if len({x["change"]["path"] for x in plans}) != len(plans):
+        raise ValueError("the same note is selected twice; undo one change per note at a time")
+    text = undo_change_text(plans, cfg)
+    info = {"text": text, "description": text, "name": plans[0]["name"], "count": len(plans),
+            "paths": [str(x["path"]) for x in plans]}
+    title = "Undo change" if len(plans) == 1 else f"Undo {len(plans)} changes"
+    with _locked(mstate.root(state_dir) / ".approve.lock", timeout=lock_timeout) as got:
+        if not got:
+            raise Busy("another approval dialog is open")
+        if not (confirm(info) if confirm else mac_confirm(info, text, "Undo", title=title)):
+            raise NeedsUser(f"not undone: {_who()} did not click Undo in the {_dialog()}{_why()}")
+        trash = _trash(state_dir)
+        made = []
+
+        def cleanup():
+            for t in made:
+                for ext in (".md", ".json"):
+                    try:
+                        (trash / f"{t}{ext}").unlink()
+                    except OSError:
+                        pass
+
+        def before():  # the current text of every note goes to the trash first
+            trash.mkdir(parents=True, exist_ok=True)
+            try:
+                _to_trash()
+            except BaseException:
+                cleanup()
+                raise
+            return cleanup
+
+        def _to_trash():
+            for x in plans:
+                f, text_now = x["path"], x["data"].decode("utf-8", "replace")
+                fm = mind.frontmatter_all(text_now)
+                tid = f"t-{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}"
+                lines = []
+                if x["change"]["kind"] == "new":
+                    idx = f.parent / "MEMORY.md"
+                    hit = _index_line_re(f.name)
+                    try:
+                        lines = [l.rstrip("\n") for l in idx.read_text(encoding="utf-8").splitlines() if hit.search(l)]
+                    except OSError:
+                        lines = []
+                x["tid"], x["lines"] = tid, lines
+                made.append(tid)
+                (trash / f"{tid}.md").write_bytes(x["data"])
+                _atomic_json(trash / f"{tid}.json", {
+                    "path": str(f), "file": f.name, "project": _project_of(cfg, f), "name": _unq(fm.get("name")) or f.stem,
+                    "description": _unq(fm.get("description")), "id": tid, "deleted": time.strftime("%Y-%m-%d %H:%M"),
+                    "deleted_ts": time.time(), "memory_lines": lines, "muted": False, "undone_change": x["change"]["id"]})
+
+        def after():  # the files go back (the ledger already says so: a failure here leaves the note waiting)
+            for x in plans:
+                f = x["path"]
+                if x["change"]["kind"] == "changed":
+                    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f".{f.name}.", suffix=".tmp")
+                    try:
+                        with os.fdopen(fd, "wb") as fh:
+                            fh.write(x["prev"]); fh.flush(); os.fsync(fh.fileno())
+                        os.replace(tmp, f)
+                    except BaseException:
+                        Path(tmp).unlink(missing_ok=True)
+                        raise
+                else:
+                    f.unlink()
+                    if x["lines"]:
+                        hit = _index_line_re(f.name)
+                        _edit_index(f.parent / "MEMORY.md", lambda prev, hit=hit: "".join(
+                            l for l in (prev or "").splitlines(keepends=True) if not hit.search(l)), state_dir)
+                    if str(f) in mstate.muted(state_dir):
+                        mstate.update_muted(remove=[f], state_dir=state_dir)
+        with _locked(trash / ".lock"):
+            done = mapproved.undo_record([(x["change"]["id"], x["path"]) for x in plans], state_dir, before, after)
+    try:  # recall reads the index: the undone text leaves it now, not at the next `mind index`
+        import mindex
+        db = mindex.default_db(cfg)
+        try:
+            if mversion.index_writable(db):
+                mindex.update(cfg, db)
+        finally:
+            db.close()
+    except Exception as err:
+        mstate.log_error("undo reindex", err, state_dir)
+    _record("undo-change", [{"path": str(x["path"]), "change": x["change"]["id"], "kind": x["change"]["kind"],
+                             "sha": x["change"]["sha"], "prev": x["change"]["prev"]} for x in plans], state_dir)
+    return [x["path"] for x in plans]
+
+
+def undo_change(cfg, change_id, confirm=None, base=None, state_dir=None, lock_timeout=None):
+    """One change (the plan's signature): see undo_changes."""
+    return undo_changes(cfg, [(change_id, base)], confirm=confirm, state_dir=state_dir, lock_timeout=lock_timeout)[0]
+
+
+# ------------------------------------------------------------------ the approval setting (B26)
+
+class InClaudeCode(PermissionError):
+    """A command that is the owner's own choice was run as a Claude Code tool."""
+
+
+def set_approval(cfg, wait_for, confirm=None, state_dir=None):
+    """`mind approval rules|everything|--wait T,...` (B26): which note types wait for the owner. The owner's own terminal
+    only (refused inside Claude Code; the guard denies it from tools too); a change that makes FEWER types wait shows a
+    short dialog first (`confirm(info)` only for tests). Rules (feedback, user) always wait. Returns (before, after)."""
+    import mapproved, mstate
+    if mind._in_claude_code():
+        raise InClaudeCode("refused: `mind approval` is your own choice, so it runs only in your own terminal, not from "
+                           "Claude Code. Nothing changed.")
+    want = {str(t).strip() for t in wait_for if str(t).strip()}
+    bad = sorted(want - set(mapproved.TYPES))
+    if bad:
+        raise ValueError(f"unknown note type(s): {', '.join(bad)} (types: {', '.join(mapproved.TYPES)})")
+    want |= set(mapproved.RULE_TYPES)  # rules always wait
+    led = mapproved.load(state_dir)
+    if led.status != "ok" or led.version != mapproved.CURRENT:
+        raise ValueError(f"the approval ledger is {led.error or led.status}; nothing changed (`mind doctor`)")
+    before = led.wait_for()
+    after = [t for t in mapproved.ORDER if t in want]
+    if set(after) == before:
+        return sorted(before), after
+    with _locked(mstate.root(state_dir) / ".approve.lock") as got:
+        if not got:
+            raise Busy("another approval dialog is open")
+        if not set(after) >= before:  # fewer types wait: the owner confirms in a dialog
+            freed = ", ".join(t for t in mapproved.ORDER if t in before and t not in after)
+            text = (f"Let fewer notes wait for your OK?\n\nNow: {mapproved.policy_name(before)}.\nAfter: "
+                    f"{mapproved.policy_name(after)}.\n\n{freed} notes that Claude writes will go live without asking. "
+                    "They are listed in `mind changes`, where you can undo each one.")
+            info = {"text": text, "description": text, "name": "approval", "before": sorted(before), "after": after}
+            if not (confirm(info) if confirm else mac_confirm(info, text, "Change", title="Approval setting")):
+                raise NeedsUser(f"not changed: {_who()} did not click Change in the {_dialog()}{_why()}")
+        if not mapproved.set_policy(after, by="owner", state_dir=state_dir):
+            raise ValueError("the approval ledger could not be written; nothing changed (`mind doctor`)")
+    _record("approval", [{"before": sorted(before), "after": after}], state_dir)
+    return sorted(before), after
 
 
 # ------------------------------------------------------------------ forgetting (human-only delete, 30-day undo)

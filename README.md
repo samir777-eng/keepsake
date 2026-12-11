@@ -329,7 +329,10 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind export agents-md` | your standing rules as a block for an `AGENTS.md` file (see below) |
 | `mind offload add ORIG DEST` | record that files moved to another drive (DEST is the copy); memory then calls them offloaded, not missing, and Claude is told where they went when you name their path (or a distinctive name such as `my_site-2`), once per session. `--copy` records a backup copy (the original stays); `--tar-root DIR` names the folder an archive was made from. Also `list`, `where PATH`, `check`, `remove ORIG` (after you restore) |
 | `mind inbox` | list proposed memories (you accept or reject them yourself) |
-| `mind waiting` | notes Claude wrote by itself that wait for your approval, numbered |
+| `mind waiting` | notes that wait for your approval, numbered: rules Claude wrote by itself, and any note keepsake could not accept by itself (each says why) |
+| `mind changes [--days N]` | facts and links about your projects that changed without your OK in the last 7 days (they went live at once), numbered |
+| `mind changes undo N [N ...]` | put a change back, in your own terminal (asks in a short dialog that names the change's id, date and project); N is the number from the `mind changes` list you last ran in your own terminal, within the hour (a list Claude runs never counts), and the undo is refused if that change moved on since; the text it had goes to the trash for 30 days, and later changes to that note wait for you |
+| `mind approval` | which notes wait for your OK; `mind approval everything` (the old way: every note waits) or `mind approval rules` (the default), in your own terminal |
 | `mind approve N [N ...]` | approve waiting note N, in your own terminal (asks in a dialog); several numbers (up to 10) share one scrolling dialog |
 | `mind rebaseline` | only if keepsake says its approval ledger is lost or damaged: rebuild it from its copy (notes waiting for you stay waiting), or with no copy approve every current note (asks in a dialog that names the recently changed ones) |
 | `mind tools list` | your in-house tools that keepsake tells every session about, and which wait for your approval (see below) |
@@ -390,10 +393,22 @@ lists notes that may still disagree.
 **Deciding on proposed memories:** type `memory accept N` or `memory reject N` as your whole message in Claude Code,
 then click **Save** in the dialog that shows the claim, your own words it came from, and the note it goes to.
 
+**Only rules wait for you.** Notes that tell Claude how to behave or who you are (type `feedback` or `user`) wait for
+your OK. Facts and links about your projects (type `project` or `reference`) go live at once: `mind changes` and the
+review page's "Changed by itself this week" list them, and **Undo** puts any one back (a short dialog; the text it had
+goes to the trash for 30 days, and later changes to that note wait for you). For 7 days such a note carries the tag
+`changed by Claude, not checked by the user` wherever keepsake injects it. keepsake reads the type only from the note's
+own frontmatter, strictly: a missing, unclear or doubled type, a rule turned into a fact, a note that reads like an
+instruction to an AI, has a secret-looking line or hidden characters, is a link, is longer than 64 KB, or whose earlier
+version keepsake has no copy of, waits for you as before. keepsake keeps a copy of every version it recorded in
+`state/copies/` (that is what Undo puts back). To have every note wait, as before, run `mind approval everything` in
+your own terminal. The setting lives in the approval ledger, not in `config.json`.
+
 **Notes Claude writes by itself.** Claude Code's auto-memory lets Claude write notes straight into the memory folders,
 without your Save. keepsake keeps a fingerprint (a sha256 hash; no note text) of every note you approved in
 `state/approved.json`. The first time keepsake runs (`mind init`, or the first session start), every note already there
-counts as approved, once. After that, a note that is new or was changed outside keepsake **waits for your approval**:
+counts as approved, once. After that, a note that is new or was changed outside keepsake and is not a fact or link
+keepsake can accept by itself (above) **waits for your approval**:
 keepsake does not put it into Claude's context, the subagents' rules, other agents (MCP) or the AGENTS.md export. When
 such a note is what a prompt needed, Claude gets one line instead (once per session, in the main conversation only): `[waiting for approval] <file
 name> — ... its text is not shown. Ask the user before acting on this topic`, with only the file name (or "a note" when

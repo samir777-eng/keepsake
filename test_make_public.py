@@ -1205,7 +1205,8 @@ class TestThisRepo(unittest.TestCase):
     def test_private_files_are_left_out(self):
         m = self.manifest()
         for p in ("NEXT-SESSION-PROMPT.md", "PLAN.md", "HANDOFF.md", "ROADMAP.md", "README.md", "eval/gold.json", "eval/RESULTS.md",
-                  "b11-verify.html", "b7-publish.html", "docs/plans/x.md", "bench/.denylist", "bench/B10-SPIKE.md",
+                  "b11-verify.html", "b7-publish.html", "docs/plans/x.md", "docs/superpowers/plans/x.md",
+                  "docs/superpowers/specs/x.md", "bench/.denylist", "bench/B10-SPIKE.md",
                   "bench/b9_spike.py", "state/x.json", "AGENTS.md.bak-1"):
             self.assertEqual(make_public.classify(p, m)[0], "exclude", p)
         for p in ("mind.py", "serve.html", "installer/macos/welcome.html", "test_make_public.py", "check.sh",

@@ -31,6 +31,8 @@ In scope: anything that breaks a guarantee in `THREAT-MODEL.md`. For example:
   for another note's boundary, an `@ line`, a removed or added line or the ending, or hides part of a change;
 - a note written outside keepsake reaching Claude's context, the subagent rules, the MCP server or the `AGENTS.md`
   export while it waits for approval;
+- a `feedback` or `user` note, or a note that fails one of the checks `THREAT-MODEL.md` lists, going live without your
+  approval; a change undone or the approval setting loosened without your own decision in the dialog;
 - the MCP server writing anything, returning muted or waiting notes, secrets it should withhold, or files outside
   memory;
 - the review page (`mind serve`) reachable from another machine or usable by a web page without its token;

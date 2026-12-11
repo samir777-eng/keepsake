@@ -1166,7 +1166,7 @@ PAGE_AR = {
     "tab_inbox": "الوارد",
     "tab_mem": "الذكريات",
     "tab_act": "النشاط",
-    "intro_inbox": "دي حاجات Claude اقترح يفتكرها من كلامك، ولسه ولا حاجة منها اتحفظت. علّم على اللي عايزه، وتقدر تعدّل الجملة قبل ما تحفظ.",
+    "intro_inbox": "دي حاجات Claude اقترح يفتكرها من كلامك، ولسه مفيش حاجة منها اتحفظت. علّم على اللي عايزه، وتقدر تعدّل الجملة قبل ما تحفظ.",
     "h_decisions": "آخر قراراتك من الصفحة دي",
     "intro_decisions": "تقدر تتراجع عن أي حفظ أو رفض لحد 30 يوم. التراجع برضه بيطلعلك مربع على الماك.",
     "intro_mem": "كل الملاحظات اللي Claude فاكرها. «اكتمها» يعني متتذكّرش تاني بس تفضل محفوظة. «انساها» بتوديها السلة 30 يوم.",
@@ -1352,6 +1352,20 @@ PAGE_AR = {
     "no_receipt_notes": "مفيش ملاحظات اتحطت في الإيصال ده.",
     "paused_toast": "الذاكرة وقفت.",
     "resumed_toast": "الذاكرة اشتغلت تاني.",
+    # B26: the "changed by itself" list; written by the implementer, checked by the owner on the page before merge
+    "c_h": "اتغيّرت لوحدها الأسبوع ده",
+    "c_intro": "الحقائق واللينكات اللي تخص مشاريعك بتشتغل على طول من غير ما تستنى موافقتك. القواعد (إزاي Claude يتصرّف، أو حاجات عنك) لسه مستنية موافقتك تحت. أي تغيير هنا تقدر تتراجع عنه بزرار «تراجع».",
+    "c_empty": "مفيش حاجة اتغيّرت لوحدها الأسبوع ده.",
+    "c_new": "ملاحظة جديدة",
+    "c_changed": "اتغيّرت",
+    "c_on": "يوم {d}",
+    "c_changed_again": "اتغيّرت تاني بعد كده؛ حمّل الصفحة تاني قبل ما تتراجع عنها.",
+    "c_select": "اختار #{n} عشان تتراجع عنها مع غيرها",
+    "undo_sel": "اتراجع عن اللي اخترته ({n})",
+    "reverted_toast": "اتراجعت عن {n}. النص اللي كان فيها راح السلة 30 يوم، وأي تغيير جاي فيها هيستنى موافقتك.",
+    "show_change": "اعرض التغيير",
+    "hide_change": "اقفل التغيير",
+    "c_no_diff": "مفيش نسخة قديمة أقارن بيها؛ اقرا النص كله.",
 }
 
 
@@ -1594,6 +1608,99 @@ class TestApproveBatchRoute(ServerBase):  # B24: the group approval endpoint kee
             self.assertIn(k, t["en"], k); self.assertIn(k, t["ar"], k)
         self.assertIn('too_long === "approve_group"', html); self.assertIn("err.data.alone", html)
         self.assertIn('err.data.alone === "too_wide"', html)  # round 3: the view refused a too-wide line
+
+
+class TestChangesPage(ServerBase):  # B26 T8: the "changed by itself this week" list and its Undo
+    def setUp(self):
+        super().setUp()
+        import mapproved, mversion
+        self.mapproved = mapproved
+        mversion.migrate(self.cfg)
+        self.fact = self.g / "zebra-port.md"
+        self.fact.write_bytes(b"---\nname: zebra-port\ndescription: the zebra deploy listens on port 7300\nmetadata:\n"
+                              b"  type: project\n---\n\nPort 7300.\n")
+        self.rule = self.g / "always-zebra.md"
+        self.rule.write_bytes(b"---\nname: always-zebra\ndescription: always deploy the zebra service first\nmetadata:\n"
+                              b"  type: feedback\n---\n\nRule.\n")
+
+    def test_api_changes_lists_and_records(self):
+        self.assertEqual(self.mapproved.load(self.state).changes, [])
+        js = self.get("/api/changes")
+        self.assertEqual(js["days"], 7); self.assertEqual(js["policy"], "Only rules wait (feedback, user)")
+        c, = js["items"]
+        self.assertEqual((c["n"], c["name"], c["kind"], c["type"], c["project"]), (1, "zebra-port", "new", "project", "global"))
+        self.assertIn("Port 7300.", c["text"]); self.assertNotIn("path", c)
+        self.assertRegex(c["id"], r"^c-[0-9a-f]{8}$")
+        self.assertEqual(c["sha"], self.mapproved.digest(self.fact.read_bytes()))
+        self.assertFalse(c["undone"]); self.assertFalse(c["changed_again"])
+        self.assertEqual(len(self.mapproved.load(self.state).changes), 1)  # recorded by the GET
+        old = self.target.read_bytes()
+        self.target.write_bytes(old.replace(b"12-hour", b"24-hour"))
+        rows = {x["name"]: x for x in self.get("/api/changes")["items"]}
+        self.assertIn("24-hour", rows["rota-clock-convention"]["diff"]); self.assertIn("12-hour", rows["rota-clock-convention"]["diff"])
+        st, _, _, _ = self.req("GET", "/api/changes", token=False)
+        self.assertEqual(st, 403)
+
+    def test_api_changes_undo_token_origin_dialog(self):
+        c, = self.get("/api/changes")["items"]
+        body = {"items": [{"id": c["id"], "base": c["sha"]}]}
+        st, _, _, _ = self.req("POST", "/api/changes/undo", body, token=False)
+        self.assertEqual(st, 403)
+        st, _, _, _ = self.req("POST", "/api/changes/undo", body, origin="http://evil.example")
+        self.assertEqual(st, 403)
+        self.assertTrue(self.fact.exists()); self.assertEqual(self.confirm.calls, [])
+        self.post("/api/changes/undo", {"items": [{"id": c["id"], "base": "0" * 64}]}, status=409)  # the page's base
+        self.post("/api/changes/undo", {"items": [{"id": "c-zz", "base": c["sha"]}]}, status=400)
+        self.post("/api/changes/undo", {"items": []}, status=400)
+        self.confirm.ok = False
+        js = self.post("/api/changes/undo", body, status=409)
+        self.assertTrue(js["cancelled"]); self.assertTrue(self.fact.exists())
+        self.confirm.ok = True
+        js = self.post("/api/changes/undo", body)
+        self.assertEqual(js["undone"], [{"name": "zebra-port"}])
+        self.assertEqual(self.confirm.calls[-1][0], "undo_change")
+        self.assertIn("This new note is removed.", self.confirm.calls[-1][1][0]["claim"])
+        self.assertFalse(self.fact.exists())
+        c2, = self.get("/api/changes")["items"]
+        self.assertTrue(c2["undone"]); self.assertIsNone(c2["n"])
+
+    def test_r1_m3_changes_never_read_a_path_from_the_ledger(self):
+        secret = self.tmp / "secret.txt"
+        secret.write_bytes(b"TOP SECRET KEY MATERIAL\n")
+        h = self.mapproved.digest(secret.read_bytes())
+        forged = {"id": "c-0000f00d", "path": str(secret.resolve()), "kind": "new", "sha": h, "prev": None,
+                  "type": "project", "prev_type": None, "ts": __import__("time").time()}
+        self.mapproved._update(lambda led: led.changes.append(forged), self.state)
+        rows = {c["id"]: c for c in self.get("/api/changes")["items"]}
+        self.assertEqual(rows["c-0000f00d"]["text"], ""); self.assertIsNone(rows["c-0000f00d"]["diff"])
+        self.assertNotIn("TOP SECRET", json.dumps(rows))
+        self.post("/api/changes/undo", {"items": [{"id": "c-0000f00d", "base": h}]}, status=400)
+        self.assertTrue(secret.exists())
+
+    def test_api_waiting_lists_rules_only(self):
+        names = [w["name"] for w in self.get("/api/waiting")["items"]]
+        self.assertEqual(names, ["always-zebra"])
+
+    def test_new_strings_en_ar_present(self):
+        _, _, t = page_tables()
+        keys = ("c_h", "c_intro", "c_empty", "c_new", "c_changed", "c_on", "c_changed_again", "c_select", "undo_sel",
+                "reverted_toast", "show_change", "hide_change", "c_no_diff")
+        for k in keys:
+            self.assertTrue(t["en"].get(k), k); self.assertTrue(t["ar"].get(k), k)
+        self.assertEqual(t["en"]["c_h"], "Changed by itself this week")
+        self.assertEqual(t["en"]["c_empty"], "Nothing changed by itself this week.")
+        self.assertIn("Facts and links about your projects go live at once", t["en"]["c_intro"])
+        self.assertIn("Rules", t["en"]["c_intro"])
+        html = (Path(mserve.__file__).parent / "serve.html").read_text(encoding="utf-8")
+        self.assertIn('"/api/changes"', html); self.assertIn('"/api/changes/undo"', html)
+        self.assertLess(html.index('id="c-box"'), html.index('id="w-box"'))  # above "Waiting"
+
+    def test_page_ar_table_frozen_with_new_keys(self):
+        _, _, t = page_tables()
+        self.assertEqual(list(t["ar"])[-13:], ["c_h", "c_intro", "c_empty", "c_new", "c_changed", "c_on",
+                                               "c_changed_again", "c_select", "undo_sel", "reverted_toast",
+                                               "show_change", "hide_change", "c_no_diff"])
+        self.assertEqual(t["ar"], PAGE_AR)
 
 
 if __name__ == "__main__":
