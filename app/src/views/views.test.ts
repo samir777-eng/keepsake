@@ -9,7 +9,7 @@ import ar from "../i18n/ar.json";
 import { setLang } from "../i18n";
 import type { Lang } from "../i18n";
 import type { Api } from "./common";
-import { primaryButton, visibleCounts } from "./common";
+import { PARTLY, PARTLY_VERBS, primaryButton, visibleCounts, WHY_KEYS } from "./common";
 import type { Section, Unmount } from "./common";
 import { handleKey, onCounts } from "../keys";
 import type { Nav } from "../keys";
@@ -77,7 +77,10 @@ const click = (sel: string) => {
 const dialog = () => $('[role="alertdialog"]');
 const confirmOk = () => click('[role="alertdialog"] .ok');
 const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-const status = () => $(".status")?.textContent ?? "";
+/** What the view says now: the list's status line and any card's own message line (a change started on a card is
+ *  answered there, next to its buttons). */
+const status = () => [...document.querySelectorAll(".status, .card-status")].map(e => e.textContent ?? "").filter(Boolean).join(" ");
+const onCard = () => $(".detail .card-status")?.textContent ?? "";
 const checkbox = (id: string) => $<HTMLInputElement>(`[data-id="${id}"] input`)!;
 
 afterEach(() => {
@@ -149,7 +152,26 @@ test("note_changed_reloads_and_explains", async () => {
   click(".detail button.approve");
   await settle();
   expect(api.reads.filter(r => r[0] === "rules").length).toBe(2);
-  expect(status()).toContain("This note changed while it was open. Look again.");
+  expect(status()).toContain(en.err_note_changed);
+  // said once, on the card next to Approve (a live region), without keepsake's repeating English tail
+  expect(onCard()).toBe(en.err_note_changed);
+  expect($(".list-pane .status")?.textContent).toBe("");
+  // spoken by the view's persistent live region (the card's line is drawn again with the card)
+  expect($(".detail .card-status")?.getAttribute("role")).toBeNull();
+  expect($(".card-announcer")?.getAttribute("role")).toBe("status");
+  expect($(".card-announcer")?.textContent).toBe(en.err_note_changed);
+  expect(document.body.textContent).not.toContain("n1 changed");
+});
+
+test("a_group_approve_that_hit_a_changed_note_says_so_in_the_list", async () => {
+  const api = fakeApi({ acts: { approve: refusal("note_changed", "n1 changed") } });
+  mountRules(root(), api);
+  await settle();
+  click('[data-id="n1"] input');
+  click("button.approve-selected");
+  await settle();
+  expect($(".list-pane .status")?.textContent).toBe(en.err_note_changed);
+  expect(onCard()).toBe("");
 });
 
 test("cancelled_changes_nothing_on_screen", async () => {
@@ -232,7 +254,7 @@ test("app_busy_is_said_plainly", async () => {
 });
 
 test("a_group_that_stopped_part_way_reloads_and_shows_keepsakes_words_isolated", async () => {
-  const api = fakeApi({ acts: { reject: refusal("refused", "1 of 2 trashed, then: disk full") } });
+  const api = fakeApi({ acts: { reject: refusal("refused", "1 of 2 moved to the trash, then: disk full") } });
   mountRules(root(), api);
   await settle();
   click('[data-id="n1"] input'); click('[data-id="n2"] input');
@@ -242,9 +264,11 @@ test("a_group_that_stopped_part_way_reloads_and_shows_keepsakes_words_isolated",
   confirmOk();
   await settle();
   expect(api.reads.filter(r => r[0] === "rules").length).toBe(2);
-  expect(status()).toContain(en.err_refused);
+  // one was done: said first, and never "keepsake did not make this change"
+  expect(status()).toContain("1 of 2 were done before it stopped. The rest were not done.");
+  expect(status()).not.toContain(en.err_refused);
   const theirs = $(".status .from-keepsake");
-  expect(theirs?.textContent).toBe("1 of 2 trashed, then: disk full");
+  expect(theirs?.textContent).toBe("1 of 2 moved to the trash, then: disk full");
   expect(theirs?.getAttribute("dir")).toBe("auto");
 });
 
@@ -379,7 +403,7 @@ test("a_suggestion_that_changed_reloads_and_says_so", async () => { // Task 11: 
   await settle();
   expect(api.acts.length).toBe(1); // never retried
   expect(api.reads.filter(r => r[0] === "inbox").length).toBe(2);
-  expect(status()).toContain("This suggestion changed while it was open. Look again.");
+  expect(onCard()).toBe(en.err_suggestion_changed);
   expect(status()).not.toContain(en.err_note_changed);
 });
 
@@ -580,6 +604,8 @@ test("health_fix_button_only_when_fix_present", async () => {
   expect(api.acts).toEqual([["fix", { fix: "reindex" }]]);
   expect(document.querySelectorAll(".health-item").length).toBe(0); // fresh health from the fix's answer
   expect(document.body.textContent).toContain(en.health_empty);
+  expect($(".health .health-status")?.textContent).toBe(en.done_fixed); // said in the Health group, by its button
+  expect($(".list-pane .status")?.textContent).toBe("");
 });
 
 test("language_change_goes_through_settings_set_without_confirm", async () => {
@@ -1019,7 +1045,7 @@ test("typed_wording_is_dropped_when_the_claim_changed_on_refresh", async () => {
   changed = true;
   onCounts(counts({ inbox: 3 }), counts({ inbox: 4 }), navFor("inbox", view));
   await settle();
-  expect(status()).toContain(en.err_note_changed);
+  expect(status()).toContain(en.err_suggestion_changed);
   expect($("textarea.claim-edit")).toBeNull();
   expect($(".detail .card-title")?.textContent).toBe("Keep replies to one line");
   expect(checkbox("101").checked).toBe(false);
@@ -1041,4 +1067,181 @@ test("an_older_list_read_answering_late_never_draws_over_a_newer_one", async () 
   answers[0](fixture("rules"));
   await settle();
   expect($('[data-id="n3"]')).toBeNull();
+});
+
+// ------------------------------------------------------------------------------------- Arabic display (fix wave)
+
+test("health_summary_is_the_apps_own_words_in_arabic_and_keepsakes_lines_stay_ltr", async () => {
+  setLang("ar");
+  mountSettings(root(), fakeApi());
+  await settle();
+  const summary = $(".health .summary")?.textContent ?? "";
+  expect(summary).toBe(ar.health_look.replace("{n}", "1")); // counted from the levels (1 warn, 1 info)
+  expect(summary).not.toContain("thing(s)");
+  expect($(".health .health-details")?.textContent).toBe(ar.health_details);
+  const line = $(".health-text")!;
+  expect(line.getAttribute("dir")).toBe("ltr");
+  expect(line.getAttribute("lang")).toBe("en");
+});
+
+test("health_summary_in_english_and_all_good", async () => {
+  mountSettings(root(), fakeApi({ data: { health: { items: [{ level: "info", text: "12 notes", fix: null }], ollama: "off", summary: "x" } } }));
+  await settle();
+  expect($(".health .summary")?.textContent).toBe(en.health_ok);
+  expect($(".health .health-details")).toBeNull(); // English: keepsake's words need no label
+});
+
+test("paths_show_label_then_an_isolated_ltr_value", async () => {
+  setLang("ar");
+  const api = fakeApi();
+  mountSettings(root(), api);
+  await settle();
+  click("button.look-again");
+  await settle();
+  const paths = [...document.querySelectorAll(".where .path")];
+  expect(paths.map(p => p.querySelector(".path-label")?.textContent)).toEqual([ar.mind_label, ar.python_label]);
+  const values = paths.map(p => p.querySelector("bdi.path-value")!);
+  expect(values.map(v => [v.getAttribute("dir"), v.textContent])).toEqual([["ltr", "/k/mind.py"], ["ltr", "/usr/bin/python3"]]);
+  expect($(".where")?.textContent).not.toContain(":"); // no colon left to land on the wrong side
+});
+
+test("cards_say_global_type_and_why_in_the_apps_words", async () => {
+  const base = (fixture("rules") as { items: Record<string, unknown>[] }).items[0];
+  const api = fakeApi({ data: { rules: { items: [{ ...base, why: "rule" }], ledger: "ok", max: 10 } } });
+  setLang("ar");
+  mountRules(root(), api);
+  await settle();
+  expect($(".detail .meta")?.textContent).toContain(ar.scope_global);
+  expect($(".detail .meta")?.textContent).not.toContain("global");
+  expect($(".detail .why")?.textContent).toBe(`${ar.why_label}: ${ar.why_rule}`);
+  expect($('[data-id="n1"]')?.textContent).toContain(ar.scope_global);
+});
+
+test("every_why_key_keepsake_knows_has_words", () => {
+  const mapproved = readFileSync(fileURLToPath(new NodeURL("../../../mapproved.py", import.meta.url)), "utf8");
+  const block = mapproved.slice(mapproved.indexOf("WHY = {"), mapproved.indexOf("}", mapproved.indexOf("WHY = {")));
+  const keys = [...block.matchAll(/"(\w+)":/g)].map(m => m[1]).sort();
+  expect([...WHY_KEYS].sort()).toEqual(keys);
+  for (const k of keys) expect([k, typeof (ar as Record<string, string>)[`why_${k}`]]).toEqual([k, "string"]);
+});
+
+test("a_setting_change_is_answered_inside_the_settings_group", async () => {
+  const api = fakeApi({ acts: { "settings-set": refusal("busy", "x") } });
+  mountSettings(root(), api);
+  await settle();
+  const box = $<HTMLInputElement>("input.notifications")!;
+  box.click();
+  await settle();
+  expect($(".prefs .prefs-status")?.textContent).toContain(en.err_busy);
+  expect($(".list-pane .status")?.textContent).toBe("");
+});
+
+test("a_refusal_for_a_card_whose_item_went_away_is_said_in_the_list_not_on_the_next_card", async () => {
+  let gone = false;
+  const api = fakeApi({
+    data: { rules: () => (gone ? rulesWithout("n1") : fixture("rules")) },
+    acts: { approve: () => { gone = true; throw refusal("not_waiting", "n1 no longer waits"); } },
+  });
+  mountRules(root(), api);
+  await settle(); // n1 is open
+  click(".detail button.approve");
+  await settle();
+  expect($(".detail article.card")?.getAttribute("data-id")).toBe("n2"); // the next rule took the pane
+  expect(onCard()).toBe("");
+  expect($(".list-pane .status")?.textContent).toContain(en.err_not_waiting);
+});
+
+test("starting_a_settings_change_clears_an_old_message", async () => {
+  const api = fakeApi({ acts: { "settings-set": refusal("busy", "x") } });
+  mountSettings(root(), api);
+  await settle();
+  $<HTMLInputElement>("input.notifications")!.click();
+  await settle();
+  expect($(".prefs-status")?.textContent).toContain(en.err_busy);
+  api.acts.length = 0;
+  $<HTMLInputElement>("input.notifications")!.click();
+  expect($(".prefs-status")?.textContent).toBe(""); // cleared as the new change starts
+});
+
+test("arabic_shows_only_the_apps_sentence_for_a_refusal", async () => {
+  setLang("ar");
+  const api = fakeApi({ acts: { reject: refusal("refused", "1 of 2 moved to the trash, then: disk full") } });
+  mountRules(root(), api);
+  await settle();
+  click('[data-id="n1"] input'); click('[data-id="n2"] input');
+  click("button.reject-selected");
+  await settle();
+  confirmOk();
+  await settle();
+  // no English tail in Arabic, and the one already done is said: never "nothing changed"
+  expect(status()).toBe(`${ar.partly_done.replace("{done}", "1").replace("{total}", "2")} ${ar.partly_rest}`);
+  expect(status()).toContain("تم تنفيذ 1 من 2");
+  expect(status()).not.toContain(ar.err_refused);
+  expect($(".from-keepsake")).toBeNull();
+  setLang("en");
+});
+
+test("an_error_without_a_sentence_says_the_general_one_with_technical_detail_apart", async () => {
+  for (const [lang, words] of [["ar", ar], ["en", en]] as const) {
+    document.body.replaceChildren();
+    setLang(lang);
+    mountRules(root(), fakeApi({ data: { rules: refusal("brand_new_code" as ErrorCode, "something keepsake says") } }));
+    await settle();
+    const p = $(".error")!;
+    expect(p.textContent).toContain(words.err_unknown);
+    expect(p.textContent).not.toContain("undefined");
+    const detail = p.querySelector(".tech-detail bdi")!;
+    expect([detail.getAttribute("dir"), detail.textContent]).toEqual(["ltr", "brand_new_code: something keepsake says"]);
+    expect(p.querySelector(".tech-label")?.textContent).toBe(words.tech_detail);
+  }
+  setLang("en");
+});
+
+test("a_changed_note_in_a_group_says_how_many_were_done_first", async () => {
+  for (const [lang, words] of [["en", en], ["ar", ar]] as const) {
+    document.body.replaceChildren();
+    setLang(lang);
+    const api = fakeApi({ acts: { reject: refusal("note_changed", "1 of 2 moved to the trash, then: n2 changed since the app showed it") } });
+    mountRules(root(), api);
+    await settle();
+    click('[data-id="n1"] input'); click('[data-id="n2"] input');
+    click("button.reject-selected");
+    await settle();
+    confirmOk();
+    await settle();
+    const said = status();
+    expect([lang, said.startsWith(words.partly_done.replace("{done}", "1").replace("{total}", "2"))]).toEqual([lang, true]);
+    expect(said).toContain(words.err_note_changed); // about the note that changed
+    expect(said).not.toContain("changed since the app showed it"); // the race tail stays hidden in both languages
+  }
+  setLang("en");
+});
+
+test("a_single_refusal_naming_a_note_like_1_of_5_steps_claims_no_progress", async () => {
+  for (const [lang, words] of [["en", en], ["ar", ar]] as const) {
+    document.body.replaceChildren();
+    setLang(lang);
+    mountRules(root(), fakeApi({ acts: { approve: refusal("note_changed", "1 of 5 steps changed since the app showed it; look again") } }));
+    await settle();
+    click(".detail button.approve");
+    await settle();
+    const said = status();
+    expect([lang, said]).toEqual([lang, words.err_note_changed]); // no "1 of 5 were done"
+  }
+  setLang("en");
+});
+
+test("mapp_still_starts_a_part_way_group_message_the_way_the_app_reads_it", () => {
+  const mapp = readFileSync(fileURLToPath(new NodeURL("../../../mapp.py", import.meta.url)), "utf8");
+  const forms = [...mapp.matchAll(/f"\{len\(done\)\} of \{len\((\w+)\)\} ([^"]*?)"/g)].map(m => m[2]);
+  expect(forms).toEqual(["moved to the trash, then: ", "{verb}, then: {_message(err)}"]);
+  // the verbs: the literal one, plus every verb _partly is called with
+  const verbs = [forms[0].replace(", then: ", ""),
+    ...[...mapp.matchAll(/_partly\(inbox, ids, before, "\w+", "(\w+)", err\)/g)].map(m => m[1])];
+  expect(verbs.sort()).toEqual([...PARTLY_VERBS].sort());
+  for (const v of verbs) {
+    const sample = `2 of 3 ${v}, then: disk full`;
+    expect([sample, PARTLY.exec(sample)?.slice(1)]).toEqual([sample, ["2", "3"]]);
+  }
+  expect(PARTLY.exec("1 of 5 steps changed since the app showed it")).toBeNull();
 });

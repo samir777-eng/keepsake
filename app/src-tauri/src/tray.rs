@@ -95,7 +95,7 @@ fn notice(n: usize, lang: &str) -> Notice {
 pub fn menu_text(rules: Option<u64>, lang: &str) -> (String, String, String) {
     let n = rules.map(|n| format!(" ({n})")).unwrap_or_default();
     if lang == "ar" {
-        ("افتح keepsake".into(), format!("القواعد{n}"), "إنهاء".into())
+        ("فتح keepsake".into(), format!("القواعد{n}"), "إنهاء".into())
     } else {
         ("Open keepsake".into(), format!("Rules{n}"), "Quit".into())
     }

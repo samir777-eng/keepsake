@@ -7,7 +7,7 @@ import type { InboxItem, ReadData } from "../contract";
 import { h } from "../dom";
 import { t } from "../i18n";
 import type { I18nKey } from "../i18n";
-import { card, changeButton, emptyState, handle, hasCodeMarker, list, partsOf, runChange, viewShell } from "./common";
+import { card, changeButton, emptyState, handle, hasCodeMarker, list, partsOf, projectLabel, runChange, typeLabel, viewShell } from "./common";
 import type { Api, Unmount, ViewCtx } from "./common";
 
 /** keepsake's mark for a suggestion whose project it does not know (mcapture.UNKNOWN). */
@@ -51,6 +51,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     const seen = new Map(items.map(x => [x.id, claimOf(x)]));
     items = data.items;
     let moved = false;
+    let openMoved = false;
     for (const x of items) {
       const before = seen.get(x.id);
       if (before === undefined || before === claimOf(x)) continue;
@@ -58,7 +59,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
       if (picked.includes(id)) { picked = picked.filter(p => p !== id); moved = true; }
       if (edits.delete(id)) moved = true; // wording typed against the old claim is not kept
       if (editingId === id) { editingId = null; moved = true; }
-      if (openId === id) moved = true;
+      if (openId === id) openMoved = true;
     }
     max = data.max;
     picked = picked.filter(id => byId(id));
@@ -66,7 +67,8 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     if (editingId !== null && !byId(editingId)) editingId = null;
     drawList();
     loaded = true;
-    if (moved) v.say(t("err_note_changed"));
+    if (openMoved && openId !== null) v.sayOnCard(t("err_suggestion_changed"), openId); // a suggestion, said on its card
+    else if (moved) v.say(t("err_suggestion_changed"));
   }
 
   function drawList(): void {
@@ -83,8 +85,8 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     const target = current ?? (openId !== null || !loaded ? items[0] : undefined);
     const l = list(items, i => h("span", {},
       h("span", { class: "row-title", dir: "auto" }, edits.get(i.id) ?? i.claim),
-      h("small", {}, i.scope === UNKNOWN_SCOPE ? t("scope_unknown_short") : h("span", { dir: "auto" }, i.scope),
-        i.type ? ` · ${i.type}` : null)),
+      h("small", {}, i.scope === UNKNOWN_SCOPE ? t("scope_unknown_short") : h("span", { dir: "auto" }, projectLabel(i.scope)),
+        i.type ? ` · ${typeLabel(i.type)}` : null)),
     {
       key: i => i.id, multi: true, max, label: "inbox",
       picked, openId: target?.id ?? null,
@@ -136,7 +138,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     }, t("edit_claim"));
     editB.disabled = blocked;
     const c = card({
-      title: "", project: i.scope === UNKNOWN_SCOPE ? undefined : i.scope, lines: [],
+      id: i.id, title: "", project: i.scope === UNKNOWN_SCOPE ? undefined : i.scope, lines: [],
       notes: [
         h("p", { class: "meta" }, t("claim_label"), i.age_days !== null ? ` · ${t("age_days", { n: i.age_days })}` : ""),
         i.scope === UNKNOWN_SCOPE ? h("p", { class: "note-line" }, t("scope_unknown_hint")) : null,
@@ -147,8 +149,8 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
         section("paragraph_label", i.paragraph),
       ],
       actions: [
-        changeButton(t("keep"), { cls: "keep", primary: true, role: "item", onClick: () => { void keep([i.id]); } }),
-        changeButton(t("drop"), { cls: "drop", onClick: () => { void drop([i.id]); } }),
+        changeButton(t("keep"), { cls: "keep", primary: true, role: "item", onClick: () => { void keep([i.id], i.id); } }),
+        changeButton(t("drop"), { cls: "drop", onClick: () => { void drop([i.id], i.id); } }),
         editB,
       ],
     });
@@ -159,23 +161,23 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
 
   const chosen = (ids: string[]) => items.filter(i => ids.includes(i.id)).map(i => i.id);
 
-  async function keep(ids: string[]): Promise<void> {
+  async function keep(ids: string[], onCard?: string): Promise<void> {
     const sel = chosen(ids);
     if (!sel.length) return;
     const mine = Object.fromEntries(sel.filter(id => edits.has(id)).map(id => [id, edits.get(id) as string]));
     await runChange(api, v, {
-      cmd: "inbox-keep", args: Object.keys(mine).length ? { ids: sel, edits: mine } : { ids: sel }, reload: load,
+      onCard, cmd: "inbox-keep", args: Object.keys(mine).length ? { ids: sel, edits: mine } : { ids: sel }, reload: load,
       explain: { note_changed: "err_suggestion_changed" },
       done: d => [t("done_kept", { n: d.saved.length })],
     });
   }
 
-  async function drop(ids: string[]): Promise<void> {
+  async function drop(ids: string[], onCard?: string): Promise<void> {
     const sel = chosen(ids);
     if (!sel.length) return;
     const one = byId(sel[0]);
     await runChange(api, v, {
-      cmd: "inbox-drop", args: { ids: sel }, reload: load,
+      onCard, cmd: "inbox-drop", args: { ids: sel }, reload: load,
       confirm: sel.length === 1 && one ? partsOf("confirm_drop_one", { title: edits.get(one.id) ?? one.claim }) : partsOf("confirm_drop_many", { n: sel.length }),
       ok: t("drop"),
       done: d => [t("done_dropped", { n: d.rejected.length })],

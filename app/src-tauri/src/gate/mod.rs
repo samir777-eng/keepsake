@@ -107,7 +107,7 @@ pub const RUN_TIME_STRONG: [&str; 2] = ["edit", "settings-set"];
 pub const NOTE_TYPES: [&str; 4] = ["user", "feedback", "project", "reference"];
 
 /// The few words Rust itself says to the person: the strong-gate reason when keepsake gave none (a settings-set
-/// keepsake tightened at run time). Fixed wording, never note text. The Arabic awaits the owner's check.
+/// keepsake tightened at run time). Fixed wording, never note text. Arabic listed for the owner in docs/app-arabic-review.html.
 pub struct UiText {
     lang: String,
 }
@@ -130,14 +130,25 @@ impl UiText {
     }
 
     /// The strong-gate reason for a loosening of what waits: the note types that stop waiting (keepsake's type names,
-    /// checked against NOTE_TYPES; never note text). The Arabic awaits the owner's check.
+    /// checked against NOTE_TYPES; never note text). In Arabic each type is named in the app's words (i18n type_*).
     pub fn stop_waiting(&self, types: &[&str]) -> String {
-        let list = types.join(", ");
         if self.lang == "ar" {
-            format!("الأنواع دي مش هتستنى موافقتك تاني: {list}")
+            let list: Vec<&str> = types.iter().map(|t| type_ar(t)).collect();
+            format!("إيقاف طلب موافقتك على ملاحظات من نوع: {}", list.join("، "))
         } else {
-            format!("Stop asking your approval for: {list}")
+            format!("Stop asking your approval for: {}", types.join(", "))
         }
+    }
+}
+
+/// A note type in Arabic, as the window names it (app/src/i18n/ar.json type_*); an unknown one as keepsake sent it.
+fn type_ar(t: &str) -> &str {
+    match t {
+        "user" => "عنك",
+        "feedback" => "توجيه",
+        "project" => "مشروع",
+        "reference" => "مرجع",
+        other => other,
     }
 }
 
@@ -680,11 +691,23 @@ mod tests {
     }
 
     #[test]
+    fn touch_id_names_each_type_as_the_window_does() {
+        // the reason the person consents to uses the window's own words (app/src/i18n/ar.json type_*), for every type
+        let ar: serde_json::Value = serde_json::from_str(include_str!("../../../src/i18n/ar.json")).unwrap();
+        for t in NOTE_TYPES {
+            assert_eq!(Some(type_ar(t)), ar[format!("type_{t}")].as_str(), "type {t}");
+        }
+        assert_eq!(type_ar("odd"), "odd", "an unknown type is shown as sent");
+        assert_eq!(UiText::new("ar").stop_waiting(&NOTE_TYPES), "إيقاف طلب موافقتك على ملاحظات من نوع: عنك، توجيه، مشروع، مرجع");
+        assert_eq!(UiText::new("en").stop_waiting(&NOTE_TYPES), "Stop asking your approval for: user, feedback, project, reference");
+    }
+
+    #[test]
     fn a_policy_loosening_goes_straight_to_the_strong_gate_naming_the_types() {
         // a type the person saw waiting stops waiting: Touch ID first, never an in_app attempt
         for (lang, want) in [
             ("en", "Stop asking your approval for: project, reference"),
-            ("ar", "الأنواع دي مش هتستنى موافقتك تاني: project, reference"),
+            ("ar", "إيقاف طلب موافقتك على ملاحظات من نوع: مشروع، مرجع"),
         ] {
             let (r, g) = fakes(Outcome::Passed(Method::Password));
             let args = policy(&["feedback", "user"], &["user", "feedback", "project", "reference"]);

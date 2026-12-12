@@ -116,6 +116,9 @@ EXCLUDE = [
     (r"bench/B[0-9][^/]*\.md", "spike reports measured on the owner's live notes"),
     (r"bench/b[0-9]+_[^/]*\.py", "spike runners that read the owner's live notes"),
     (r"state/.*|bench/\.denylist|bench/\.cache/.*", "private data (never tracked; listed so it can never ship)"),
+    (r"scripts/manual-check/.*|docs/manual-check-ar\.html", "the owner's hands-on check kit for the desktop app (his Mac, his "
+     "Arabic guide)"),
+    (r"docs/app-arabic-review\.html", "private page for the owner to check the Arabic UI strings"),
 ]
 # Fake user names that tests and docs use in example paths. The login of whoever runs this never counts as one.
 PLACEHOLDER_USERS = {"x", "u", "l", "s", "you", "alex", "lina", "someone", "nobody-here", "work"}

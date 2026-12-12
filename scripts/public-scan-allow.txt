@@ -119,3 +119,6 @@ cdbd57790e96e287 docs/README-user.md notes:8598d369  # keepsake's own README wor
 4bfe5fdfb0129df9 app/src-tauri/src/gate/mod.rs secret  # a made-up 64-hex keep digest in a unit test fixture (near line 387 when reviewed)
 e66da70caa5f0cc0 app/tests/e2e/fixtures/note.json secret  # made-up sha values (repeated letters) in a fake note fixture (near line 1 when reviewed)
 fb45ddffdf0e73ae app/tests/fixtures/note.json secret  # made-up sha values (repeated letters) in a fake note fixture (near line 1 when reviewed)
+617d03b721607a84 installer/linux/build.sh notes:b63ecf5f  # keepsake's own build-script header, quoted back by a project note (near line 2 when reviewed)
+16c553d3d523c24b app/src/layout.css notes:c250c3f7  # generic bidi CSS properties that an RTL note also lists (near line 320 when reviewed)
+ae99caddfaecb48d app/src/layout.css notes:c250c3f7  # same CSS run, next line (near line 321 when reviewed)

@@ -13,7 +13,8 @@ import make_public  # noqa: E402
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 PLANTED = "zeta-" + "privateterm"  # a private term the temp repo's denylist names
 EXCLUDED = ("README.md", "PLAN.md", "HANDOFF.md", "eval/gold.json", "b1-gate.html", "docs/plans/x.md",
-            "bench/B9-SPIKE.md", "bench/.denylist")
+            "bench/B9-SPIKE.md", "bench/.denylist", "scripts/manual-check/kit.py", "docs/manual-check-ar.html",
+            "docs/app-arabic-review.html")
 FILES = {
     "mind.py": "print('code')\n",
     "test_mind.py": "print('a test')\n",
@@ -35,6 +36,9 @@ FILES = {
     "bench/benchlib.py": "x = 1\n",
     "bench/corpus/a/MEMORY.md": "- note\n",
     "bench/B9-SPIKE.md": "spike on live notes\n",
+    "scripts/manual-check/kit.py": "print('the owner hands-on check kit')\n",
+    "docs/manual-check-ar.html": "<p>the owner's Arabic check guide</p>\n",
+    "docs/app-arabic-review.html": "<p>the owner's Arabic wording review</p>\n",
 }
 
 
@@ -127,7 +131,8 @@ class TestExport(Base):
                                            "scripts/public-manifest.txt"})
         self.assertEqual((self.out / "README.md").read_text(encoding="utf-8"), FILES["docs/README-user.md"])  # never the dev README
         for gone in ("PLAN.md", "HANDOFF.md", "eval/gold.json", "b1-gate.html", "docs/plans/x.md",
-                     "bench/B9-SPIKE.md", "README.md"):  # bench/.denylist is untracked: never even a candidate
+                     "bench/B9-SPIKE.md", "README.md", "scripts/manual-check/kit.py", "docs/manual-check-ar.html",
+                     "docs/app-arabic-review.html"):  # bench/.denylist is untracked: never even a candidate
             self.assertIn(gone, rep["excluded"])
         self.assertTrue(os.access(self.out / "check.sh", os.X_OK))
         # check.sh and validate ran on a throwaway copy (I2): nothing they wrote is in OUT_DIR

@@ -17,6 +17,8 @@ import type { Api, Unmount, ViewCtx } from "./common";
 /** B26's policy values: "Only rules" waits for rule types; "Everything" for every note type (mcapture.TYPES). */
 export const WAIT_RULES = ["feedback", "user"];
 export const WAIT_ALL = ["user", "feedback", "project", "reference"];
+/** A doctor line at one of these levels needs a look (mapp.NEEDS_LOOK); "info" is a note, not a problem. */
+const NEEDS_LOOK = ["error", "warn"];
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x));
 
@@ -28,6 +30,19 @@ export function mount(root: HTMLElement, api: Api, ctx: ViewCtx = {}): Unmount {
   const where = h("section", { class: "setting-group where" });
   const ollama = h("section", { class: "setting-group ollama" });
   const health = h("section", { class: "setting-group health" });
+  // Each group that changes something has its own message line next to its controls (the same live node each time),
+  // not the list's top. Starting a change clears every old message, also one at the list's top.
+  const groupNote = (cls: string) => {
+    const note = h("p", { class: `card-status ${cls}`, role: "status" });
+    const say = (x: Node | string | null) => {
+      if (x === null) { v.say(null); prefsNote.replaceChildren(); healthNote.replaceChildren(); return; }
+      note.replaceChildren(x);
+    };
+    return { note, shell: { ...v, say, sayOnCard: (x: Node | string) => say(x) } };
+  };
+  const { note: prefsNote, shell: prefsShell } = groupNote("prefs-status");
+  const { note: healthNote, shell: healthShell } = groupNote("health-status");
+  const sayPrefs = prefsShell.say;
   pane.append(prefs, where, ollama, health);
   v.body.replaceChildren();
   v.detail.replaceChildren(pane);
@@ -83,6 +98,7 @@ export function mount(root: HTMLElement, api: Api, ctx: ViewCtx = {}): Unmount {
     start.addEventListener("change", () => { void setLogin(start); });
     kids.push(h("label", { class: "setting check-setting" }, start, " ", t("start_login")));
     if (loginError) kids.push(errorNode(loginError));
+    kids.push(prefsNote); // the same node each time: a message stays across a redraw
     prefs.replaceChildren(...kids);
   }
 
@@ -96,7 +112,7 @@ export function mount(root: HTMLElement, api: Api, ctx: ViewCtx = {}): Unmount {
   async function change(args: { ui_language?: Lang; app_notifications?: boolean; approval_wait_for?: string[];
     expect_wait_for?: string[] }, after?: (d: ReadData["settings"]) => void): Promise<void> {
     controlsOff();
-    const ok = await runChange(api, v, {
+    const ok = await runChange(api, prefsShell, {
       cmd: "settings-set", args, reload: loadSettings, explain: { policy_changed: "err_policy_changed" },
       done: d => { settings = d; after?.(d); return [t("done_setting")]; },
     });
@@ -133,28 +149,32 @@ export function mount(root: HTMLElement, api: Api, ctx: ViewCtx = {}): Unmount {
   }
 
   async function setLogin(box: HTMLInputElement): Promise<void> {
-    v.say(null);
+    sayPrefs(null);
     try {
       login = await api.setStartAtLogin(box.checked);
       loginError = null;
-      v.say(t("done_setting"));
+      sayPrefs(t("done_setting"));
     } catch (e) {
-      v.say(errorNode(e));
+      sayPrefs(errorNode(e));
     }
     box.checked = login === true; // the state Rust last reported
   }
 
   function drawWhere(w: WhereIs | null, failed?: unknown): void {
     const again = h("button", { type: "button", class: "btn quiet look-again", "on:click": () => { void lookAgain(); } }, t("look_again"));
-    const path = (label: I18nKey, p: string) => h("p", { class: "path" }, t(label), ": ", h("bdi", { dir: "ltr" }, p));
+    // A label on its own line, the value under it as one left-to-right run (a path, a version): in Arabic the label
+    // reads right to left and the path stays in order however it wraps, with no colon to land on the wrong side.
+    const path = (label: I18nKey, p: string) => h("div", { class: "path" },
+      h("span", { class: "path-label" }, t(label)), h("bdi", { class: "path-value", dir: "ltr" }, p));
     const kids: (Node | null)[] = [];
     if (failed) kids.push(errorNode(failed));
     else if (w && "python" in w) {
-      kids.push(h("p", {}, t("found_version", { version: w.version })), path("mind_label", w.mind), path("python_label", w.python));
+      kids.push(h("p", { class: "version" }, h("bdi", { dir: "ltr" }, t("found_version", { version: w.version }))),
+        path("mind_label", w.mind), path("python_label", w.python));
     } else if (w) {
       const key = (APP_SAYS.includes(w.code) ? `err_app_${w.code}` : "err_app_not_found_keepsake") as I18nKey;
       kids.push(h("p", { class: "error" }, t(key)),
-        h("p", {}, t("looked_label")), h("ul", { class: "looked" }, ...w.looked.map(p => h("li", {}, h("bdi", { dir: "ltr" }, p)))));
+        h("p", {}, t("looked_label")), h("ul", { class: "looked" }, ...w.looked.map(p => h("li", {}, h("bdi", { class: "path-value", dir: "ltr" }, p)))));
     }
     where.replaceChildren(...group("where_found", ...kids, h("div", { class: "actions" }, again)));
   }
@@ -186,15 +206,21 @@ export function mount(root: HTMLElement, api: Api, ctx: ViewCtx = {}): Unmount {
     lastHealth = hl;
     ollama.replaceChildren(...group("ollama", hl ? h("p", {}, t(`ollama_${hl.ollama}` as I18nKey)) : null));
     if (failed || !hl) {
-      health.replaceChildren(...group("health", failed ? errorNode(failed) : emptyState("loading")));
+      health.replaceChildren(...group("health", failed ? errorNode(failed) : emptyState("loading")), healthNote);
       return;
     }
+    // keepsake's doctor lines are its own English words (a known v1 limit): shown left to right and, in Arabic, under
+    // a "technical details" label. The summary above them is the app's own sentence, counted from the lines' levels.
+    const ar = getLang() === "ar";
     const item = (x: HealthItem) => h("li", { class: `health-item ${x.level ?? ""}`.trim() },
-      h("span", { class: "health-text", dir: "auto" }, x.text),
+      h("span", { class: "health-text", dir: "ltr", lang: "en" }, x.text),
       x.fix ? changeButton(t("fix"), { cls: "fix", onClick: () => { void fix(x.fix as "reindex" | "migrate"); } }) : null);
+    const n = hl.items.filter(x => NEEDS_LOOK.includes(x.level ?? "")).length;
     health.replaceChildren(...group("health",
-      h("p", { class: "summary", dir: "auto" }, hl.summary),
-      hl.items.length ? h("ul", { class: "health-items" }, ...hl.items.map(item)) : emptyState("health_empty")));
+      h("p", { class: "summary" }, n ? t("health_look", { n }) : t("health_ok")),
+      hl.items.length && ar ? h("h3", { class: "health-details" }, t("health_details")) : null,
+      hl.items.length ? h("ul", { class: "health-items" }, ...hl.items.map(item)) : emptyState("health_empty")),
+    healthNote); // the same node each time: the fix's message stays across the redraw
   }
 
   async function loadHealth(): Promise<void> {
@@ -207,7 +233,7 @@ export function mount(root: HTMLElement, api: Api, ctx: ViewCtx = {}): Unmount {
   }
 
   async function fix(name: "reindex" | "migrate"): Promise<void> {
-    await runChange(api, v, {
+    await runChange(api, healthShell, {
       cmd: "fix", args: { fix: name }, reload: loadHealth,
       confirm: partsOf(name === "reindex" ? "confirm_fix_reindex" : "confirm_fix_migrate"),
       ok: t("fix"),

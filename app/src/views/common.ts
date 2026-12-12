@@ -4,7 +4,8 @@ import { KeepsakeError } from "../api";
 import type { act, lookAgain, read, setStartAtLogin, startAtLogin, whereIsKeepsake } from "../api";
 import type { ArgsOf, ChangeCommand, DataOf, DiffRow, ErrorCode } from "../contract";
 import { h } from "../dom";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
+import WORDS_EN from "../i18n/en.json";
 import type { I18nKey, Lang } from "../i18n";
 
 export type Section = "rules" | "changed" | "inbox" | "notes" | "settings";
@@ -147,6 +148,8 @@ export function list<T>(items: T[], render: (item: T) => Node, opts: ListOpts<T>
 
 export type CardOpts = {
   title: string;
+  /** The item this card shows (its list key): a message about a change started here lands only on this card. */
+  id?: string;
   project?: string;
   kind?: "new" | "changed";
   /** A rule that waits for the person: the red stamp. */
@@ -163,7 +166,7 @@ const DIFF_CLASS = { "@": "at", "-": "del", "+": "add" } as const;
 /** The index card: ruled face, red top edge, a rotated "waiting" stamp only when the rule waits. Each line is its own
  *  dir="auto" text block, so an Arabic line in an English note (or the other way round) reads the right way. */
 export function card(o: CardOpts): HTMLElement {
-  const meta = [o.project ? h("span", { dir: "auto" }, o.project) : null,
+  const meta = [o.project ? h("span", { dir: "auto" }, projectLabel(o.project)) : null,
     o.kind ? h("span", {}, t(o.kind === "new" ? "kind_new" : "kind_changed")) : null].filter(x => x !== null);
   const diff = o.diff?.length
     ? h("section", { class: "diff", "aria-label": t("diff_label") }, ...o.diff.map(r =>
@@ -172,7 +175,7 @@ export function card(o: CardOpts): HTMLElement {
         r.op === "@" ? null : h("span", { class: "sr" }, t(r.op === "-" ? "diff_removed" : "diff_added")),
         h("span", { class: "diff-text", dir: "auto" }, r.text))))
     : null;
-  return h("article", { class: o.waiting ? "card waiting" : "card" },
+  return h("article", { class: o.waiting ? "card waiting" : "card", "data-id": o.id ?? false },
     o.waiting ? h("span", { class: "stamp" }, t("waiting")) : null,
     h("header", { class: "card-head" },
       h("h2", { class: "card-title", dir: "auto" }, o.title),
@@ -180,8 +183,30 @@ export function card(o: CardOpts): HTMLElement {
     o.notes?.some(n => n !== null) ? h("div", { class: "card-notes" }, ...o.notes) : null,
     h("div", { class: "card-body" }, ...o.lines.map(l => h("div", { class: "line", dir: "auto" }, l))),
     diff,
+    // The card's own message line, next to its buttons: what happened to a change started here (shell.sayOnCard).
+    // Not a live region itself (it is drawn again with the card): the view's persistent announcer speaks it.
+    o.actions?.length ? h("p", { class: "card-status" }) : null,
     o.actions?.length ? h("div", { class: "actions" }, ...o.actions) : null);
 }
+
+/** keepsake's name for the home memory ("global") in the app's words; any other project name is data, shown as is. */
+export const GLOBAL_SCOPE = "global";
+export function projectLabel(p: string): string {
+  return p === GLOBAL_SCOPE ? t("scope_global") : p;
+}
+
+/** A note type keepsake knows in the app's words; an unknown one is data, shown as is. */
+export function typeLabel(type: string): string {
+  return (TYPE_KEYS as readonly string[]).includes(type) ? t(`type_${type}` as I18nKey) : type;
+}
+const TYPE_KEYS = ["user", "feedback", "project", "reference"] as const;
+
+/** Why a rule waits (mapproved.WHY key) in the app's words; an unknown key is shown as keepsake sent it. */
+export function whyLabel(why: string): string {
+  return (WHY_KEYS as readonly string[]).includes(why) ? t(`why_${why}` as I18nKey) : why;
+}
+export const WHY_KEYS = ["rule", "policy", "update", "unknown_type", "asked", "link", "too_large", "stem", "injection",
+  "secret", "hidden", "no_type", "type_change", "no_copy", "copies_full", "too_many"] as const;
 
 /** A quiet sentence for an empty list or pane. */
 export function emptyState(key: I18nKey): HTMLElement {
@@ -365,28 +390,78 @@ export type Explain = Partial<Record<ErrorCode, I18nKey>>;
  *  against mapp.py): said as its own plain sentence, not the general "did not make this change". */
 const UNDER_CLAUDE_CODE = "mind app changes do not run under Claude Code";
 
-/** A failed call in plain words. keepsake's own message (its words, drawn by keepsake, e.g. "2 of 3 saved, then
- *  ...") follows in its own dir="auto" span; the app's messages are already said by our sentence. */
+/** A failed call in plain words. English: our sentence, then keepsake's own message (its words, drawn by keepsake,
+ *  e.g. "2 of 3 saved, then ...") in its own dir="auto" span. Arabic: our Arabic sentence only, never keepsake's
+ *  English tail. A code the app has no sentence for gets the general sentence plus, apart and left to right, the
+ *  code and keepsake's words as technical detail (in both languages, so no message is ever English-only in Arabic). */
 export function errorNode(e: unknown, explain: Explain = {}): HTMLElement {
-  const own = e instanceof KeepsakeError && e.source === "keepsake" && e.message.trim() !== "";
-  return h("p", { class: "error" }, t(errorKey(e, explain)),
+  const key = errorKey(e, explain);
+  const known = key in WORDS_EN;
+  const msg = e instanceof KeepsakeError ? e.message.trim() : "";
+  if (!known) {
+    const code = e instanceof KeepsakeError ? e.code : "";
+    const detail = [code, msg].filter(Boolean).join(": ");
+    return h("p", { class: "error" }, t("err_unknown"),
+      detail ? h("span", { class: "tech-detail" }, h("span", { class: "tech-label" }, t("tech_detail")),
+        h("bdi", { class: "path-value", dir: "ltr", lang: "en" }, detail)) : null);
+  }
+  // A group that stopped part way: keepsake's message starts "N of M ..." (mapp.py, pinned by a test). Say first, in
+  // both languages, how many were done, and never follow it with a sentence that says nothing changed.
+  const part = e instanceof KeepsakeError && e.source === "keepsake" ? PARTLY.exec(msg) : null;
+  const lead = part ? `${t("partly_done", { done: part[1], total: part[2] })} ` : "";
+  const reason = part && SAYS_NOTHING_CHANGED.includes(key) ? t("partly_rest") : t(key);
+  // A change race (the note or the setting moved while it was open) is said whole by our sentence: keepsake's
+  // English tail would only repeat it ("... changed since the app showed it; look again").
+  const own = getLang() === "en" && e instanceof KeepsakeError && e.source === "keepsake" && msg !== ""
+    && !RACES.includes(e.code);
+  return h("p", { class: "error" }, lead, reason,
     own ? " " : null, own ? h("span", { class: "from-keepsake", dir: "auto" }, (e as KeepsakeError).message) : null);
 }
+
+/** How keepsake's message begins when a group stopped after some items were done: mapp.py's whole
+ *  "{done} of {total} <verb>, then: " shape (verbs pinned by a test against mapp.py), never just "N of M", so a
+ *  single refusal that starts with a note's name ("1 of 5 steps changed ...") is not read as progress. */
+export const PARTLY_VERBS = ["moved to the trash", "saved", "dropped"] as const;
+export const PARTLY = new RegExp(`^(\\d+) of (\\d+) (?:${PARTLY_VERBS.join("|")}), then: `);
+/** Sentences that say nothing changed: after a partial group they give way to "the rest were not done". */
+const SAYS_NOTHING_CHANGED: readonly string[] = ["err_refused", "err_ledger"];
+
+/** keepsake's refusals that mean "it changed while it was open": said once, by the app's own sentence. */
+const RACES: readonly string[] = ["note_changed", "policy_changed"];
 
 /** One view's panes inside `root`: the list pane (title, a status line, the list, the group buttons) and the detail
  *  pane. `root` takes part in the window grid (display: contents). Only the status line is a live region. */
 export function viewShell(root: HTMLElement, title: I18nKey) {
   const status = h("p", { class: "status", role: "status" });
+  // One live region per view that outlives every card redraw, so a message put on a freshly drawn card is announced.
+  const announcer = h("p", { class: "sr card-announcer", role: "status" });
   const head = h("div", { class: "list-head" });
   const body = h("div", { class: "list-body" });
   const tools = h("div", { class: "list-tools" });
-  const listPane = h("section", { class: "list-pane" }, h("h1", {}, t(title)), head, status, body, tools);
+  const listPane = h("section", { class: "list-pane" }, h("h1", {}, t(title)), head, status, body, tools, announcer);
   const detail = h("section", { class: "detail" }, emptyState("loading"));
   root.classList.add("view");
   root.replaceChildren(listPane, detail);
   return {
     listPane, head, status, body, tools, detail,
-    say(x: Node | string | null) { status.replaceChildren(...(x === null ? [] : [x])); },
+    say(x: Node | string | null) {
+      status.replaceChildren(...(x === null ? [] : [x]));
+      if (x === null) {
+        for (const c of detail.querySelectorAll(".card-status")) c.replaceChildren();
+        announcer.textContent = "";
+      }
+    },
+    /** Say it on the card showing item `id`, next to its buttons (where the person clicked). When that card is not
+     *  open any more (the item went away on the reload and another card took its place), the list's status line. */
+    sayOnCard(x: Node | string, id: string) {
+      const card = [...detail.querySelectorAll<HTMLElement>("article.card")].find(c => c.dataset.id === id);
+      const slot = card?.querySelector(".card-status");
+      if (!slot) { status.replaceChildren(x); return; }
+      status.replaceChildren();
+      slot.replaceChildren(x);
+      const words = slot.textContent ?? "";
+      if (announcer.textContent !== words) announcer.textContent = words; // the same words twice are spoken once
+    },
     fail(e: unknown) { body.replaceChildren(errorNode(e)); tools.replaceChildren(); detail.replaceChildren(); },
   };
 }
@@ -404,9 +479,13 @@ export async function runChange<C extends ChangeCommand>(api: Api, shell: Shell,
   prepare?: () => Promise<{ confirm?: Part[] } | null>;
   /** This change's own words for some refusals (the lists are reloaded first, as for every refusal). */
   explain?: Explain;
+  /** Started from the buttons of the card showing this item: a refusal is said on that card, next to them, while
+   *  it is still the open card (shell.sayOnCard); else in the list. */
+  onCard?: string;
 }): Promise<boolean> {
+  const fail = (x: Node | string) => (o.onCard !== undefined ? shell.sayOnCard(x, o.onCard) : shell.say(x));
   if (changing()) {
-    shell.say(t("err_app_busy"));
+    fail(t("err_app_busy"));
     return false;
   }
   let ask = o.confirm;
@@ -419,7 +498,7 @@ export async function runChange<C extends ChangeCommand>(api: Api, shell: Shell,
       if (r === null) return false;
       ask = r.confirm;
     } catch (e) {
-      shell.say(errorNode(e));
+      fail(errorNode(e));
       return false;
     } finally {
       preparing = false;
@@ -430,11 +509,11 @@ export async function runChange<C extends ChangeCommand>(api: Api, shell: Shell,
   shell.say(null);
   const r = await withChangeLock(() => api.act(o.cmd, o.args), o.reload);
   if ("busy" in r) {
-    shell.say(t("err_app_busy"));
+    fail(t("err_app_busy"));
     return false;
   }
   if ("error" in r) {
-    shell.say(errorNode(r.error, o.explain));
+    fail(errorNode(r.error, o.explain));
     return false;
   }
   if ("cancelled" in r.value) return false;

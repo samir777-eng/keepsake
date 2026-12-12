@@ -6,7 +6,7 @@ import type { ReadData, RuleItem } from "../contract";
 import { h } from "../dom";
 import { t } from "../i18n";
 import type { I18nKey } from "../i18n";
-import { card, changeButton, emptyState, handle, list, partsOf, runChange, viewShell } from "./common";
+import { card, changeButton, emptyState, handle, list, partsOf, projectLabel, runChange, viewShell, whyLabel } from "./common";
 import type { Api, Unmount, ViewCtx } from "./common";
 
 export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount {
@@ -44,18 +44,20 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     const seen = new Map(items.map(x => [x.id, x.sha]));
     items = data.items;
     let moved = false;
+    let openMoved = false;
     for (const x of items) {
       const before = seen.get(x.id);
       if (before === undefined || before === x.sha) continue;
       const id = x.id;
       if (picked.includes(id)) { picked = picked.filter(p => p !== id); moved = true; }
-      if (openId === id) moved = true;
+      if (openId === id) openMoved = true;
     }
     max = data.max;
     picked = picked.filter(id => byId(id));
     drawList();
     loaded = true;
-    if (moved) v.say(t("err_note_changed"));
+    if (openMoved && openId !== null) v.sayOnCard(t("err_note_changed"), openId); // on the card it is about, redrawn with the new text
+    else if (moved) v.say(t("err_note_changed"));
   }
 
   function drawList(): void {
@@ -72,7 +74,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     const target = current ?? (openId !== null || !loaded ? items[0] : undefined);
     const l = list(items, r => h("span", {},
       h("span", { class: "row-title", dir: "auto" }, r.title),
-      h("small", {}, h("span", { dir: "auto" }, r.project), " · ", t(r.kind === "new" ? "kind_new" : "kind_changed"),
+      h("small", {}, h("span", { dir: "auto" }, projectLabel(r.project)), " · ", t(r.kind === "new" ? "kind_new" : "kind_changed"),
         r.alone ? " · " : null, r.alone ? h("span", { class: "tag" }, t("alone_tag")) : null)),
     {
       key: r => r.id, multi: true, max, label: "rules",
@@ -106,14 +108,14 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     openId = r.id;
     shown = JSON.stringify(r);
     v.detail.replaceChildren(card({
-      title: r.title, project: r.project, kind: r.kind, waiting: true, lines: r.lines, diff: r.diff,
+      id: r.id, title: r.title, project: r.project, kind: r.kind, waiting: true, lines: r.lines, diff: r.diff,
       notes: [
         r.alone ? h("p", { class: "note-line" }, t("alone_picked", { why: aloneWhy(r) })) : null,
-        r.why ? h("p", { class: "note-line", dir: "auto" }, r.why) : null,
+        r.why ? h("p", { class: "note-line why", dir: "auto" }, t("why_label"), ": ", whyLabel(r.why)) : null,
       ],
       actions: [
-        changeButton(t("approve"), { cls: "approve", primary: true, role: "item", onClick: () => { void approve([r.id]); } }),
-        changeButton(t("reject"), { cls: "reject", onClick: () => { void reject([r.id]); } }),
+        changeButton(t("approve"), { cls: "approve", primary: true, role: "item", onClick: () => { void approve([r.id], r.id); } }),
+        changeButton(t("reject"), { cls: "reject", onClick: () => { void reject([r.id], r.id); } }),
       ],
     }));
   }
@@ -121,20 +123,20 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
   /** The chosen rules in list order, each with the sha keepsake listed. */
   const chosen = (ids: string[]) => items.filter(r => ids.includes(r.id));
 
-  async function approve(ids: string[]): Promise<void> {
+  async function approve(ids: string[], onCard?: string): Promise<void> {
     const sel = chosen(ids);
     if (!sel.length) return;
     await runChange(api, v, {
-      cmd: "approve", args: { items: sel.map(r => ({ id: r.id, sha: r.sha })) }, reload: load,
+      onCard, cmd: "approve", args: { items: sel.map(r => ({ id: r.id, sha: r.sha })) }, reload: load,
       done: d => [t("done_approved", { n: d.approved.length })],
     });
   }
 
-  async function reject(ids: string[]): Promise<void> {
+  async function reject(ids: string[], onCard?: string): Promise<void> {
     const sel = chosen(ids);
     if (!sel.length) return;
     await runChange(api, v, {
-      cmd: "reject", args: { items: sel.map(r => ({ id: r.id, sha: r.sha })) }, reload: load,
+      onCard, cmd: "reject", args: { items: sel.map(r => ({ id: r.id, sha: r.sha })) }, reload: load,
       confirm: sel.length === 1 ? partsOf("confirm_reject_one", { title: sel[0].title }) : partsOf("confirm_reject_many", { n: sel.length }),
       ok: t("reject"),
       done: d => [t("done_trashed", { n: d.trashed.length })],

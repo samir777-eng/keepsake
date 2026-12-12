@@ -220,6 +220,16 @@
   font: 14px/1.5 var(--sans-wide);
 }
 
+.tech-detail {
+  display: block;
+  margin-block-start: 4px;
+  font-size: 12px;
+}
+
+.tech-label {
+  display: block;
+}
+
 .from-keepsake {
   font-family: var(--serif);
 }
@@ -294,8 +304,50 @@ fieldset.setting legend {
 }
 
 .path {
-  margin-block: 4px;
+  margin-block: 8px;
+}
+
+.path-label {
+  display: block;
+  font-size: 13px;
+}
+
+/* Paths, versions and commands shown in Arabic layout: kept as a separate LTR run (wraps after "/" or inside
+   long names, keeps its order), lined up under its label. */
+.path-value {
+  display: inline-block;
+  max-inline-size: 100%;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
   overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+
+.card-status {
+  margin: 10px 0 0;
+  font: 14px/1.5 var(--sans-wide);
+  color: var(--ink);
+}
+
+.card-status:empty {
+  display: none;
+}
+
+.card-status .error {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--stamp);
+}
+
+.health-details {
+  margin: 12px 0 0;
+  font: 600 13px/1.4 var(--sans-wide);
+}
+
+.health-text {
+  unicode-bidi: isolate;
 }
 
 .looked {

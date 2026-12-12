@@ -7,7 +7,7 @@
 import type { NoteDetail, NoteRow, ReadData } from "../contract";
 import { h } from "../dom";
 import { t } from "../i18n";
-import { card, changeButton, emptyState, errorNode, handle, hasCodeMarker, list, partsOf, runChange, viewShell } from "./common";
+import { card, changeButton, emptyState, errorNode, handle, hasCodeMarker, list, partsOf, projectLabel, runChange, typeLabel, viewShell, whyLabel } from "./common";
 import type { Api, Unmount, ViewCtx } from "./common";
 
 export const SEARCH_WAIT_MS = 250;
@@ -35,9 +35,9 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
   project.addEventListener("change", drawList);
   type.addEventListener("change", drawList);
 
-  const options = (sel: HTMLSelectElement, all: string, values: string[]) => {
+  const options = (sel: HTMLSelectElement, all: string, values: string[], label: (x: string) => string) => {
     const keep = sel.value;
-    sel.replaceChildren(h("option", { value: "" }, all), ...values.map(x => h("option", { value: x }, x)));
+    sel.replaceChildren(h("option", { value: "" }, all), ...values.map(x => h("option", { value: x }, label(x))));
     sel.value = values.includes(keep) ? keep : "";
   };
 
@@ -56,8 +56,8 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     last = answer;
     rows = data.items;
     const uniq = (xs: (string | null)[]) => [...new Set(xs.filter((x): x is string => !!x))].sort();
-    options(project, t("all_projects"), uniq(rows.map(r => r.project)));
-    options(type, t("all_types"), uniq(rows.map(r => r.type)));
+    options(project, t("all_projects"), uniq(rows.map(r => r.project)), projectLabel);
+    options(type, t("all_types"), uniq(rows.map(r => r.type)), typeLabel);
     drawList();
   }
 
@@ -101,7 +101,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     }
     const l = list(items, r => h("span", {},
       h("span", { class: "row-title", dir: "auto" }, r.title),
-      h("small", {}, h("span", { dir: "auto" }, r.project), r.type ? ` · ${r.type}` : null,
+      h("small", {}, h("span", { dir: "auto" }, projectLabel(r.project)), r.type ? ` · ${typeLabel(r.type)}` : null,
         r.waiting ? " · " : null, r.waiting ? h("span", { class: "tag attention" }, t("waiting")) : null)),
     { key: r => r.id, label: "notes", onOpen: r => { void openNote(r.id); } });
     v.body.replaceChildren(l);
@@ -146,7 +146,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
   function history(n: NoteDetail): HTMLElement | null {
     if (!n.history.length) return null;
     return h("section", { class: "card-section history" }, h("h3", {}, t("history_label")),
-      h("ul", {}, ...n.history.map(x => h("li", {}, x.date, " · ", h("bdi", { dir: "auto" }, x.what)))));
+      h("ul", {}, ...n.history.map(x => h("li", {}, h("bdi", { dir: "ltr" }, x.date), " · ", h("bdi", { dir: "auto" }, x.what)))));
   }
 
   function drawNote(n: NoteDetail): void {
@@ -158,10 +158,10 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     }, t("edit"));
     editB.disabled = blocked;
     v.detail.replaceChildren(card({
-      title: n.title, project: n.project, waiting: n.waiting, lines: n.lines, diff: n.diff,
+      id: n.id, title: n.title, project: n.project, waiting: n.waiting, lines: n.lines, diff: n.diff,
       notes: [
         blocked ? h("p", { class: "note-line" }, t("edit_blocked_codes")) : null,
-        n.why ? h("p", { class: "note-line", dir: "auto" }, n.why) : null,
+        n.why ? h("p", { class: "note-line why", dir: "auto" }, t("why_label"), ": ", whyLabel(n.why)) : null,
       ],
       actions: [
         editB,
@@ -177,7 +177,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
     ta.value = typeof n.text === "string" ? n.text : n.lines.join("\n");
     const preview = h("div", { class: "edit-preview" });
     const c = card({
-      title: n.title, project: n.project, waiting: n.waiting, lines: [],
+      id: n.id, title: n.title, project: n.project, waiting: n.waiting, lines: [],
       actions: [
         changeButton(t("save"), { cls: "save", primary: true, role: "item", onClick: () => { void save(n, ta.value, preview); } }),
         h("button", { type: "button", class: "btn quiet cancel-edit", "on:click": () => { drawNote(n); } }, t("cancel")),
@@ -190,7 +190,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
 
   async function save(n: NoteDetail, text: string, preview: HTMLElement): Promise<void> {
     await runChange(api, v, {
-      cmd: "edit", args: { id: n.id, sha: n.sha, text }, reload,
+      onCard: n.id, cmd: "edit", args: { id: n.id, sha: n.sha, text }, reload,
       // keepsake's preview first, with every change button off (a double click cannot start a second save); its
       // drawn diff is shown. A rule edit is strong: Touch ID / Windows Hello is its confirmation, no card (R8; Rust
       // decides again on its own). A fact edit asks the card confirm.
@@ -207,7 +207,7 @@ export function mount(root: HTMLElement, api: Api, _ctx: ViewCtx = {}): Unmount 
 
   async function remove(n: NoteDetail): Promise<void> {
     await runChange(api, v, {
-      cmd: "delete", args: { id: n.id, sha: n.sha }, reload,
+      onCard: n.id, cmd: "delete", args: { id: n.id, sha: n.sha }, reload,
       confirm: partsOf("confirm_delete", { title: n.title }),
       ok: t("delete"),
       done: () => [t("done_deleted")],

@@ -302,8 +302,10 @@ it off in Settings. Closing the window hides it; **Quit** is in the tray / menu-
 - Making fewer note types wait (Settings, "What waits") asks Touch ID / Windows Hello / your password too, naming
   the types that stop waiting; making more types wait needs no prompt. If the setting changed elsewhere while the
   window showed it, nothing changes and the window says so: look again.
-- A suggestion that changed after you pressed Keep is not saved: the inbox is read again and the window says "This
-  suggestion changed while it was open. Look again."
+- A suggestion that changed after you pressed Keep is not saved: the inbox is read again and the card says "This
+  suggestion changed while it was open, so nothing was done with it. Read it again first." A note that changed
+  before you approved, trashed, undid or saved it is handled the same way: the message shows on the card, next to
+  its buttons.
 - The editor starts from the note's (or suggestion's) own text, also when the window shows some characters as codes
   (`<U+…>`). Only a note keepsake cannot read as UTF-8 (or an older keepsake) cannot be edited in the app: edit it in a
   text editor.
@@ -315,7 +317,8 @@ it off in Settings. Closing the window hides it; **Quit** is in the tray / menu-
 `mind.py` and Python the app runs. When it finds none, it lists the places it looked (Claude Code's
 `installed_plugins.json`, the installers' folders, the last pair that worked): install the plugin, then press
 **Look again**. Settings also shows the local search model (Ollama) and **Health**, with a **Fix** button where
-keepsake has one.
+keepsake has one. The Health summary is the app's own sentence; keepsake's detail lines are in English (in
+Arabic they are shown under "Technical details").
 
 If the app says "keepsake does not show notes inside Claude Code", you started it from a Claude Code terminal: open
 it on its own (Applications, Start menu or your applications menu). If it says "This keepsake is older than the app",

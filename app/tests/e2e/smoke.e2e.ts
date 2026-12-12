@@ -63,6 +63,7 @@ describe("keepsake app with a fake mind", () => {
     expect(all[k].confirmed!.method).toBe("biometric");
     await browser.waitUntil(async () => (await $(".status").getText()).length > 0, { timeout: 10_000 });
     expect(await $(".status .error").isExisting()).toBe(false);
+    expect(await $(".card-status .error").isExisting()).toBe(false); // a refusal of a card's change shows on the card
   });
 
   it("an in-app change waits for the card confirm: cancel sends nothing, confirm sends it in_app", async () => {
