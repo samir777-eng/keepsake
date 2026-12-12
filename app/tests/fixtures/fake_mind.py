@@ -93,7 +93,7 @@ def log_lock(log):
         try:
             os.mkdir(lock)
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError):  # Windows: mkdir while another fake's rmdir is pending -> WinError 5
             if time.monotonic() > deadline:
                 refuse("busy", "the fake's log stayed locked for 10 s (" + lock + ")")
             time.sleep(0.005)
