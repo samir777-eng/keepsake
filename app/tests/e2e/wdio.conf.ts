@@ -3,7 +3,8 @@
 //
 // Build first, from app/: `npx tauri build --debug --no-bundle --features e2e` (a debug build with the page inside;
 // never a release build). Then `npm run e2e`. tauri-driver must be on PATH or in ~/.cargo/bin
-// (`cargo install tauri-driver --locked --version 2.2.0`).
+// (`cargo install tauri-driver --locked --version 2.2.0`). Windows: msedgedriver must match the WebView2 runtime,
+// and the run must not be elevated (WebView2 150+ then drops the debugging port msedgedriver passes; CI uses gsudo).
 //
 // keepsake is ONLY app/tests/fixtures/fake_mind.py (KEEPSAKE_MIND), answering from tests/e2e/fixtures first; every
 // request it gets is written to FAKE_MIND_LOG, which the spec reads.
@@ -35,7 +36,11 @@ export const config: WebdriverIO.Config = {
   port: 4444,
   specs: [resolve(here, "smoke.e2e.ts")],
   maxInstances: 1,
-  capabilities: [{ maxInstances: 1, browserName: "wry", "tauri:options": { application } } as WebdriverIO.Capabilities],
+  // No browserName, as in Tauri's WebdriverIO example: given a browserName, WebdriverIO 9 also asks for a BiDi
+  // session (webSocketUrl: true), which WebKitWebDriver refuses ("Failed to match capabilities") and the native
+  // drivers do not need. tauri-driver sets the native ones itself (Windows: browserName webview2 + ms:edgeOptions;
+  // Linux: webkitgtk:browserOptions).
+  capabilities: [{ maxInstances: 1, "tauri:options": { application } } as WebdriverIO.Capabilities],
   logLevel: "warn",
   reporters: ["spec"],
   framework: "mocha",
@@ -65,7 +70,7 @@ export const config: WebdriverIO.Config = {
     writeFileSync(process.env.FAKE_MIND_LOG!, ""); // a fresh log for this run (the self-test's requests dropped)
   },
 
-  beforeSession() {
+  async beforeSession() {
     if (process.env.KEEPSAKE_E2E_FAKE_CHECKED !== "1") {
       console.error("e2e: the launcher did not confirm the app answers from the fake; refusing to start a session");
       process.exit(1);
@@ -76,11 +81,34 @@ export const config: WebdriverIO.Config = {
     driver = spawn(existsSync(cargo) ? cargo : "tauri-driver", [], { stdio: [null, process.stdout, process.stderr], env: process.env });
     driver.on("error", e => { console.error("tauri-driver:", e); process.exit(1); });
     driver.on("exit", code => { if (!stopping) { console.error("tauri-driver exited:", code); process.exit(1); } });
+    await nativeDriverReady();
   },
 
   afterSession() {
     stopDriver();
   },
 };
+
+/** Wait until tauri-driver answers /status from the native driver behind it (msedgedriver / WebKitWebDriver), so
+ * the first new-session request does not hit a driver that is still starting (Windows: os error 10061). */
+async function nativeDriverReady(): Promise<void> {
+  const until = Date.now() + 30_000;
+  let last = "";
+  while (Date.now() < until) {
+    try {
+      const res = await fetch("http://127.0.0.1:4444/status");
+      const body = await res.text();
+      if (res.ok) {
+        console.log(`e2e: native driver ready: ${body}`);
+        return;
+      }
+      last = `HTTP ${res.status} ${body}`;
+    } catch (e) {
+      last = String(e);
+    }
+    await new Promise(r => setTimeout(r, 500));
+  }
+  console.error(`e2e: the native driver did not answer /status within 30 s (${last}); trying the session anyway`);
+}
 
 for (const sig of ["exit", "SIGINT", "SIGTERM"] as const) process.on(sig, stopDriver);

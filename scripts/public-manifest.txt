@@ -82,6 +82,7 @@ app/tests/e2e/fixtures/notes.json
 app/tests/e2e/fixtures/preview.json
 app/tests/e2e/fixtures/rules.json
 app/tests/e2e/fixtures/settings.json
+app/tests/e2e/launch-check.mjs
 app/tests/e2e/self-test.mjs
 app/tests/e2e/smoke.e2e.ts
 app/tests/e2e/tsconfig.json

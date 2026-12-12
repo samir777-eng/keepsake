@@ -91,6 +91,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
             libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+          # As in Tauri's own e2e workflow: the desktop portal is registered with D-Bus but never comes up on the
+          # runner, so WebKitGTK and tao wait out its timeouts (about 30 s) at every app start. Without the service
+          # file both calls fail at once.
+          sudo rm -f /usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service
 
       - name: Rust 1.92 (the app's rust-version, Tauri 2.13's minimum)
         shell: bash
@@ -125,20 +129,74 @@ jobs:
         if: runner.os != 'macOS'
         run: cargo install tauri-driver --locked --version 2.2.0
 
-      - name: Edge WebDriver on PATH (preinstalled on the runner; its major must match WebView2's)
+      # msedgedriver must match the WebView2 runtime (not the Edge browser): download the one for the runtime's
+      # version, as Tauri's own e2e workflow does.
+      - name: Edge WebDriver matching WebView2, on PATH
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          "$env:EDGEWEBDRIVER" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & "$env:EDGEWEBDRIVER\msedgedriver.exe" --version
-          (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
+          $ProgressPreference = 'SilentlyContinue'
+          $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = @(
+            "HKLM:\SOFTWARE\WOW6432Node\$client",
+            "HKLM:\SOFTWARE\$client",
+            "HKCU:\SOFTWARE\WOW6432Node\$client",
+            "HKCU:\SOFTWARE\$client"
+          ) | ForEach-Object { (Get-ItemProperty -Path $_ -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1
+          if (-not $version) { throw 'no WebView2 runtime found in the registry' }
+          $dir = Join-Path $env:RUNNER_TEMP 'msedgedriver'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir\edgedriver.zip"
+          Expand-Archive "$dir\edgedriver.zip" -DestinationPath $dir -Force
+          Write-Host "WebView2 $version; $(& "$dir\msedgedriver.exe" --version)"
+          $dir >> $env:GITHUB_PATH
+
+      # WebView2 150+ ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an elevated process, and that variable is how
+      # msedgedriver hands the app its --remote-debugging-port. GitHub's Windows runners are elevated, so the session
+      # failed with "DevToolsActivePort file doesn't exist". The smoke runs at medium integrity through gsudo, as in
+      # Tauri's and WebdriverIO's own e2e workflows (tauri-apps/wry#1782, MicrosoftEdge/WebView2Feedback#5645).
+      - name: gsudo, to run the smoke de-elevated (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          winget install --id gerardog.gsudo --exact --version 2.6.1 --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity
+          # winget updates the stored PATH, not this session's
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH','User')
+          $gsudo = (Get-Command gsudo -ErrorAction Stop).Source
+          Split-Path $gsudo | Add-Content -Path $env:GITHUB_PATH
+          & $gsudo --version
+          # the de-elevated run still writes into the workspace the elevated runner created
+          icacls "$env:GITHUB_WORKSPACE" /grant "Everyone:(OI)(CI)F" | Out-Null
 
       - name: WebDriver smoke (Linux, under a virtual display)
         if: runner.os == 'Linux'
         working-directory: app
         run: xvfb-run -a npm run e2e
 
-      - name: WebDriver smoke (Windows)
+      - name: WebDriver smoke (Windows, de-elevated)
         if: runner.os == 'Windows'
         working-directory: app
-        run: npm run e2e
+        shell: pwsh
+        run: |
+          Get-Command msedgedriver.exe | Select-Object -ExpandProperty Source
+          gsudo --integrity Medium pwsh -NoProfile -Command "npm run e2e"
+
+      # Diagnostics only: the app started directly (no WebDriver) against the fake, with its own output, plus what is
+      # left running. The native drivers do not pass the app's output on.
+      - name: Diagnostics after a failed smoke (Linux)
+        if: failure() && runner.os == 'Linux'
+        working-directory: app
+        run: |
+          ps -eo pid,args | grep -E 'keepsake-app|WebKitWebDriver|tauri-driver' | grep -v grep || true
+          ls -l "$(command -v WebKitWebDriver)" || true
+          xvfb-run -a node tests/e2e/launch-check.mjs || true
+
+      - name: Diagnostics after a failed smoke (Windows)
+        if: failure() && runner.os == 'Windows'
+        working-directory: app
+        shell: pwsh
+        run: |
+          Get-Process keepsake-app, msedgedriver, tauri-driver, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddHours(-1) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message
+          gsudo --integrity Medium pwsh -NoProfile -Command "node tests/e2e/launch-check.mjs"
+          exit 0

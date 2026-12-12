@@ -387,7 +387,7 @@ class TestReads(AppBase):  # Task 4: Base from test_approved: ledger baseline ta
         with mock.patch.object(mapp.mapproved, "previous_text", return_value=None):  # no approved copy anywhere: null
             it = self.call("rules")[1]["data"]["items"][0]
         self.assertEqual((it["kind"], it["diff"]), ("changed", None))
-        with mock.patch.object(mapp.mapproved, "previous_text", return_value=p.read_text().replace("one more line\n", "")):
+        with mock.patch.object(mapp.mapproved, "previous_text", return_value=p.read_text(encoding="utf-8").replace("one more line\n", "")):
             it = self.call("rules")[1]["data"]["items"][0]
         self.assertEqual(it["diff"][0]["op"], "@"); self.assertIn({"op": "+", "text": "one more line"}, it["diff"])
 
@@ -545,7 +545,7 @@ class TestApprove(AppBase):  # Task 5: preview, approve, reject for waiting rule
         self.assertNotIn("via", mcapture.decisions(self.state)[0])
 
     def test_approve_refuses_changed_duplicate_eleven_stale(self):  # Review Focus 3
-        a = rule(self.g / "a.md", "A rule"); it = self.items(a); a.write_text(a.read_text() + "more\n")
+        a = rule(self.g / "a.md", "A rule"); it = self.items(a); put(a, a.read_text(encoding="utf-8") + "more\n")
         self.assertEqual(self.call("approve", {"items": it}, method="biometric")[1]["error"]["code"], "note_changed")
         self.assertTrue(self.view().waiting(a))
         it = self.items(a)
@@ -580,14 +580,14 @@ class TestApprove(AppBase):  # Task 5: preview, approve, reject for waiting rule
     def test_approve_note_changed_while_dialog_open_is_refused(self):  # keepsake re-checks the bytes after the gate
         a = rule(self.g / "a.md", "A rule")
         def sneaky(*x, **k):
-            a.write_text(a.read_text() + "sneaked in\n"); return True
+            put(a, a.read_text(encoding="utf-8") + "sneaked in\n"); return True
         self.assertEqual(self.call("approve", {"items": self.items(a)}, method="biometric", dialog=sneaky)[1]["error"]["code"],
                          "refused")
         self.assertTrue(self.view().waiting(a))
 
     def test_approve_needs_a_working_ledger(self):
         a = rule(self.g / "a.md", "A rule"); it = self.items(a)
-        (self.state / "approved.json").write_text("{broken")
+        (self.state / "approved.json").write_text("{broken", encoding="utf-8")
         self.assertEqual(self.call("preview", {"action": "approve", "items": it})[1]["error"]["code"], "ledger")
         self.assertEqual(self.call("approve", {"items": it}, method="biometric")[1]["error"]["code"], "ledger")
 
@@ -619,7 +619,7 @@ class TestApprove(AppBase):  # Task 5: preview, approve, reject for waiting rule
         self.assertEqual(set(mapp.REASON_AR), {"approve", "keep", "edit"})
 
     def test_preview_refuses_what_approve_would(self):
-        a = rule(self.g / "a.md", "A"); it = self.items(a); a.write_text("changed")
+        a = rule(self.g / "a.md", "A"); it = self.items(a); put(a, "changed")
         self.assertEqual(self.call("preview", {"action": "approve", "items": it})[1]["error"]["code"], "note_changed")
         b = rule(self.g / "b.md", "B"); it = self.items(b)
         self.assertEqual(self.call("preview", {"action": "approve", "items": it + it})[1]["error"]["code"], "duplicate")
@@ -638,7 +638,7 @@ class TestApprove(AppBase):  # Task 5: preview, approve, reject for waiting rule
 
     def test_reject_group_and_changed_note(self):
         a, b = rule(self.g / "a.md", "A rule"), rule(self.g / "b.md", "B rule"); it = self.items(a, b)
-        b.write_text(b.read_text() + "x\n")
+        put(b, b.read_text(encoding="utf-8") + "x\n")
         self.assertEqual(self.call("reject", {"items": it}, method="in_app")[1]["error"]["code"], "note_changed")
         self.assertTrue(a.exists() and b.exists())  # all checks before the first note moves
         d = self.call("reject", {"items": self.items(a, b)}, method="biometric")[1]["data"]
@@ -1065,42 +1065,42 @@ class TestKeepBound(AppBase):  # security review r1 I1: inbox-keep saves only wh
 
 class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate; an owner edit is approved) and delete
     def req(self, p, text=None, s=None):
-        return {"id": mserve.note_id(p), "sha": s or sha(p), "text": p.read_text() if text is None else text}
+        return {"id": mserve.note_id(p), "sha": s or sha(p), "text": p.read_text(encoding="utf-8") if text is None else text}
 
     def test_edit_rule_needs_strong_gate(self):  # Review Focus 4
         p = rule(self.g / "r.md", "R"); self.call("approve", {"items": self.items(p)}, method="biometric")
         self.assertFalse(self.view().waiting(p))
-        before = p.read_bytes(); req = self.req(p, p.read_text().replace("every", "each"))
+        before = p.read_bytes(); req = self.req(p, p.read_text(encoding="utf-8").replace("every", "each"))
         self.assertEqual(self.call("edit", req, method="in_app")[1]["error"]["code"], "gate_required")
         self.assertEqual(p.read_bytes(), before)
         code, r = self.call("edit", req, method="biometric")
-        self.assertEqual(code, 0); self.assertIn("each Monday", p.read_text())
+        self.assertEqual(code, 0); self.assertIn("each Monday", p.read_text(encoding="utf-8"))
         self.assertEqual(r["data"], {"id": mserve.note_id(p), "sha": sha(p), "changed": True})
         self.assertFalse(self.view().waiting(p))  # an owner edit counts as approved
 
     def test_edit_fact_into_rule_needs_strong_gate(self):
         p = self.g / ROTA; before = p.read_bytes()
-        req = self.req(p, p.read_text().replace("type: project", "type: feedback"))
+        req = self.req(p, p.read_text(encoding="utf-8").replace("type: project", "type: feedback"))
         self.assertEqual(self.call("edit", req, method="in_app")[1]["error"]["code"], "gate_required")
         self.assertEqual(p.read_bytes(), before)
         self.assertEqual(self.call("edit", req, method="password")[0], 0)
-        self.assertIn("type: feedback", p.read_text()); self.assertFalse(self.view().waiting(p))
+        self.assertIn("type: feedback", p.read_text(encoding="utf-8")); self.assertFalse(self.view().waiting(p))
 
     def test_edit_rule_into_fact_needs_strong_gate(self):
         p = rule(self.g / "r.md", "R"); self.call("approve", {"items": self.items(p)}, method="biometric")
-        req = self.req(p, p.read_text().replace("type: feedback", "type: project"))
+        req = self.req(p, p.read_text(encoding="utf-8").replace("type: feedback", "type: project"))
         self.assertEqual(self.call("edit", req, method="in_app")[1]["error"]["code"], "gate_required")
-        self.assertIn("type: feedback", p.read_text())
+        self.assertIn("type: feedback", p.read_text(encoding="utf-8"))
 
     def test_edit_fact_in_app_saves_and_stays_approved(self):
         p = self.g / ROTA
-        code, r = self.call("edit", self.req(p, p.read_text().replace("body", "the body")), method="in_app")
-        self.assertEqual(code, 0); self.assertIn("the body", p.read_text())
+        code, r = self.call("edit", self.req(p, p.read_text(encoding="utf-8").replace("body", "the body")), method="in_app")
+        self.assertEqual(code, 0); self.assertIn("the body", p.read_text(encoding="utf-8"))
         self.assertEqual(r["data"], {"id": mserve.note_id(p), "sha": sha(p), "changed": True})
         self.assertFalse(self.view().waiting(p))
 
     def test_edit_unknown_or_doubtful_type_needs_strong_gate(self):  # fail closed, as B26's policy_type
-        p = self.g / ROTA; text = p.read_text()
+        p = self.g / ROTA; text = p.read_text(encoding="utf-8")
         for new in (text.replace("type: project", "type: Project"),          # not one of the four types
                     text.replace("type: project", "type: project\ntype: feedback"),  # two type lines
                     text.replace("metadata:\n  type: project\n", ""),        # no type at all
@@ -1109,15 +1109,15 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
                     text.replace("name:", "x: |\n  type: feedback\nname:")):  # a nested type line under another key
             r = self.call("edit", self.req(p, new), method="in_app")[1]
             self.assertEqual(r["error"]["code"], "gate_required", new)
-        self.assertEqual(p.read_text(), text)
+        self.assertEqual(p.read_text(encoding="utf-8"), text)
         odd = put(self.g / "odd.md", text.replace("type: project", "type: memo"))  # an approved note of no known type
         mapproved.approve_bytes(odd, odd.read_bytes(), self.state); self.assertFalse(self.view().waiting(odd))
-        r = self.call("edit", self.req(odd, odd.read_text().replace("body", "the body")), method="in_app")[1]
+        r = self.call("edit", self.req(odd, odd.read_text(encoding="utf-8").replace("body", "the body")), method="in_app")[1]
         self.assertEqual(r["error"]["code"], "gate_required")
 
     def test_is_rule(self):
-        fact, fb, us = (note(self.g / f"{k}.md", k).read_text() for k in ("project", "feedback", "user"))
-        ref = note(self.g / "reference.md", "reference").read_text()
+        fact, fb, us = (note(self.g / f"{k}.md", k).read_text(encoding="utf-8") for k in ("project", "feedback", "user"))
+        ref = note(self.g / "reference.md", "reference").read_text(encoding="utf-8")
         self.assertFalse(mapp._is_rule(fact, ref, False))
         self.assertTrue(mapp._is_rule(fact, fact, True))  # a waiting note: editing it approves it
         for a, b in ((fb, fact), (fact, fb), (us, us), (fact, us), (fact, "no frontmatter\n"), (b"\xff", fact)):
@@ -1126,63 +1126,63 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
 
     def test_edit_of_waiting_note_approves_it(self):
         p = rule(self.g / "w.md", "W")
-        self.assertEqual(self.call("edit", self.req(p, p.read_text() + "x\n"), method="biometric")[0], 0)
-        self.assertFalse(self.view().waiting(p)); self.assertTrue(p.read_text().endswith("x\n"))
+        self.assertEqual(self.call("edit", self.req(p, p.read_text(encoding="utf-8") + "x\n"), method="biometric")[0], 0)
+        self.assertFalse(self.view().waiting(p)); self.assertTrue(p.read_text(encoding="utf-8").endswith("x\n"))
 
     def test_edit_ledger_write_failure_is_ledger(self):  # security r1 M1: the rule keeps waiting, the app is told
-        p = rule(self.g / "w.md", "W"); text = p.read_text().replace("every", "each")
+        p = rule(self.g / "w.md", "W"); text = p.read_text(encoding="utf-8").replace("every", "each")
         with mock.patch.object(mapproved, "approve_bytes", return_value=False):
             code, r = self.call("edit", self.req(p, text), method="biometric")
         self.assertEqual((code, r["error"]["code"]), (1, "ledger"))
-        self.assertIn("each Monday", p.read_text())  # the edit itself is saved (keepsake keeps the old version)
+        self.assertIn("each Monday", p.read_text(encoding="utf-8"))  # the edit itself is saved (keepsake keeps the old version)
         self.assertTrue(self.view().waiting(p))
 
     def test_edit_of_waiting_fact_needs_strong_gate(self):  # it would approve Claude's unapproved text
         p = note(self.g / "w.md"); self.assertTrue(self.view().waiting(p))
-        req = self.req(p, p.read_text() + "x\n")
+        req = self.req(p, p.read_text(encoding="utf-8") + "x\n")
         self.assertEqual(self.call("edit", req, method="in_app")[1]["error"]["code"], "gate_required")
         self.assertTrue(self.view().waiting(p))
 
     def test_edit_waiting_is_judged_on_the_checked_bytes(self):  # View reads the file again: a swap in between
-        p = self.g / ROTA; approved = p.read_bytes(); unapproved = p.read_text() + "claude\n"
+        p = self.g / ROTA; approved = p.read_bytes(); unapproved = p.read_text(encoding="utf-8") + "claude\n"
         put(p, unapproved); req = self.req(p, unapproved + "x\n")
         real = mapproved.View.waiting
         def swapped(view, q):  # the file holds the approved bytes only while View looks
             put(p, approved); try_ = real(view, q); put(p, unapproved); return try_
         with mock.patch.object(mapproved.View, "waiting", swapped):
             self.assertEqual(self.call("edit", req, method="in_app")[1]["error"]["code"], "gate_required")
-        self.assertEqual(p.read_text(), unapproved)
+        self.assertEqual(p.read_text(encoding="utf-8"), unapproved)
 
     def test_edit_that_changes_nothing_never_approves(self):  # pre-flight ruling
         p = rule(self.g / "w.md", "W")
-        for text in (p.read_text(), p.read_text().replace("\n", "\r\n"), p.read_text()[:-1]):  # same after normalising
+        for text in (p.read_text(encoding="utf-8"), p.read_text(encoding="utf-8").replace("\n", "\r\n"), p.read_text(encoding="utf-8")[:-1]):  # same after normalising
             code, r = self.call("edit", self.req(p, text), method="biometric")
             self.assertEqual((code, r["data"]["changed"]), (0, False)); self.assertEqual(r["data"]["sha"], sha(p))
             self.assertTrue(self.view().waiting(p))
 
     def test_edit_stale_sha_refused(self):
-        p = self.g / ROTA; s = sha(p); p.write_text(p.read_text() + "y\n"); before = p.read_bytes()
-        r = self.call("edit", self.req(p, p.read_text() + "z\n", s=s), method="biometric")[1]
+        p = self.g / ROTA; s = sha(p); put(p, p.read_text(encoding="utf-8") + "y\n"); before = p.read_bytes()
+        r = self.call("edit", self.req(p, p.read_text(encoding="utf-8") + "z\n", s=s), method="biometric")[1]
         self.assertEqual(r["error"]["code"], "note_changed"); self.assertEqual(p.read_bytes(), before)
 
     def test_edit_note_changed_while_dialog_open(self):
         p = rule(self.g / "r.md", "R"); self.call("approve", {"items": self.items(p)}, method="biometric")
         def meddle(*a, **k):
-            p.write_text(p.read_text() + "meddled\n"); return True
-        r = self.call("edit", self.req(p, p.read_text() + "mine\n"), method="biometric", dialog=meddle)[1]
+            put(p, p.read_text(encoding="utf-8") + "meddled\n"); return True
+        r = self.call("edit", self.req(p, p.read_text(encoding="utf-8") + "mine\n"), method="biometric", dialog=meddle)[1]
         self.assertEqual(r["error"]["code"], "note_changed")
-        self.assertTrue(p.read_text().endswith("meddled\n")); self.assertTrue(self.view().waiting(p))
+        self.assertTrue(p.read_text(encoding="utf-8").endswith("meddled\n")); self.assertTrue(self.view().waiting(p))
 
     def test_edit_approves_only_the_bytes_it_wrote(self):  # a write after edit_note's is never approved
         p = rule(self.g / "w.md", "W"); real = mcapture.edit_note
         def edit_then_meddle(*a, **k):
-            out = real(*a, **k); p.write_text(p.read_text() + "meddled\n"); return out
+            out = real(*a, **k); put(p, p.read_text(encoding="utf-8") + "meddled\n"); return out
         with mock.patch.object(mcapture, "edit_note", edit_then_meddle):
-            self.assertEqual(self.call("edit", self.req(p, p.read_text() + "mine\n"), method="biometric")[0], 0)
+            self.assertEqual(self.call("edit", self.req(p, p.read_text(encoding="utf-8") + "mine\n"), method="biometric")[0], 0)
         self.assertTrue(self.view().waiting(p))
 
     def test_edit_keepsake_dialog_is_keepsakes_own(self):
-        p = rule(self.g / "w.md", "W"); before = p.read_bytes(); req = self.req(p, p.read_text() + "x\n")
+        p = rule(self.g / "w.md", "W"); before = p.read_bytes(); req = self.req(p, p.read_text(encoding="utf-8") + "x\n")
         with mock.patch.object(mcapture, "mac_confirm", return_value=False) as mc:
             r = self.call("edit", req, method="keepsake_dialog")[1]
         self.assertEqual((r["error"]["code"], mc.call_count), ("needs_user", 1)); self.assertEqual(p.read_bytes(), before)
@@ -1191,7 +1191,7 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
         self.assertEqual(mc.call_count, 1); self.assertFalse(self.view().waiting(p))
 
     def test_edit_refusals_and_shape(self):
-        p = self.g / ROTA; before = p.read_bytes(); ok = self.req(p, p.read_text() + "x\n")
+        p = self.g / ROTA; before = p.read_bytes(); ok = self.req(p, p.read_text(encoding="utf-8") + "x\n")
         for bad in ({}, {**ok, "text": 5}, {**ok, "sha": None}, {"sha": ok["sha"], "text": ok["text"]}):
             self.assertEqual(self.call("edit", bad, method="in_app")[1]["error"]["code"], "bad_request", bad)
         for nid in (str(p), "../x", "n" + "0" * 16):
@@ -1203,17 +1203,17 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
         self.assertEqual(p.read_bytes(), before)
 
     def test_edit_needs_a_usable_ledger(self):
-        p = self.g / ROTA; req = self.req(p, p.read_text() + "x\n")
+        p = self.g / ROTA; req = self.req(p, p.read_text(encoding="utf-8") + "x\n")
         self.ledger_file.write_text("{broken", encoding="utf-8")
         r = self.call("edit", req, method="biometric")[1]
-        self.assertEqual(r["error"]["code"], "ledger"); self.assertNotIn("x\n", p.read_text()[-2:])
+        self.assertEqual(r["error"]["code"], "ledger"); self.assertNotIn("x\n", p.read_text(encoding="utf-8")[-2:])
 
     def test_edit_records_via(self):  # forget (delete) writes no decision record; its trash entry is the record
-        p = self.g / ROTA; self.call("edit", self.req(p, p.read_text() + "x\n"), method="in_app")
+        p = self.g / ROTA; self.call("edit", self.req(p, p.read_text(encoding="utf-8") + "x\n"), method="in_app")
         self.assertEqual([(d["what"], d.get("via")) for d in mcapture.decisions(self.state)], [("edit", "in_app")])
 
     def test_delete_goes_to_trash_and_checks_sha(self):
-        p = self.g / ROTA; s = sha(p); p.write_text(p.read_text() + "y\n")
+        p = self.g / ROTA; s = sha(p); put(p, p.read_text(encoding="utf-8") + "y\n")
         self.assertEqual(self.call("delete", {"id": mserve.note_id(p), "sha": s}, method="in_app")[1]["error"]["code"], "note_changed")
         self.assertTrue(p.exists())
         code, r = self.call("delete", {"id": mserve.note_id(p), "sha": sha(p)}, method="in_app")
@@ -1230,14 +1230,14 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
     def test_delete_note_changed_after_the_check_is_refused(self):  # the sha is checked again inside the dialog
         p = self.g / ROTA; real = mcapture.forget
         def meddle_then_forget(*a, **k):
-            p.write_text(p.read_text() + "meddled\n"); return real(*a, **k)
+            put(p, p.read_text(encoding="utf-8") + "meddled\n"); return real(*a, **k)
         with mock.patch.object(mcapture, "forget", meddle_then_forget):
             r = self.call("delete", {"id": mserve.note_id(p), "sha": sha(p)}, method="in_app")[1]
         self.assertEqual(r["error"]["code"], "note_changed"); self.assertTrue(p.exists())
         def meddle(*a, **k):  # changed while the dialog is open: forget's own check
-            p.write_text(p.read_text() + "again\n"); return True
+            put(p, p.read_text(encoding="utf-8") + "again\n"); return True
         r = self.call("delete", {"id": mserve.note_id(p), "sha": sha(p)}, method="in_app", dialog=meddle)[1]
-        self.assertEqual(r["error"]["code"], "refused"); self.assertTrue(p.read_text().endswith("again\n"))
+        self.assertEqual(r["error"]["code"], "refused"); self.assertTrue(p.read_text(encoding="utf-8").endswith("again\n"))
 
     def test_delete_keepsake_dialog_is_keepsakes_own(self):
         p = self.g / ROTA
@@ -1251,17 +1251,17 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
 
     def test_preview_edit_draws_the_diff_and_names_the_gate(self):  # Touch ID is asked about the drawn change
         p = rule(self.g / "r.md", "R \u25c6 rule"); self.call("approve", {"items": self.items(p)}, method="biometric")
-        new = p.read_text().replace("Water the", "Water \u0430 the")  # a Cyrillic look-alike
+        new = p.read_text(encoding="utf-8").replace("Water the", "Water \u0430 the")  # a Cyrillic look-alike
         d = self.call("preview", {"action": "edit", **self.req(p, new)})[1]["data"]
         self.assertEqual(set(d), {"count", "reason", "strong", "diff"})
         self.assertEqual((d["count"], d["strong"]), (1, True))
         self.assertEqual(d["reason"], "Save 1 edit: R <U+25C6> rule")
-        self.assertEqual(d["diff"], mapp.diff_rows(p.read_text(), new)); self.assertIn("<U+0430>", json.dumps(d["diff"]))
+        self.assertEqual(d["diff"], mapp.diff_rows(p.read_text(encoding="utf-8"), new)); self.assertIn("<U+0430>", json.dumps(d["diff"]))
         f = self.g / ROTA
-        d = self.call("preview", {"action": "edit", **self.req(f, f.read_text() + "x\n")})[1]["data"]
+        d = self.call("preview", {"action": "edit", **self.req(f, f.read_text(encoding="utf-8") + "x\n")})[1]["data"]
         self.assertIs(d["strong"], False)
-        self.assertNotIn("\u0430", p.read_text())  # preview changes nothing
-        raw = json.dumps({"v": 1, "lang": "ar", "args": {"action": "edit", **self.req(f, f.read_text() + "x\n")}})
+        self.assertNotIn("\u0430", p.read_text(encoding="utf-8"))  # preview changes nothing
+        raw = json.dumps({"v": 1, "lang": "ar", "args": {"action": "edit", **self.req(f, f.read_text(encoding="utf-8") + "x\n")}})
         self.assertEqual(self.call("preview", raw=raw)[1]["data"]["reason"],
                          mapp.REASON_AR["edit"].format(n=1, items="rota-clock-convention"))
 
@@ -1269,9 +1269,9 @@ class TestEditDelete(AppBase):  # Task 7: edit (rule edits need the strong gate;
         f = self.g / ROTA; s = sha(f)
         r = self.call("preview", {"action": "edit", **self.req(f, "no frontmatter\n")})[1]
         self.assertEqual(r["error"]["code"], "refused")
-        r = self.call("preview", {"action": "edit", **self.req(f, f.read_text() + "x\n")})
-        f.write_text(f.read_text() + "y\n")
-        r = self.call("preview", {"action": "edit", **self.req(f, f.read_text() + "x\n", s=s)})[1]
+        r = self.call("preview", {"action": "edit", **self.req(f, f.read_text(encoding="utf-8") + "x\n")})
+        put(f, f.read_text(encoding="utf-8") + "y\n")
+        r = self.call("preview", {"action": "edit", **self.req(f, f.read_text(encoding="utf-8") + "x\n", s=s)})[1]
         self.assertEqual(r["error"]["code"], "note_changed")
         self.assertEqual(mcapture.decisions(self.state), [])  # nothing recorded
 
@@ -1291,7 +1291,7 @@ class TestSettings(AppBase):  # Task 8: settings (language, notifications) and s
         use_config(self, user_name="Rowan")
         d = self.call("settings-set", {"ui_language": "ar", "app_notifications": False}, method="in_app")[1]["data"]
         self.assertEqual((d["ui_language"], d["app_notifications"]), ("ar", False))
-        self.assertEqual(json.loads(mconfig.config_path().read_text())["user_name"], "Rowan")  # other keys kept
+        self.assertEqual(json.loads(mconfig.config_path().read_text(encoding="utf-8"))["user_name"], "Rowan")  # other keys kept
         self.assertEqual(self.call("settings")[1]["data"], d)  # what settings reads back
 
     def test_settings_set_rejects_unknown_and_bad_values(self):
@@ -1307,7 +1307,7 @@ class TestSettings(AppBase):  # Task 8: settings (language, notifications) and s
         use_config(self)
         self.assertEqual(self.call("settings-set", {"ui_language": "ar"})[1]["error"]["code"], "gate_required")
         self.assertEqual(self.call("settings-set", {}, method="in_app")[1]["error"]["code"], "bad_request")
-        self.assertNotIn("ui_language", json.loads(mconfig.config_path().read_text()))
+        self.assertNotIn("ui_language", json.loads(mconfig.config_path().read_text(encoding="utf-8")))
 
     def test_settings_inside_claude_code_refused(self):
         use_config(self)
@@ -1315,7 +1315,7 @@ class TestSettings(AppBase):  # Task 8: settings (language, notifications) and s
         self.assertEqual(self.call("settings")[1]["error"]["code"], "inside_claude_code")
         self.assertEqual(self.call("settings-set", {"ui_language": "ar"}, method="in_app")[1]["error"]["code"],
                          "inside_claude_code")
-        self.assertNotIn("ui_language", json.loads(mconfig.config_path().read_text()))
+        self.assertNotIn("ui_language", json.loads(mconfig.config_path().read_text(encoding="utf-8")))
 
 
 class TestHealth(AppBase):  # Task 8: health in plain words, fix actions only where keepsake already has a fix
@@ -1429,7 +1429,7 @@ class TestChanged(AppBase):  # Task 9: facts and links the B26 policy let go liv
 
     def test_changed_fact_has_diff_rows_drawn(self):
         p = self.target  # a fact note in the baseline: changed outside keepsake, it goes live as "changed"
-        put(p, p.read_text() + "Also l\u043egin 7401.\n")  # a look-alike (a hidden char would make it wait)
+        put(p, p.read_text(encoding="utf-8") + "Also l\u043egin 7401.\n")  # a look-alike (a hidden char would make it wait)
         it, = self.call("changed")[1]["data"]["items"]
         self.assertEqual((it["kind"], it["id"], it["undoable"]), ("changed", mserve.note_id(p), True))
         self.assertEqual(it["diff"][0]["op"], "@"); self.assertIn({"op": "+", "text": mcapture._group_drawn("Also l\u043egin 7401.")}, it["diff"])
@@ -1450,7 +1450,7 @@ class TestChanged(AppBase):  # Task 9: facts and links the B26 policy let go liv
 
     def test_changed_again_and_undone_rows(self):
         p = self.fact(); it = self.item()
-        p.write_text(p.read_text() + "again\n")
+        put(p, p.read_text(encoding="utf-8") + "again\n")
         with mock.patch.object(mapproved, "record_policy", return_value=[]):  # not recorded yet: the file moved on
             it2 = self.item()
         self.assertEqual((it2["change"], it2["undoable"], it2["why_not"]), (it["change"], False, "changed_again"))
@@ -1461,7 +1461,7 @@ class TestChanged(AppBase):  # Task 9: facts and links the B26 policy let go liv
 
     def test_undo_in_app_and_sha_check(self):
         p = self.fact(); it = self.item()
-        p.write_text(p.read_text() + "again\n")
+        put(p, p.read_text(encoding="utf-8") + "again\n")
         r = self.call("undo", {"items": [{"change": it["change"], "sha": it["sha"]}]}, method="in_app")[1]
         self.assertEqual(r["error"]["code"], "note_changed"); self.assertTrue(p.exists())
         it = self.item()
@@ -1644,7 +1644,7 @@ class TestPolicy(AppBase):  # Task 10: the B26 approval policy in settings / set
     def test_not_mixed_with_other_settings(self):  # all or nothing: one kind of change per call
         r = self.call("settings-set", {"approval_wait_for": self.ALL, "ui_language": "ar"}, method="biometric")[1]
         self.assertEqual(r["error"]["code"], "bad_request")
-        self.assertNotIn("ui_language", json.loads(mconfig.config_path().read_text()))
+        self.assertNotIn("ui_language", json.loads(mconfig.config_path().read_text(encoding="utf-8")))
 
     def test_unchanged_writes_nothing(self):
         before = mapproved.path(self.state).read_bytes()
@@ -1818,6 +1818,18 @@ class TestStrictType(unittest.TestCase):  # merge review M4: one reading of a no
             with mock.patch.object(mapproved, "policy_type", wraps=mapproved.policy_type) as pt:
                 got = mapp._is_rule(t, t, False)
             self.assertEqual(got, want not in mapp.FACT_TYPES, t); self.assertTrue(pt.called)
+
+
+class TestPlatformNeutralFixtures(unittest.TestCase):  # public CI, Windows: locale codec and \n -> \r\n translation
+    def test_this_suite_reads_utf8_and_writes_bytes(self):
+        """A bare read_text() decodes with the locale codec (cp1252 on Windows: the diff saw mojibake) and a text-mode
+        write_text turns \\n into \\r\\n (a CRLF frontmatter is "unknown" to the B26 policy, so the fact waited and
+        undo found nothing to undo). Notes are written with put() (bytes); every read names UTF-8."""
+        src = Path(__file__).read_text(encoding="utf-8").splitlines()
+        bare_read = ".read_text" + "()"
+        bad = [i + 1 for i, line in enumerate(src) if bare_read in line
+               or (".write_text(" in line and 'encoding="utf-8"' not in line and "bare_read" not in line)]
+        self.assertEqual(bad, [])
 
 
 if __name__ == "__main__":

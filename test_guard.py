@@ -750,6 +750,32 @@ class TestR2Timing(unittest.TestCase):  # security review r2: the hook must answ
         hit, took = self.timed("(" * 70000 + " ; cat x > ~/.claude/keepsake/state/approved.json")  # too long to parse:
         self.assertTrue(hit); self.assertLess(took, 1.0)  # keepsake's own files are looked for by name
 
+    def test_risky_searches_match_the_one_alternation(self):  # CI fix: three searches, the same lines as before
+        import random, re as _re
+        old = _re.compile(
+            r"[$`]|<\(|>\(|\\[0-7xuUc]|(?i:\b(?:" + "|".join(sorted(guard._RISKY_WORDS)) + r")\b)"
+            r"|(?i:(?:^|[;&|(){}\n])\s*(?:" + "|".join(sorted(guard._RISKY_LAUNCHERS)) + r")(?:\.exe)?(?=[\s;&|()]|$))")
+        spaces = [" ", "\t", "\n", "\r", "\x0b", "\f", "\x1c", "\x85", "\xa0", "\u2009", "\u2028", "\u3000"]
+        words = sorted(guard._RISKY_WORDS | guard._RISKY_LAUNCHERS)
+        for w in words:  # review M4: every word, after every separator and every kind of whitespace
+            for sep in ("", "(", ";", "&", "|", "{", "}", ")", "\n", "a", "-"):
+                for ws in [""] + spaces:
+                    for case in (w, w.upper()):
+                        for tail in ("", " x", ".exe", "x", ";"):
+                            line = sep + ws + case + tail
+                            self.assertEqual(bool(old.search(line)), guard._risky_text(line), repr(line))
+        parts = ["(", ")", ";", "&", "|", "{", "}", ".exe", "$", "`", "<(", ">(", "\\x", "\\7", "un", "do", "-",
+                 "_", "a", "x", "\u017f", "\u212a", "ati", "bat"] + spaces + words
+        rnd = random.Random(20261212)
+        for _ in range(30000):
+            s = "".join(rnd.choice(parts) for _ in range(rnd.randint(0, 12)))
+            self.assertEqual(bool(old.search(s)), guard._risky_text(s), repr(s))
+        import time as _t
+        for line in ("(" * 1000000, "\n" * 20000):  # 0.19 s a search here (over 1 s on CI); 20,000 line breaks: minutes
+            t0 = _t.perf_counter()
+            self.assertFalse(guard._risky_text(line))
+            self.assertLess(_t.perf_counter() - t0, 0.5, repr(line[:2]))
+
     def test_long_line_naming_mind_fails_closed(self):
         self.assertTrue(guard.denied(guard.command(payload("echo " + "x" * 20000 + " ; m''ind app counts"))))
         self.assertFalse(guard.denied(guard.command(payload("echo " + "x" * 20000))))
@@ -798,6 +824,15 @@ class TestR4(unittest.TestCase):  # security review r4
             self.deny(cmd)
         self.allow(r"echo $'\x' $'\c' $'\u'")
 
+    def test_internal_error_fails_closed_in_the_check(self):  # on every OS: the child's _run answers _FAILED
+        with mock.patch.object(guard, "_check", side_effect=RuntimeError("boom")):
+            for cmd in ("mind app counts", "ls -la", "git status"):
+                self.assertIs(guard._run(cmd, None), guard._FAILED, cmd)
+        with mock.patch.object(guard, "_dotnet_hit", side_effect=RecursionError()):
+            self.assertIs(guard._run("mind app counts", None), guard._FAILED)
+
+    @unittest.skipUnless(guard._FORK, "mocks do not reach a spawned child; TestSpawnedChild covers the no-fork "
+                         "(Windows) path")
     def test_internal_error_fails_closed(self):  # r5 ruling: any internal error denies, whatever the line
         with mock.patch.object(guard, "_check", side_effect=RuntimeError("boom")):
             for cmd in ("mind app counts", "python3 -I mind.py recall x", "X=$Y; ls", "cat state/approved.json",
@@ -929,6 +964,7 @@ class TestR6(unittest.TestCase):  # security review r6 minors
                     "ssh vps 'pm2 restart api*'", "ssh vps 'ls /etc/nginx/sites-*'", "ssh vps 'ls *e; ls *.py'"):
             self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
 
+    @unittest.skipUnless(guard._FORK, "the fork path's reaping; TestSpawnedChild covers the kill on Windows")
     def test_waitpid_after_kill_is_bounded(self):
         import time as _t
         real = os.waitpid
@@ -950,6 +986,8 @@ class TestR6(unittest.TestCase):  # security review r6 minors
             self.assertLess(_t.perf_counter() - t0, 1.5)
         self.assertTrue(calls and all(f & os.WNOHANG for f in calls), calls)
 
+    @unittest.skipUnless(guard._FORK and os.path.isdir("/dev/fd"),
+                         "the fork path's pipe; TestSpawnedChild covers a failed start on Windows")
     def test_fork_failure_closes_the_pipe_and_denies(self):
         before = len(os.listdir("/dev/fd"))
         with mock.patch.object(os, "fork", side_effect=OSError(35, "Resource temporarily unavailable")):
@@ -957,21 +995,87 @@ class TestR6(unittest.TestCase):  # security review r6 minors
                 self.assertTrue(guard.denied("ls -la"))
         self.assertEqual(len(os.listdir("/dev/fd")), before)
 
-    def test_thread_fallback_denies_a_late_answer(self):  # Windows: one C call holds the GIL past the join
-        import threading, time as _t
-        real = threading.Thread
 
-        class Joined(real):
-            def join(self, timeout=None):
-                return real.join(self)  # returns only when the work ends, as with a GIL-holding C call
+class TestSpawnedChild(unittest.TestCase):
+    """CI fix: without fork (Windows) the check runs in a spawned `guard.py --check` process, killed past
+    SPAWN_ALLOWANCE + PARSE_BUDGET. These run on every OS with the no-fork path forced (a thread could not stop one C
+    call holding the GIL: Windows CI hung 175 s on a backtracking regex)."""
+    CAP = guard.SPAWN_ALLOWANCE + guard.PARSE_BUDGET
 
-        def late(*a, **k):
-            _t.sleep(1.3)
-            return False
-        with mock.patch.object(guard, "_denied", late), mock.patch("threading.Thread", Joined):
-            self.assertIs(guard._threaded("ls -la", None), guard._FAILED)
-        with mock.patch("threading.Thread", Joined):
-            self.assertIs(guard._threaded("ls -la", None), False)  # in time: the real verdict
+    def setUp(self):
+        p = mock.patch.object(guard, "_FORK", False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def child(self, code):  # a stand-in child that runs `code` instead of the check
+        return mock.patch.object(guard, "_child_argv", lambda: [sys.executable, "-I", "-c", code])
+
+    def test_verdicts_match_the_check(self):
+        cases = [c for c in CASES if "\n" not in c[1]][:12] + [("allow", "echo \u0645\u0644\u0641")]
+        for want, cmd in cases:
+            self.assertEqual("deny" if guard.denied(cmd) else "allow", want, cmd)
+        self.assertEqual(guard._spawned("mind app approve", None), guard._run("mind app approve", None))
+
+    def test_overrun_is_killed_and_denied(self):
+        import time as _t
+        for code in ("import re; re.match(r'(a+)+$', 'a' * 40 + 'b')",  # one C call holding the GIL
+                     "import time; time.sleep(30)", "import sys; sys.stdin.read(); import time; time.sleep(30)"):
+            with self.child(code):
+                t0 = _t.perf_counter()
+                self.assertEqual(guard.denied("ls -la"), "decision", code)
+                self.assertLess(_t.perf_counter() - t0, self.CAP + 0.5, code)
+
+    def test_child_that_survives_the_kill_and_slow_reader_are_bounded(self):  # review minors M1, M2, M5
+        import subprocess, time as _t
+        real_kill, kept = subprocess.Popen.kill, []
+
+        def ignored(proc):  # a child that does not die when killed (a stuck Windows process)
+            kept.append(proc)
+        try:
+            with self.child("import time; time.sleep(30)"), mock.patch.object(subprocess.Popen, "kill", ignored):
+                t0 = _t.perf_counter()
+                self.assertEqual(guard.denied("ls -la"), "decision")
+                self.assertLess(_t.perf_counter() - t0, self.CAP + 0.5)
+            self.assertTrue(kept)
+        finally:
+            for proc in kept:
+                real_kill(proc)
+                proc.wait()
+        big = "echo " + "x" * 4000000  # far past any pipe buffer: the payload write blocks until the child reads
+        for code in ("import time; time.sleep(30)",  # never reads its stdin
+                     "import sys, time\nwhile sys.stdin.buffer.read(1): time.sleep(0.01)"):  # reads very slowly
+            with self.child(code):
+                t0 = _t.perf_counter()
+                self.assertEqual(guard.denied(big), "decision", code)
+                self.assertLess(_t.perf_counter() - t0, self.CAP + 0.5, code)
+        t0 = _t.perf_counter()
+        self.assertIs(guard.denied(big), False)  # the real child reads it all in time
+        self.assertLess(_t.perf_counter() - t0, self.CAP)
+
+    def test_bad_answers_deny(self):
+        for code in ("import sys; sys.exit(3)", "print('not json')", "print('[]')", "print('[\"failed\"]')",
+                     "import sys; sys.stdout.write('[\"ok\", false]'); sys.exit(1)", "pass"):
+            with self.child(code):
+                self.assertEqual(guard.denied("ls -la"), "decision", code)
+        with self.child("import sys; sys.stdout.write('[\"ok\", false]')"):
+            self.assertIs(guard.denied("ls -la"), False)  # the protocol itself: a clean answer is used
+
+    def test_failed_start_denies(self):
+        import subprocess
+        with mock.patch.object(subprocess, "Popen", side_effect=OSError(2, "not found")):
+            self.assertEqual(guard.denied("ls -la"), "decision")
+        with mock.patch.object(guard, "_child_argv", lambda: [os.path.join(tempfile.gettempdir(), "no-such-python")]):
+            self.assertEqual(guard.denied("ls -la"), "decision")
+
+    def test_hook_end_to_end(self):  # the real hook process, forced onto the spawn path
+        import time as _t
+        code = ("import sys; sys.path.insert(0, %r); import guard; guard._FORK = False; "
+                "sys.argv = [%r]; guard.main()" % (str(HERE), str(HERE / "guard.py")))
+        for cmd, deny in (("ls -la", False), ("mind app approve", True), ("(" * 1000000, False)):
+            t0 = _t.perf_counter()
+            r = subprocess.run([sys.executable, "-I", "-c", code], input=payload(cmd).encode(), capture_output=True)
+            self.assertLess(_t.perf_counter() - t0, self.CAP + 1.0, cmd[:12])
+            self.assertEqual(b"deny" in r.stdout, deny, (cmd[:12], r.stdout[:200]))
 
 
 GLOB5 = "; unset CLAUDE''CODE; ~/.local/bin/m?nd changes un''do 1"  # security review r5's payload
@@ -1010,6 +1114,8 @@ class TestR5(unittest.TestCase):  # security review r5
         for word in ("ls *.md", "a > b < c", "(" * 10, "echo hello world"):
             self.assertFalse(guard._risky(word), word)
 
+    @unittest.skipUnless(guard._FORK, "mocks do not reach a spawned child; TestSpawnedChild covers the no-fork "
+                         "(Windows) path")
     def test_overrun_and_errors_deny_unconditionally(self):
         import time as _t, re as _re
 

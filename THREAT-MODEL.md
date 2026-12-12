@@ -280,13 +280,21 @@ version 1). keepsake's own Python decides everything, with the same functions th
      or as a glob keeping two of its letters: `un?o`, `acc*pt`), any glob that may match mind counts there too (`*d`,
      `???d`, `[m]*`, `*.py`, `????.py`). Otherwise other globs (`ssh h 'ls *.py'`, `app*`, `*e`) and words that only
      contain mind (`admind`, `mindmap`, `reminders`) do not count there.
-   - A hard time cap on the guard itself: the check runs in a forked child process (a thread on Windows) that must
-     answer within 1 s; when it does not, or when it fails with an error of its own, the command is denied, whatever
-     it is. A child process is used because one long call inside Python's regular-expression engine cannot be stopped
-     by a thread. After the kill the child is reaped for at most 0.1 s, never waited on (a child stuck on a dead network
-     mount is left to die with the hook). On this Mac the whole hook answers in under 1.5 s for every line measured (up
-     to 1 MB). On Windows the thread is joined for 1 s; it cannot interrupt a single long C call, but an answer that
-     comes later than the budget is a deny too, and every pattern the guard runs is linear.
+   - A hard time cap on the guard itself: the check runs in a forked child process that must answer within 1 s;
+     when it does not, or when it fails with an error of its own, the command is denied, whatever it is. A child
+     process is used because one long call inside Python's regular-expression engine cannot be stopped by a thread.
+     After the kill the child is reaped for at most 0.1 s, never waited on (a child stuck on a dead network mount is
+     left to die with the hook). On this Mac the whole hook answers in under 1.5 s for every line measured (up to
+     1 MB). Windows has no fork: there the check runs in a spawned child process (`guard.py --check`, the same
+     interpreter) that stops itself 1 s after it starts. Once the child is launched, the hook waits at most 2.5 s
+     for its answer (1.5 s are allowed for Python to start), then kills it, waits at most 0.1 s more and denies: the
+     command goes to the child and the answer comes back on threads the hook never waits on, so a child that does not
+     read, does not answer or does not die cannot hold the hook (measured on macOS with the Windows path forced: at
+     most 2.61 s). A failed start, a crash, odd output or a late answer is a deny too. Each Bash or PowerShell
+     command on Windows therefore starts a second Python process; how long the whole hook takes on a real Windows
+     machine has not been measured yet (it will be on the first green Windows CI run). (Until the first public CI run this was a thread
+     joined for 1 s: a check stuck in one long C call held the hook far past Claude Code's 5 s hook timeout, and a
+     hook that times out does not deny.)
    What passes the guard: a command fully encoded so that mind is never spelled (`tr a-z n-za-m`, `base64 -d | sh`,
    rot13, hex), a script file written first and run later, `python -c`, `eval` of a variable set in an earlier
    command. For `mind app`, rule 2's process check stops these while they run inside Claude Code's process tree. The

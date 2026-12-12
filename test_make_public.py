@@ -1268,7 +1268,9 @@ class TestThisRepo(unittest.TestCase):
         if deny.is_file():
             raw += [l.strip() for l in deny.read_text(encoding="utf-8").splitlines()
                     if l.strip() and not l.lstrip().startswith("#")]
-        terms = sorted({make_public.fold(t) for t in raw + list(make_public.logins()) if len(t) >= 3})
+        # GitHub-hosted logins (runner, runneradmin) also occur in app/package-lock.json (@wdio/local-runner)
+        who = [n for n in make_public.logins() if not (os.environ.get("GITHUB_ACTIONS") == "true" and n in ("runner", "runneradmin"))]
+        terms = sorted({make_public.fold(t) for t in raw + who if len(t) >= 3})
         res = make_public.scan(HERE, app, terms, lambda line: None, {"grams": {}, "names": {}})
         for kind in ("private", "home", "unreadable"):
             self.assertEqual(res[kind], [], kind)

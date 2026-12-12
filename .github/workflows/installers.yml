@@ -289,8 +289,8 @@ jobs:
           dpkg-deb -f "$deb" Package Version Depends
           dpkg-deb -f "$deb" Depends | grep -Eq '(^|, )python3(,|$| )'
           dpkg-deb -c "$deb" | tee files.txt
-          grep -Eq ' \./usr/bin/keepsake$' files.txt
-          grep -Eq ' \./usr/share/polkit-1/actions/io\.github\.keepsake\.app\.policy$' files.txt
+          grep -Eq ' (\./)?usr/bin/keepsake$' files.txt
+          grep -Eq ' (\./)?usr/share/polkit-1/actions/io\.github\.keepsake\.app\.policy$' files.txt
 
       - name: Install it with apt (as a person would)
         run: sudo apt-get install -y ./build/linux/keepsake_*_amd64.deb

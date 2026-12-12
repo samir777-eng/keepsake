@@ -24,8 +24,8 @@ inbox-drop|undo|edit|delete|settings-set|fix` (its read commands, `mind app coun
 commands that switch keepsake's hooks (this guard too) off: `mind uninstall`
 and `mind init --adopt-plugin` (review B4 M2), and the installer steps `minstall.py unregister|register|setup`
 (review B4c I1); all of them also refuse to run inside Claude Code. Mentions in text, greps, commit messages and docs are allowed. Whitespace is
-collapsed before matching; odd JSON fails open. Security review r5: the check runs in a forked child (a thread on
-Windows) with a hard 1 s cap; an overrun or an internal error denies, whatever the line. A line over 64 KB is not
+collapsed before matching; odd JSON fails open. Security review r5: the check runs in a forked child (a spawned child
+process on Windows) with a hard cap; an overrun or an internal error denies, whatever the line. A line over 64 KB is not
 parsed and is allowed only when `_risky` finds nothing in it. Must run on Python 3.9 (macOS system Python) and import nothing but
 the standard library and mconfig.
 
@@ -1100,15 +1100,44 @@ def _tick():
         raise _OutOfTime()
 
 
-# r4: a line that could hold a keepsake decision in some form: the parser may only fail open on a line without these
-_RISKY = re.compile(
-    r"[$`]|<\(|>\(|\\[0-7xuUc]|(?i:\b(?:" + "|".join(sorted(LINE_DECISION | {"eval", "trap", "iex", "invoke-expression",
-                                                                         "keepsake", "minstall", "claudecode"}))
-    + r")\b)|(?i:(?:^|[;&|(){}\n])\s*(?:" + "|".join(sorted({"osascript", "launchctl", "screen", "tmux", "at", "batch",
-                                                       "nohup", "setsid", "disown", "open", "crontab", "ssh",
-                                                       "systemd-run", "source", "xargs", "env", "exec", "sudo", "doas", "nice",
-                                                       "timeout", "command", "builtin"} | SHELLS))
-    + r")(?:\.exe)?(?=[\s;&|()]|$))")
+def _trie(words):
+    """One regex for a set of words, branching by letter (`b(?:a(?:sh|tch)|…)`): at each position the engine tries one
+    branch per first letter instead of one per word."""
+    first = {}
+    for w in sorted(set(words)):
+        first.setdefault(w[:1], []).append(w[1:])
+    alts = []
+    for c, rest in sorted(first.items()):
+        if not c:
+            continue
+        tails = [r for r in rest if r]
+        alt = re.escape(c) + (_trie(tails) if tails else "")
+        if tails and "" in rest:
+            alt = re.escape(c) + "(?:" + _trie(tails) + ")?"
+        alts.append(alt)
+    return alts[0] if len(alts) == 1 else "(?:" + "|".join(alts) + ")"
+
+
+# r4: a line that could hold a keepsake decision in some form: the parser may only fail open on a line without these.
+# CI fix: three searches instead of one alternation (the same lines match, a test compares them). One alternation tried
+# every branch at every position: 1 MB of `(` took 0.19 s a search here and over 1 s on a shared Linux CI runner, so
+# the 1 s cap denied a harmless line. The launcher search starts with its separator and checks for a letter before the
+# word list; whitespace after a separator excludes line breaks (a line break is itself a separator), so a run of line
+# breaks is no longer quadratic (3,000 took 0.7 s).
+_RISKY_WORDS = LINE_DECISION | {"eval", "trap", "iex", "invoke-expression", "keepsake", "minstall", "claudecode"}
+_RISKY_LAUNCHERS = {"osascript", "launchctl", "screen", "tmux", "at", "batch", "nohup", "setsid", "disown", "open",
+                    "crontab", "ssh", "systemd-run", "source", "xargs", "env", "exec", "sudo", "doas", "nice", "timeout",
+                    "command", "builtin"} | SHELLS
+_RISKY_CHARS = re.compile(r"[$`]|<\(|>\(|\\[0-7xuUc]")
+_RISKY_WORD = re.compile(r"(?i)\b" + _trie(_RISKY_WORDS) + r"\b")
+_LAUNCHER = _trie(_RISKY_LAUNCHERS) + r"(?:\.exe)?(?=[\s;&|()]|$)"
+_RISKY_LAUNCH = re.compile(r"(?i)[;&|(){}\n][^\S\n]*(?=[a-z])" + _LAUNCHER)
+_RISKY_LAUNCH_FIRST = re.compile(r"(?i)[^\S\n]*" + _LAUNCHER)  # the same at the start of the line
+
+
+def _risky_text(s):
+    return bool(_RISKY_CHARS.search(s) or _RISKY_WORD.search(s) or _RISKY_LAUNCH.search(s)
+                or _RISKY_LAUNCH_FIRST.match(s))
 
 
 _WORD_RUN = re.compile(r"[^\s;&|(){}<>'\"]+")
@@ -1179,7 +1208,7 @@ def _risky(cmd):
     none of these is in them."""
     low = cmd.lower()
     bare = re.sub(r"[\"'\\]", "", cmd)  # quotes and backslashes removed: the words as the shell joins them
-    return bool(_MIND_WORD.search(cmd) or _RISKY.search(cmd) or _RISKY.search(bare)
+    return bool(_MIND_WORD.search(cmd) or _risky_text(cmd) or (bare != cmd and _risky_text(bare))
                 or any(n in low for n in PROTECTED_NAMES) or "state/copies" in low.replace("\\", "/")
                 or _glob_words(cmd))
 
@@ -1188,9 +1217,10 @@ def denied(cmd, cwd=None):
     """The old guard.sh pattern (so guard.py never allows what guard.sh denies) or the stricter parser, on the
     command as written, with Windows backslash paths read as paths, and with PowerShell's backtick escapes removed
     (`de`cide` is `decide` there). `cwd` (the hook input's) resolves relative paths for the ledger check.
-    r5: a hard wall-clock cap. The check runs in a forked child (a thread on Windows) that must answer within
-    PARSE_BUDGET; an overrun or any internal error DENIES, whatever the line (a line that takes over a second to read
-    is pathological). A child is used because one long C call (a regex) holds the GIL and no thread can stop it."""
+    r5: a hard wall-clock cap. The check runs in a forked child (a spawned child process on Windows) that must
+    answer within PARSE_BUDGET; an overrun or any internal error DENIES, whatever the line (a line that takes over a
+    second to read is pathological). A child is used because one long C call (a regex) holds the GIL and no thread can
+    stop it."""
     try:
         verdict = _bounded(cmd, cwd)
     except Exception:
@@ -1212,9 +1242,13 @@ def _run(cmd, cwd):
         _DEADLINE[0] = None
 
 
+_FORK = hasattr(os, "fork")  # Windows has no fork: the check runs in a spawned child process instead
+SPAWN_ALLOWANCE = 1.5  # seconds for a spawned child to start (Python startup, antivirus); the hook's timeout is 5 s
+
+
 def _bounded(cmd, cwd):
-    if not hasattr(os, "fork"):
-        return _threaded(cmd, cwd)
+    if not _FORK:
+        return _spawned(cmd, cwd)
     import select, signal
     r, w = os.pipe()
     try:
@@ -1271,21 +1305,80 @@ def _reap(pid, bound=0.1):
         time.sleep(0.005)
 
 
-def _threaded(cmd, cwd):
-    """Windows: no fork. A daemon thread joined for PARSE_BUDGET; it stops itself at its next _tick() (every regex the
-    guard runs is linear, so no single call outlasts the budget by much)."""
-    import threading
-    box = [_FAILED]
+def _child_argv():
+    return [sys.executable, "-I", os.path.abspath(__file__), "--check"]
 
-    def work():
-        box[0] = _run(cmd, cwd)
-    start = time.monotonic()
-    t = threading.Thread(target=work, daemon=True)
-    t.start()
-    t.join(PARSE_BUDGET)
-    if t.is_alive() or time.monotonic() - start > PARSE_BUDGET:
-        return _FAILED  # r6: a late answer (one C call held the GIL past the join) denies too
-    return box[0]
+
+def _spawned(cmd, cwd):
+    """No fork (Windows): the check runs in a child Python process. The parent waits at most SPAWN_ALLOWANCE +
+    PARSE_BUDGET from launch for the answer; the child also stops itself PARSE_BUDGET after it starts. CI fix: this
+    replaced a thread, which could not stop one long C call holding the GIL (a test's backtracking regex hung the hook
+    175 s; past the hook's 5 s timeout Claude Code runs the command). A failed start, a crash, odd output or a late
+    answer all deny. Review minors M1/M2: the payload is written and the answer read by daemon threads the parent never
+    waits on or closes (communicate() wrote stdin with no timeout below Python 3.13.3, and closing a pipe another
+    thread reads can block), so the deadline bounds everything after launch; on overrun the child is killed, waited
+    on for at most 0.1 s and left to die with the hook."""
+    import subprocess, threading
+    end = time.monotonic() + SPAWN_ALLOWANCE + PARSE_BUDGET
+    p = subprocess.Popen(_child_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    data = json.dumps([cmd, cwd]).encode("utf-8")
+    box, done = [], threading.Event()
+
+    def write():
+        try:
+            p.stdin.write(data)
+        except Exception:
+            pass
+        for _ in range(2):  # a close whose flush fails (the child left) is closed on the second try
+            try:
+                p.stdin.close()
+                break
+            except Exception:
+                pass
+
+    def read():
+        try:
+            box.append(p.stdout.read())
+            p.stdout.close()  # this thread's own pipe: nothing else reads it
+        except Exception:
+            pass
+        done.set()
+    for fn in (write, read):
+        threading.Thread(target=fn, daemon=True).start()
+    if not done.wait(max(0.0, end - time.monotonic())) or not box:
+        _kill(p)
+        return _FAILED
+    try:
+        p.wait(max(0.0, end - time.monotonic()) + 0.1)  # stdout closed: the child is leaving
+    except Exception:
+        _kill(p)
+        return _FAILED
+    answer = json.loads(box[0].decode("utf-8"))
+    return answer[1] if p.returncode == 0 and answer[0] == "ok" else _FAILED
+
+
+def _kill(p):
+    try:
+        p.kill()
+    except Exception:
+        pass
+    try:
+        p.wait(0.1)  # reaped for at most 0.1 s: a child that does not die is left behind
+    except Exception:
+        pass
+
+
+def _child():
+    """`guard.py --check` (the spawned child): [cmd, cwd] as JSON on stdin, the verdict as JSON on stdout."""
+    try:
+        cmd, cwd = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        v = _run(cmd, cwd)
+        out = ["failed"] if v is _FAILED else ["ok", v]
+    except BaseException:
+        out = ["failed"]
+    sys.stdout.buffer.write(json.dumps(out).encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 def _denied(cmd, cwd=None):
@@ -1429,5 +1522,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--check"]:
+        _child()
+    else:
+        main()
     os._exit(0)  # nothing left to flush; never a non-zero code from interpreter shutdown
