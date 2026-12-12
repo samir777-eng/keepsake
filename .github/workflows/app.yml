@@ -171,7 +171,7 @@ jobs:
       - name: WebDriver smoke (Linux, under a virtual display)
         if: runner.os == 'Linux'
         working-directory: app
-        run: xvfb-run -a npm run e2e
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" npm run e2e
 
       - name: WebDriver smoke (Windows, de-elevated)
         if: runner.os == 'Windows'
@@ -189,7 +189,7 @@ jobs:
         run: |
           ps -eo pid,args | grep -E 'keepsake-app|WebKitWebDriver|tauri-driver' | grep -v grep || true
           ls -l "$(command -v WebKitWebDriver)" || true
-          xvfb-run -a node tests/e2e/launch-check.mjs || true
+          xvfb-run -a -s "-screen 0 1280x1024x24" node tests/e2e/launch-check.mjs || true
 
       - name: Diagnostics after a failed smoke (Windows)
         if: failure() && runner.os == 'Windows'

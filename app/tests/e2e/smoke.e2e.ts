@@ -12,7 +12,8 @@ const SHA2 = "b".repeat(64);
 /** Every request the fake received so far, in order. */
 function log(): Req[] {
   const text = readFileSync(process.env.FAKE_MIND_LOG!, "utf8");
-  return text.split("\n").filter(Boolean).map(l => JSON.parse(l) as Req);
+  // only whole lines: a fake may be writing the next one right now
+  return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map(l => JSON.parse(l) as Req);
 }
 
 const rulesCount = () => $("nav [data-section=rules] .count");
@@ -109,14 +110,20 @@ describe("keepsake app with a fake mind", () => {
     await $("nav [data-section=settings]").click();
     const lang = $("select.language");
     await lang.waitForEnabled({ timeout: 10_000 });
+    // The window's three columns are the drawer, the list pane and the detail pane (.view is display: contents and
+    // has no box of its own, so it has no location: WebKitWebDriver refuses its rect, WebView2 answers 0).
+    const x = async (sel: string) => (await $(sel).getLocation()).x;
+    expect(await x("nav.sidebar")).toBeLessThan(await x(".list-pane")); // LTR first: drawer on the left
+    expect(await x(".list-pane")).toBeLessThan(await x(".detail"));
     await lang.selectByAttribute("value", "ar");
     await browser.waitUntil(async () => (await $("html").getAttribute("dir")) === "rtl", { timeout: 10_000, timeoutMsg: "no rtl" });
     expect(await $("html").getAttribute("lang")).toBe("ar");
     const set = log().filter(r => r.cmd === "settings-set").pop()!;
     expect(set.args).toEqual({ ui_language: "ar" });
     expect(set.confirmed).toEqual({ method: "in_app" }); // R14: no card confirm, still in_app
-    // RTL: the drawer sits on the right of the view
-    expect(await $("nav.sidebar").getLocation("x")).toBeGreaterThan(await $(".view").getLocation("x"));
+    // RTL mirrors the columns: drawer on the right, then the list, the detail on the left
+    expect(await x("nav.sidebar")).toBeGreaterThan(await x(".list-pane"));
+    expect(await x(".list-pane")).toBeGreaterThan(await x(".detail"));
   });
 
   it("note text with markup stays text", async () => {

@@ -792,6 +792,33 @@ mod tests {
     }
 
     #[test]
+    fn reads_at_once_leave_one_whole_line_each_in_the_fakes_log() {
+        // The app reads counts, rules and inbox at the same time. On Windows an append is a seek to the end and a
+        // write, so two fakes appending together overwrote each other's lines (a blank line was left, and every
+        // later request failed on it: the first WebDriver smoke on Windows). The fake now appends under a lock.
+        let f = fake_logged();
+        let finder = Finder::known(f.k.clone());
+        let cmds = ["counts", "rules", "inbox", "counts", "rules", "inbox", "counts", "rules", "inbox", "counts"];
+        std::thread::scope(|s| {
+            for c in cmds {
+                let finder = &finder;
+                s.spawn(move || read_blocking(finder, c, Value::Null, "en").unwrap());
+            }
+        });
+        let log = std::fs::read_to_string(f.dir.join("log.jsonl")).unwrap();
+        assert!(!log.contains('\r'), "lines end in \\n only");
+        let mut got: Vec<String> = log
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["cmd"].as_str().unwrap().to_string())
+            .collect();
+        got.sort();
+        let mut want: Vec<String> = cmds.iter().map(|c| c.to_string()).collect();
+        want.sort();
+        assert_eq!(got, want);
+        assert!(!f.dir.join("log.jsonl.lock").exists());
+    }
+
+    #[test]
     fn act_takes_only_change_names_and_object_args() {
         for c in crate::CHANGE {
             assert!(check_act(c, &json!({})).is_ok(), "{c}");

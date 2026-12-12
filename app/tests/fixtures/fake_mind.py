@@ -26,8 +26,12 @@ Two variables serve the end-to-end smoke (app/tests/e2e):
                         (none: bad_request; another: note_changed)
 `preview` with action "keep" answers a digest of the ids and edits in every mode (keepsake's digest is of the
 suggestions as they will be saved; the fake's stands in for it: the app must only pass it back unchanged).
-It never reads or writes anything but its own fixture files and FAKE_MIND_LOG.
+It never reads or writes anything but its own fixture files, FAKE_MIND_LOG and its lock folder (FAKE_MIND_LOG +
+".lock"). The app sends several requests at once; on Windows an append is a seek to the end and a write, not one
+atomic step, so two fakes appending together overwrote each other's lines. Appending and reading the log happen
+under that lock, and lines end in "\n" only (no text-mode "\r\n").
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -80,6 +84,25 @@ def policy_gate(args, method):
     say({"v": 1, "ok": True, "data": data})
 
 
+@contextlib.contextmanager
+def log_lock(log):
+    """FAKE_MIND_LOG's lock: a folder made with mkdir, which is atomic on every system. Waits up to 10 s."""
+    lock = log + ".lock"
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            os.mkdir(lock)
+            break
+        except FileExistsError:
+            if time.monotonic() > deadline:
+                refuse("busy", "the fake's log stayed locked for 10 s (" + lock + ")")
+            time.sleep(0.005)
+    try:
+        yield
+    finally:
+        os.rmdir(lock)
+
+
 def say(obj, code=0):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -129,13 +152,15 @@ def main():
     if log:
         line = dict(req)
         line["cmd"] = cmd
-        with open(log, "a", encoding="utf-8") as f:
-            f.write(json.dumps(line, ensure_ascii=False) + "\n")
-        with open(log, encoding="utf-8") as f:
-            for row in f:
-                r = json.loads(row)
-                if r.get("cmd") == "approve" and (r.get("confirmed") or {}).get("method") in STRONG:
-                    approved += [x.get("id") for x in r.get("args", {}).get("items", [])]
+        with log_lock(log):
+            with open(log, "a", encoding="utf-8", newline="") as f:
+                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+            with open(log, encoding="utf-8", newline="") as f:
+                rows = f.read().split("\n")
+        for row in filter(None, rows):
+            r = json.loads(row)
+            if r.get("cmd") == "approve" and (r.get("confirmed") or {}).get("method") in STRONG:
+                approved += [x.get("id") for x in r.get("args", {}).get("items", [])]
         method = (req.get("confirmed") or {}).get("method") if isinstance(req.get("confirmed"), dict) else None
         cargs = req.get("args") if isinstance(req.get("args"), dict) else {}
         if cmd == "settings-set" and ("approval_wait_for" in cargs or "expect_wait_for" in cargs):
