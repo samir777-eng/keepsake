@@ -1,0 +1,43 @@
+[package]
+name = "keepsake-app"
+version = "0.0.0"
+description = "keepsake desktop app: review and approve Claude's memory rules"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+
+[lib]
+name = "keepsake_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Tray count, rule notifications and start at login are owned by Rust (tray.rs); the web view gets no permission for
+# them. Pinned to major 2 (3.0.0-alpha exists: never).
+tauri-plugin-notification = "2.3"
+tauri-plugin-autostart = "2.5"
+# The OS language when keepsake's ui_language is unset (R9).
+sys-locale = "0.3"
+
+[features]
+# End-to-end test builds: keepsake is found only through KEEPSAKE_MIND / KEEPSAKE_PYTHON (a fake), never discovered.
+e2e = []
+
+# Confirmation gates (Task 4): Touch ID / login password on macOS, Windows Hello on Windows; Linux uses pkcheck.
+# One running app: a second launch shows the first one's window (desktop only).
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-biometric = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+# tauri's own windows version (one copy of the HWND type); windows-future names IAsyncOperation
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Foundation", "Win32_System_WinRT", "Win32_Foundation"] }
+windows-future = "0.3"

@@ -8,12 +8,18 @@
     <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
     <choices-outline>
         <line choice="default">
+            <line choice="io.github.keepsake.app.pkg"/>
             <line choice="io.github.keepsake.pkg"/>
         </line>
     </choices-outline>
     <choice id="default"/>
+    <!-- the desktop app first: the plugin's postinstall opens it once (hidden, in the menu bar) -->
+    <choice id="io.github.keepsake.app.pkg" visible="false">
+        <pkg-ref id="io.github.keepsake.app.pkg"/>
+    </choice>
     <choice id="io.github.keepsake.pkg" visible="false">
         <pkg-ref id="io.github.keepsake.pkg"/>
     </choice>
+    <pkg-ref id="io.github.keepsake.app.pkg" version="@VERSION@" onConclusion="none">keepsake-app-component.pkg</pkg-ref>
     <pkg-ref id="io.github.keepsake.pkg" version="@VERSION@" onConclusion="none">keepsake-component.pkg</pkg-ref>
 </installer-gui-script>

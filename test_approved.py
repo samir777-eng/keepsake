@@ -2542,10 +2542,10 @@ class TestRecord(B26Base):  # B26 T4: recording what went live, `mind changes`, 
         real_locked, real_write = mapproved._locked, mapproved._write
 
         @mapproved.contextmanager
-        def locked(state_dir=None):
-            with real_locked(state_dir):
+        def locked(state_dir=None, timeout=None):
+            with real_locked(state_dir, timeout) as held:
                 inside.append(True)
-                yield
+                yield held
                 inside.append(False)
 
         def write(led, state_dir=None):

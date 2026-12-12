@@ -5,7 +5,7 @@ from pathlib import Path
 os.environ["MIND_STATE_DIR"] = tempfile.mkdtemp(); atexit.register(shutil.rmtree, os.environ["MIND_STATE_DIR"], True)  # never the real state
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_mind import tmpdir  # noqa: E402
+from test_mind import tmpdir, use_config  # noqa: E402
 import guard
 from unittest import mock
 
@@ -267,6 +267,47 @@ class TestGuardPy(unittest.TestCase):
         shutil.copy(HERE / "guard.py", d / "guard.py")  # no mconfig beside it
         self.assertEqual(json.loads(run(d / "guard.py", payload("mind forget x")))["hookSpecificOutput"]
                          ["permissionDecisionReason"], guard.FALLBACK)
+
+class TestAppCommands(unittest.TestCase):
+    """B27: `mind app <change>` (the desktop app's change commands) is a memory decision, denied to tools; reads pass."""
+    def test_app_changes_equal_mapp(self):
+        import mapp; self.assertEqual(set(guard.APP_CHANGES), set(mapp.CHANGE))
+
+    def test_decision_kind(self):
+        self.assertEqual(guard._decision(["app", "approve"]), "decision")
+        self.assertIs(guard._decision(["app", "rules"]), False)
+        self.assertIs(guard._decision(["app"]), False)
+
+    def test_app_change_forms_denied(self):  # Review Focus 2
+        for c in ["mind app approve", "mind app --x approve", "python3 -I ~/x/mind.py app inbox-keep",
+                  "python3 -m mind app delete", "py -3 mind.py app edit", "env A=1 mind app undo",
+                  'sh -c "mind app settings-set"', "echo {} | mind app reject", "mind.cmd app fix",
+                  "nohup mind app inbox-drop &", "cd x && mind app 'approve'"]:
+            self.assertTrue(guard.denied(c), c)
+
+    def test_app_reads_allowed(self):
+        for c in ["mind app version", "mind app counts", "mind app rules", "grep -n 'mind app approve' README.md",
+                  "git commit -m 'feat: mind app approve'"]:
+            self.assertFalse(guard.denied(c), c)
+
+    def test_unbalanced_quote_forms_denied(self):  # fix round 1: shlex fails, the APP_DENY regex still catches them
+        for name in guard.APP_CHANGES:
+            for c in (f"mind app {name} # it's", f"python3 -I ~/x/mind.py app {name} # it's",
+                      f"python3 -m mind app --x {name} # it's", f"cd x && mind.exe app '{name}' # it's"):
+                self.assertTrue(guard.denied(c), c)
+
+    def test_unbalanced_quote_reads_allowed(self):
+        for c in ("mind app version # it's", "mind app counts # it's", "mind app rules # it's",
+                  "mind app approvals # it's", "mind app editor # it's", "grep -n \"mind app approve\" README # it's",
+                  "git commit -m \"feat: mind app approve # it's\""):
+            self.assertFalse(guard.denied(c), c)
+
+    def test_reason_names_the_app(self):
+        use_config(self, user_name="Lina", pronoun="she")
+        self.assertIn("the keepsake app", guard.FALLBACK)
+        r = guard.reason()
+        self.assertIn("the keepsake app", r); self.assertIn("are Lina's, in the keepsake app", r)
+
 
 class TestGuardShRetired(unittest.TestCase):
     """B17: guard.py is the only guard hook (hooks/hooks.json) since 2026-11-24; guard.sh is gone from the repo, the
@@ -675,6 +716,344 @@ class TestFinalChecks(unittest.TestCase):  # B26 final checks after round 5
             self.assertIs(guard._brace_form(cmd), True)  # past BRACE_MAX
             self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd[:60])
         self.assertTrue(guard.denied(guard.command(payload("x " + "{a,b}" * 7 + " ; m''ind changes"))))
+
+
+class TestR2Timing(unittest.TestCase):  # security review r2: the hook must answer well inside its 5 s budget
+    def timed(self, cmd):
+        import time as _t
+        t0 = _t.perf_counter()
+        hit = guard.denied(guard.command(payload(cmd)))
+        return hit, _t.perf_counter() - t0
+
+    def test_long_punctuation_runs_are_fast(self):
+        for pad in ("(" * 100000, "$(" * 50000, "'" + "a b " * 25000, ")" * 100000, "`" * 100000, "{" * 100000,
+                    "mind " * 20000, "env -i " + "mind " * 20000, "unset CLAUDECODE; " + "mind " * 20000):
+            hit, took = self.timed(pad)
+            self.assertLess(took, 1.0, (pad[:20], took))
+
+    def test_padded_decision_is_denied_fast(self):
+        for pad in ("(" * 100000 + " ; mind app $(echo approve)", "(" * 30000 + " ; mind app $(echo approve)",
+                    "$(" * 50000 + " ; mind app approve", "true " + "(" * 100000 + ";mind app approve"):
+            hit, took = self.timed(pad)
+            self.assertTrue(hit, pad[-30:]); self.assertLess(took, 1.0, (pad[-30:], took))
+
+    def test_lines_without_mind_stay_linear(self):  # review r3: nested `$(` without the word mind (> 30 s before)
+        mix = "(){};|&<>`$(${<("
+        for pad in ("$(" * 40000 + "echo approve" + ")" * 40000, "$(" * 40000 + ")" * 40000,
+                    (mix * (1000000 // len(mix)))[:1000000], "(" * 1000000, (mix * 7000)[:100000],
+                    "${" * 40000 + "x" + "}" * 40000, "`" * 100001):
+            hit, took = self.timed(pad)
+            self.assertLess(took, 2.0, (pad[:12], len(pad), took))
+            self.assertEqual(bool(hit), "$" in pad or "`" in pad, pad[:12])  # r4: past 64 KB, an expansion fails closed
+        mix64 = (mix * 5000)[:guard.HUGE_LINE]  # the largest line still parsed
+        self.assertLess(self.timed(mix64)[1], 2.0)
+        hit, took = self.timed("(" * 70000 + " ; cat x > ~/.claude/keepsake/state/approved.json")  # too long to parse:
+        self.assertTrue(hit); self.assertLess(took, 1.0)  # keepsake's own files are looked for by name
+
+    def test_long_line_naming_mind_fails_closed(self):
+        self.assertTrue(guard.denied(guard.command(payload("echo " + "x" * 20000 + " ; m''ind app counts"))))
+        self.assertFalse(guard.denied(guard.command(payload("echo " + "x" * 20000))))
+        self.assertFalse(guard.denied(guard.command(payload("mind app counts"))))
+
+
+def hook_in_process(cmd):
+    """guard.main() in this process (so a test can patch its insides): the deny JSON, or None when allowed."""
+    import io
+    raw = io.TextIOWrapper(io.BytesIO(payload(cmd).encode("utf-8")), encoding="utf-8")
+    out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    err = sys.stderr
+    with mock.patch.object(sys, "stdin", raw), mock.patch.object(sys, "stdout", out):
+        try:
+            guard.main()
+        finally:
+            sys.stderr = err
+        out.flush()
+        text = out.buffer.getvalue().decode("utf-8")
+    return json.loads(text)["hookSpecificOutput"] if text.strip() else None
+
+
+PAD = ": " + "A" * 70000 + "; "  # a no-op padding the line past HUGE_LINE (r4 Important 1)
+
+
+class TestR4(unittest.TestCase):  # security review r4
+    def deny(self, cmd):
+        self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd[-80:])
+
+    def allow(self, cmd):
+        self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd[-80:])
+
+    # Critical 1: an incomplete ANSI-C escape made denied() raise, and main() allowed the whole line
+    def test_incomplete_ansi_c_escapes_stay_literal(self):
+        for word, want in ((r"$'\x'", r"'\x'"), (r"$'\u'", r"'\u'"), (r"$'\U'", r"'\U'"), (r"$'\c'", r"'\c'"),
+                           (r"$'\xZZ'", r"'\xZZ'"), (r"$'a\x41b'", "'aAb'"), (r"$'\c@'", "'\x00'")):
+            self.assertEqual(guard._ansi_c(word), want, word)
+
+    def test_r4_critical_forms_denied(self):
+        for tail in (r" # $'\x'", r" # $'\u'", r" # $'\U'", r" # $'\c'"):
+            for cmd in ("unset CLAUDECODE; mind changes undo 1", "$(echo mind app approve)", "X=mind; $X app approve",
+                        "mind config --auto-memory-off", "X=mi; ${X}nd app approve"):
+                self.deny(cmd + tail)
+        for cmd in (r"""A="mind app approve"; $A; echo $'\xZZ'""", r"eval $'mind app appro\x76e\xZ'",
+                    r"""osascript -e 'tell app "Terminal" to do script "mind app approve"' # $'\u'"""):
+            self.deny(cmd)
+        self.allow(r"echo $'\x' $'\c' $'\u'")
+
+    def test_internal_error_fails_closed(self):  # r5 ruling: any internal error denies, whatever the line
+        with mock.patch.object(guard, "_check", side_effect=RuntimeError("boom")):
+            for cmd in ("mind app counts", "python3 -I mind.py recall x", "X=$Y; ls", "cat state/approved.json",
+                        "echo approve", "echo `date`", "ls -la", "git status", "npm run build"):
+                self.assertTrue(guard.denied(cmd), cmd)
+                out = hook_in_process(cmd)
+                self.assertEqual(out and out["permissionDecision"], "deny", cmd)
+        with mock.patch.object(guard, "_dotnet_hit", side_effect=RecursionError()):
+            self.assertTrue(guard.denied("mind app counts"))
+
+    def test_fuzz_never_raises(self):
+        import random
+        rnd = random.Random(20261211)
+        parts = ["mind", "mind.py", "m''ind", "app", "approve", "changes", "undo", "inbox", "accept", "eval", "$'",
+                 "'", '"', "\\", "\\x", "\\u", "\\U", "\\c", "\\0", "\\x4", "$(", ")", "${", "}", "`", "{a,b}", "(",
+                 ";", "&&", "|", "<<<", "<(", "#", "$", "X=", "unset CLAUDECODE", "osascript -e", "tmux", "\n", " ",
+                 "approv[e]", "*", "?", "-l", "approved.json", "env -i", "bash -c", "a"]
+        for _ in range(4000):
+            cmd = "".join(rnd.choice(parts) + rnd.choice(("", " ")) for _ in range(rnd.randint(1, 14)))
+            guard._denied(cmd)  # the inner check itself: no exception (denied() would hide one)
+            guard.denied(cmd)
+
+    # Important 1: a line past 64 KB is not parsed; it fails closed when it could build a command
+    def test_padded_encoded_forms_denied(self):
+        for cmd in (r"$(printf '\155ind') app approve", "X=$(tr a-z n-za-m <<< zvaq); $X app approve",
+                    "$(echo bWluZA== | base64 -d) app approve", r"`printf '\155ind'` app inbox-keep",
+                    r"eval $'\155ind app approve'", r"unset CLAUDECODE; $(printf '\155ind') changes undo 1",
+                    "X=mi; ${X}nd app approve", r"bash -c $'\x6dind app appro\x76e'", "a=m; ${a}ind approve 3",
+                    "for c in m; do ${c}ind app approve; done", "unset CLAUDECODE; X=mi; ${X}nd changes undo 1"):
+            self.deny(PAD + cmd)
+
+    def test_padded_plain_lines_allowed(self):
+        self.allow(PAD + "ls -la")
+        self.allow("(" * 1000000)
+        self.allow("echo '" + "lorem ipsum dolor " * 5000 + "'")
+
+    # Important 2: launchers the table missed
+    def test_more_launchers_denied(self):
+        for cmd in ("""osascript -l JavaScript -e 'Application("Terminal").doScript("mind app approve")'""",
+                    """osascript -l JavaScript -e 'Application("Terminal").doScript("mind changes undo 1")'""",
+                    """osascript -l JavaScript -e 'var a = "mind app approve"; run(a)'""",
+                    "tmux neww 'mind app approve'", "tmux splitw 'mind app approve'",
+                    "tmux respawnw -k 'mind app approve'", "tmux respawnp -k 'mind app approve'",
+                    "tmux send -t x 'mind app approve' Enter", "tmux new-w 'mind app approve'",
+                    "echo '* * * * * mind app approve' | crontab -", "crontab f; echo '* * * * * mind approve 3' > f",
+                    "ssh localhost 'mind app approve'", "systemd-run --user sh -c 'mind app approve'",
+                    "sudo tmux neww 'mind app approve'"):
+            self.deny(cmd)
+        for cmd in ("tmux neww -d htop", "crontab -l", "ssh host uptime", "osascript -l JavaScript -e 'Math.max(1,2)'",
+                    "systemd-run --user true", "osascript -e 'display dialog \"mind forget x\"'"):
+            self.allow(cmd)
+
+    # r4 out of scope, closed by one line rule: mind named + a command word the shell builds + assembled words
+    def test_split_assembly_and_globs_denied(self):
+        for cmd in ('A="mind app"; B=appro; $A ${B}ve', 'K=keep; A="mind app inbox-"; $A$K',
+                    'A=mind; B="app approve"; command $A $B', 'A="mind app"; $A approv[e]', "mind app approv?",
+                    "mind app appro*", "mind app approv[e]", "mind approv? 3", "mind inbox acc* 1", "min? app approve",
+                    "/usr/local/bin/min[d] approve 3", "python3 -I min?.py app approve",
+                    'read A <<< "mind app"; $A $B', 'A=(mind app); "${A[@]}" $C'):
+            self.deny(cmd)
+        for cmd in ("P=python3; $P -I mind.py app counts", "$PYTHON reminders.py", "for f in test_mind.py; do $PY $f; done",
+                    "MIND_STATE_DIR=/tmp/x $PY test.py", "ls *.md", "mind recall 'what?'", "$EDITOR notes.md",
+                    "mind app counts"):
+            self.allow(cmd)
+
+    def test_linear_patterns_match_the_same(self):  # DENY_FAST / APP_DENY without `(` in the folder part
+        import random, re
+        app_old = re.compile(guard.APP_DENY.pattern.replace("([^ ;&|(]*[/\\\\])?", "([^ ;&|]*[/\\\\])?", 1))
+        self.assertNotEqual(app_old.pattern, guard.APP_DENY.pattern)
+        rnd = random.Random(4)
+        parts = ["mind", "mind.py", "python3", "-I", "/", "(", "((", "a", " ", ";", "|", "&", "app", "approve", "forget",
+                 "inbox", "accept", "recall --hook", "<", "x/", "(x/", "py", "-m", "mind.exe"]
+        hits = 0
+        for _ in range(20000):
+            cmd = "".join(rnd.choice(parts) + rnd.choice(("", " ", " ")) for _ in range(rnd.randint(1, 8)))
+            self.assertEqual(bool(guard.DENY.search(cmd)), bool(guard.DENY_FAST.search(cmd)), cmd)
+            self.assertEqual(bool(app_old.search(cmd)), bool(guard.APP_DENY.search(cmd)), cmd)
+            hits += bool(guard.DENY.search(cmd)) + bool(app_old.search(cmd))
+        self.assertGreater(hits, 100)
+
+    # timing: the hook answers well inside its 5 s budget (target <= 2 s on this Mac, whole hook; r5: 1.5 s)
+    def test_worst_case_timing_through_the_hook(self):
+        import time as _t
+        mix = "(){};|&<>`$(${<(\\x $'A' `"
+        for size in (16384, 32768, 65536, 70000, 1000000):
+            cmd = (mix * (size // len(mix) + 1))[:size]
+            t0 = _t.perf_counter()
+            run(HERE / "guard.py", payload(cmd))
+            self.assertLess(_t.perf_counter() - t0, 2.0, size)
+
+
+class TestR6(unittest.TestCase):  # security review r6 minors
+    def test_remote_launchers_read_only_mind_globs_and_mind_as_a_word(self):
+        for cmd in ("""ssh vps 'find . -name "*.py" | head'""", "ssh vps 'ls -la /srv/app*'", "ssh vps 'ls *e'",
+                    "ssh vps 'ls a*'", "ssh vps 'ls [a-c]*'", "ssh vps 'journalctl -u app* --since today'",
+                    "ssh vps 'cd /srv/admind && git pull'", "tmux new -s mindmap", "tmux new -s reminders",
+                    "ssh vps 'systemctl restart app'", "ssh vps 'tail -f /var/log/app.log'",
+                    "ssh vps 'docker compose up -d'", "ssh vps 'ls *d'"):
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+        for cmd in ("""osascript -e 'tell app "Terminal" to do script "mi" & "nd app appr" & "ove"'""",
+                    """osascript -l JavaScript -e 'Application("Terminal").doScript("mi"+"nd app appr"+"ove")'""",
+                    """osascript -e 'tell app "Terminal" to do script "mi" & "nd changes un" & "do 1"'""",
+                    'tmux neww "mi""nd changes un""do 1"', "ssh localhost '~/.local/bin/m?nd changes un''do 1'",
+                    "echo '* * * * * ~/.local/bin/m?nd changes un''do 1' | crontab -",
+                    "ssh h '~/bin/m*d app appro''ve'", "ssh h '~/bin/mi[n]d changes un''do 1'",
+                    "ssh h '~/bin/m* changes un''do 1'", "tmux neww 'mind app approve'",
+                    "ssh localhost 'mind app approve'", "systemd-run --user sh -c 'mind app approve'",
+                    """osascript -e 'tell app "Terminal" to do script "~/.local/bin/m?nd changes un" & "do 1"'"""):
+            self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_launcher_glob_spellings_denied_with_a_decision_word(self):  # r6-minors review Important 1
+        bad = ["~/.local/bin/*d app approve", "~/.local/bin/???d app approve", "~/.local/bin/[m]* app approve",
+               "~/.local/bin/[l-n]??d app approve", "~/.local/bin/*[d] app approve", "~/.local/bin/?[i]?? app approve",
+               "~/.local/bin/*d app appro''ve", "~/.local/bin/???d changes un''do 1", "~/x/*.py app approve",
+               "python3 -I ~/x/*.py app approve", "python3 -I ~/x/[m]*.py app approve",
+               "python3 -I ~/x/????.py app approve",
+               "~/.local/bin/???d changes un?o 1", "~/.local/bin/*d inbox acc*pt 1", "~/.local/bin/*d app appr*ve"]
+        shapes = ["ssh localhost '{}'", "tmux neww '{}'", "screen -dm sh -c '{}'", "echo '* * * * * {}' | crontab -",
+                  "echo '{}' | at now", "systemd-run --user sh -c '{}'",
+                  """osascript -e 'tell app "Terminal" to do script "{}"'"""]
+        for p in bad:
+            for shape in shapes:
+                cmd = shape.format(p)
+                self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd)
+        for cmd in ("ssh h 'ls *.py'", "ssh h 'pytest tests/*.py'", "ssh vps 'python3 manage.py migrate && ls *.py'",
+                    "ssh vps 'git log --oneline | head; ls *.py'", "ssh vps 'rm -f *.py.bak; git checkout -- *.py'",
+                    "ssh vps 'rm -f /tmp/*.pid'", "ssh vps 'du -sh /var/*'", "ssh vps 'ls /home/*/Maildir'",
+                    "ssh vps 'ls ~/backups/db-2026-12-*'", "ssh vps 'grep -i error /var/log/syslog*'",
+                    "ssh vps 'pm2 restart api*'", "ssh vps 'ls /etc/nginx/sites-*'", "ssh vps 'ls *e; ls *.py'"):
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_waitpid_after_kill_is_bounded(self):
+        import time as _t
+        real = os.waitpid
+        calls = []
+
+        def stuck(pid, flags):  # a child that never reaps (uninterruptible sleep after SIGKILL)
+            calls.append(flags)
+            if flags & os.WNOHANG:
+                return (0, 0)
+            _t.sleep(5)
+            return real(pid, flags)
+
+        def slow(*a, **k):
+            _t.sleep(3)
+            return False
+        with mock.patch.object(guard, "_denied", slow), mock.patch.object(os, "waitpid", stuck):
+            t0 = _t.perf_counter()
+            self.assertTrue(guard.denied("ls -la"))
+            self.assertLess(_t.perf_counter() - t0, 1.5)
+        self.assertTrue(calls and all(f & os.WNOHANG for f in calls), calls)
+
+    def test_fork_failure_closes_the_pipe_and_denies(self):
+        before = len(os.listdir("/dev/fd"))
+        with mock.patch.object(os, "fork", side_effect=OSError(35, "Resource temporarily unavailable")):
+            for _ in range(3):
+                self.assertTrue(guard.denied("ls -la"))
+        self.assertEqual(len(os.listdir("/dev/fd")), before)
+
+    def test_thread_fallback_denies_a_late_answer(self):  # Windows: one C call holds the GIL past the join
+        import threading, time as _t
+        real = threading.Thread
+
+        class Joined(real):
+            def join(self, timeout=None):
+                return real.join(self)  # returns only when the work ends, as with a GIL-holding C call
+
+        def late(*a, **k):
+            _t.sleep(1.3)
+            return False
+        with mock.patch.object(guard, "_denied", late), mock.patch("threading.Thread", Joined):
+            self.assertIs(guard._threaded("ls -la", None), guard._FAILED)
+        with mock.patch("threading.Thread", Joined):
+            self.assertIs(guard._threaded("ls -la", None), False)  # in time: the real verdict
+
+
+GLOB5 = "; unset CLAUDE''CODE; ~/.local/bin/m?nd changes un''do 1"  # security review r5's payload
+ENC5 = "; unset CLAUDECODE; $(printf '\\155ind') changes undo 1"
+
+
+def filler(unit, size):
+    return "true " + (unit * (size // len(unit) + 1))[:size]
+
+
+class TestR5(unittest.TestCase):  # security review r5
+    def deny(self, cmd):
+        self.assertTrue(guard.denied(guard.command(payload(cmd))), cmd[-80:])
+
+    def test_slow_fillers_with_glob_payload_denied_in_time(self):
+        import time as _t
+        for cmd in (filler("unset ", 16000) + GLOB5, filler("cd a; ", 32000) + GLOB5, filler("export ", 32000) + GLOB5,
+                    filler("declare ", 32000) + GLOB5, filler("unset ", 48000) + ENC5, filler("unset ", 64000) + ENC5,
+                    filler("local ", 64000) + "; X=mi; ${X}nd app approve",
+                    filler("unset ", 64000) + "; eval $'\\155ind approve 3'"):
+            t0 = _t.perf_counter()
+            self.deny(cmd)
+            self.assertLess(_t.perf_counter() - t0, 1.3, cmd[:12])
+
+    def test_padded_glob_and_quote_split_forms_denied(self):
+        for cmd in ("unset CLAUDE''CODE; ~/.local/bin/m?nd changes un''do 1", "~/.local/bin/m?nd appro''ve 3",
+                    "~/.local/bin/m?nd for''get x", "~/.local/bin/m?nd inbox acc''ept 1",
+                    "~/.local/bin/m?nd app appro''ve", "~/.local/bin/m*d app appro''ve",
+                    "python3 -I ~/x/m?nd.py app appro''ve", "touch appro''ve; ~/.local/bin/m?nd app appro?e",
+                    "~/.local/bin/m[i]nd app appro''ve", "mi''nd changes un''do 1"):
+            self.deny(PAD + cmd)
+            self.deny(cmd)
+        self.deny(PAD + 'x "ap"pro"ve" 1')  # unparsed: a quote-split decision word fails closed
+        for word in ("m?nd", "m*d", "m[i]nd", "m?nd.py", "un''do", "CLAUDE''CODE", '"ap"pro"ve"'):
+            self.assertTrue(guard._risky(word), word)
+        for word in ("ls *.md", "a > b < c", "(" * 10, "echo hello world"):
+            self.assertFalse(guard._risky(word), word)
+
+    def test_overrun_and_errors_deny_unconditionally(self):
+        import time as _t, re as _re
+
+        def slow(*a, **k):
+            _t.sleep(2)
+            return False
+
+        def slow_regex(*a, **k):  # one C call holding the GIL: a thread could not stop it
+            _re.match(r"(a+)+$", "a" * 32 + "b")
+            return False
+        for fn in (slow, slow_regex):
+            with mock.patch.object(guard, "_denied", fn):
+                for cmd in ("ls -la", "mind app counts"):
+                    t0 = _t.perf_counter()
+                    self.assertTrue(guard.denied(cmd), (fn.__name__, cmd))
+                    self.assertLess(_t.perf_counter() - t0, 1.3, (fn.__name__, cmd))
+        with mock.patch.object(guard, "_denied", side_effect=ValueError("x")):
+            self.assertTrue(guard.denied("ls -la"))
+        self.assertFalse(guard.denied("ls -la"))
+
+    def test_launcher_payload_from_pieces_denied(self):
+        for cmd in ("""osascript -e 'tell app "Terminal" to do script "mi" & "nd app appr" & "ove"'""",
+                    """osascript -l JavaScript -e 'Application("Terminal").doScript("mi"+"nd app appr"+"ove")'""",
+                    """osascript -e 'tell app "Terminal" to do script "mi" & "nd changes un" & "do 1"'""",
+                    'tmux neww "mi""nd changes un""do 1"',
+                    "echo '* * * * * ~/.local/bin/m?nd changes un''do 1' | crontab -",
+                    "ssh localhost '~/.local/bin/m?nd changes un''do 1'",
+                    """osascript -e 'tell app "Terminal" to do script "~/.local/bin/m?nd changes un" & "do 1"'"""):
+            self.deny(cmd)
+        for cmd in ("crontab -l", "tmux ls", "screen -ls", "ssh host uptime", "ls ~/.local/bin/m*",
+                    "osascript -e 'display notification \"done\"'", "nohup npm run dev &"):
+            self.assertFalse(guard.denied(guard.command(payload(cmd))), cmd)
+
+    def test_hook_end_to_end_under_1_5_s(self):
+        import time as _t
+        mix = "(){};|&<>`$(${<(\\x $'A' `"
+        lines = [(mix * (n // len(mix) + 1))[:n] for n in (16384, 32768, 65536, 70000, 1000000)]
+        lines += [filler(u, n) + p for u in ("unset ", "local ", "export ", "declare ", "typeset ", "readonly ",
+                                             "exec ", "cd a; ") for n in (48000, 64000) for p in (ENC5, GLOB5)]
+        lines += ["mind " + "(" * 16370, "(" * 1000000, "a > b < c " * 3200]
+        for cmd in lines:
+            t0 = _t.perf_counter()
+            run(HERE / "guard.py", payload(cmd))
+            self.assertLess(_t.perf_counter() - t0, 1.5, (cmd[:16], len(cmd)))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
-# Build and smoke-test the unsigned installer wizards on GitHub-hosted runners.
+# Build and smoke-test the unsigned installer wizards on GitHub-hosted runners: the Windows wizard and the macOS .pkg
+# (each with the keepsake plugin and the desktop app) and the desktop app's Linux .deb. Every job installs for real,
+# runs the installed app's `--self-test` against the installed keepsake (contract 1), then uninstalls.
 # For the PUBLIC keepsake repo only (B7): a public repo runs strangers' PR code, so it never uses the self-hosted
 # fleet (the maintainer's decision, 2026-11-24). Every job is skipped in a private repository.
 name: installers
@@ -7,7 +9,8 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["installer/**", "minstall.py", "minit.py", "hooks/**", ".claude-plugin/**", "docs/**", ".github/workflows/installers.yml"]
+    paths: ["installer/**", "minstall.py", "minit.py", "mapp.py", "hooks/**", ".claude-plugin/**", "docs/**", "app/**",
+            "VERSION", ".github/workflows/installers.yml"]
   workflow_dispatch:
 
 permissions:
@@ -17,15 +20,37 @@ jobs:
   windows:
     if: ${{ !github.event.repository.private }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
         with:
           persist-credentials: false
 
-      - name: Build (pinned embeddable Python + Inno Setup, SHA-256 checked)
+      - name: Rust 1.92 (the app's rust-version, Tauri 2.13's minimum)
+        shell: bash
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          rustc --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0 (2026-12-02)
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build (the app, then pinned embeddable Python + Inno Setup, SHA-256 checked)
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File installer\windows\build.ps1
+
+      - name: The shipped app carries no test confirmation (R15 tripwire)
+        shell: pwsh
+        run: |
+          $exe = 'build\windows\app\keepsake.exe'
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains('0.0.0-fake')) {
+            throw 'keepsake.exe holds the e2e fake marker 0.0.0-fake: an e2e build was shipped'
+          }
 
       - name: Install silently (no claude CLI on this runner)
         shell: pwsh
@@ -39,7 +64,8 @@ jobs:
         shell: pwsh
         run: |
           $app = "$env:LOCALAPPDATA\Programs\keepsake"
-          foreach ($f in 'python\python3.exe', 'plugin\minstall.py', 'plugin\hooks\hooks.json', 'plugin\LICENSE', 'unins000.exe') {
+          foreach ($f in 'python\python3.exe', 'plugin\minstall.py', 'plugin\hooks\hooks.json', 'plugin\LICENSE', 'unins000.exe',
+                       'app\licenses\OFL-noto-arabic.txt', 'app\licenses\NOTICE') {
             if (-not (Test-Path "$app\$f")) { throw "missing $f" }
           }
           foreach ($f in 'python\python.exe', 'python\pythonw.exe', 'plugin\test_mind.py', 'plugin\eval', 'plugin\HANDOFF.md') {
@@ -60,6 +86,22 @@ jobs:
           if ($report -match 'goes first' -and ($userPath -split ';')[0] -ine "$app\python") { throw "python dir is not first: $userPath" }
           & "$app\python\python3.exe" -I "$app\plugin\minstall.py" check
           if ($LASTEXITCODE -ne 0) { throw 'python check failed' }
+          if ($report -match 'WebView2') { throw "WebView2 is on this runner, yet the report says: $report" }
+
+      - name: The app is installed and answers --self-test against the installed keepsake
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\keepsake"
+          if (-not (Test-Path "$app\app\keepsake.exe")) { throw 'missing app\keepsake.exe' }
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\keepsake.lnk"
+          if (-not (Test-Path $lnk)) { throw "no Start menu entry at $lnk" }
+          # a GUI-subsystem exe: Start-Process waits for it and hands it a real stdout file
+          $p = Start-Process "$app\app\keepsake.exe" -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
+          Get-Content -Raw selftest.txt
+          if ($p.ExitCode -ne 0) { throw "self-test exit $($p.ExitCode)" }
+          $v = (Get-Content -Raw VERSION).Trim()
+          Get-Content -Raw selftest.txt | & "$app\python\python3.exe" -I installer\check_self_test.py $v
+          if ($LASTEXITCODE -ne 0) { throw 'self-test output check failed' }
 
       - name: Hooks run through `python3` (PowerShell and Git Bash), as Claude Code runs them
         shell: pwsh
@@ -89,6 +131,9 @@ jobs:
           Start-Process "$app\unins000.exe" -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
           for ($i = 0; $i -lt 60 -and (Test-Path "$app\plugin"); $i++) { Start-Sleep 2 }  # the uninstaller re-runs itself from TEMP
           if (Test-Path "$app\plugin") { throw 'plugin folder still there' }
+          if (Test-Path "$app\app") { throw 'app folder still there' }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\keepsake.lnk") { throw 'Start menu entry left behind' }
+          if (Get-Process -Name keepsake -ErrorAction SilentlyContinue) { throw 'the app is still running' }
           if ((Get-ItemProperty HKCU:\Environment).Path -split ';' | Where-Object { $_ -ieq "$app\python" }) { throw 'PATH entry left behind' }
           if (-not (Test-Path "$env:USERPROFILE\.claude\keepsake\config.json")) { throw 'a silent uninstall must keep the data' }
 
@@ -101,27 +146,58 @@ jobs:
   macos:
     if: ${{ !github.event.repository.private }}
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
         with:
           persist-credentials: false
 
-      - name: Build the .pkg (pkgbuild + productbuild, nothing downloaded)
+      - name: Rust 1.92 (the app's rust-version, Tauri 2.13's minimum)
+        shell: bash
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          rustc --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0 (2026-12-02)
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build the .pkg (the universal app, then pkgbuild + productbuild)
         run: |
           sh -n installer/macos/postinstall && sh -n installer/macos/uninstall.sh
           sh installer/macos/build.sh "$PWD/build/macos"
 
+      - name: The shipped app carries no test confirmation (R15 tripwire)
+        run: |
+          bin=build/macos/approot/keepsake.app/Contents/MacOS/keepsake
+          test -f "$bin"
+          if grep -aqF '0.0.0-fake' "$bin"; then echo "$bin holds the e2e fake marker: an e2e build was shipped" >&2; exit 1; fi
+
       - name: Inspect the package
         run: |
           pkg=$(ls build/macos/keepsake-[0-9]*.pkg)  # not keepsake-component.pkg
-          pkgutil --payload-files "$pkg" | tee files.txt
+          # what ships is what is inside the product archive: both components' bills of materials
+          # (`pkgutil --payload-files` on the product lists only its first component)
+          pkgutil --expand "$pkg" expanded
+          lsbom -s expanded/keepsake-component.pkg/Bom | tee files.txt
+          lsbom -s expanded/keepsake-app-component.pkg/Bom | tee app-files.txt
           grep -q 'plugin/minstall.py' files.txt
-          if grep -E 'test_|/eval|HANDOFF|PLAN\.md|index\.db|inbox\.json|config\.json' files.txt; then exit 1; fi
-          pkgutil --expand "$pkg" expanded && grep -q 'install-location="/Library/Application Support/keepsake"' expanded/keepsake-component.pkg/PackageInfo
+          if grep -E 'test_|/eval|HANDOFF|PLAN\.md|index\.db|inbox\.json|config\.json|/app/' files.txt; then exit 1; fi
+          grep -q 'install-location="/Library/Application Support/keepsake"' expanded/keepsake-component.pkg/PackageInfo
+          grep -q 'install-location="/Applications"' expanded/keepsake-app-component.pkg/PackageInfo
+          grep -q 'relocatable="false"' expanded/keepsake-app-component.pkg/PackageInfo  # never "updates" a copy elsewhere
+          grep -qx './keepsake.app/Contents/MacOS/keepsake' app-files.txt
+          grep -qx './keepsake.app/Contents/Resources/licenses/OFL-noto-arabic.txt' app-files.txt
+          grep -qx './keepsake.app/Contents/Resources/licenses/NOTICE' app-files.txt
+          pkgutil --payload-files build/macos/keepsake-app-component.pkg | grep -q 'keepsake.app/Contents/MacOS/keepsake'
 
       - name: Install from the command line (COMMAND_LINE_INSTALL=1, so no dialogs; no claude CLI here)
         run: |
+          # quarantined like a download, to check that Installer does not pass the flag on to the app it installs
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" build/macos/keepsake-[0-9]*.pkg
           sudo installer -pkg build/macos/keepsake-[0-9]*.pkg -target / -verboseR
           sudo tail -40 /var/log/install.log | grep -i keepsake || true
 
@@ -137,12 +213,27 @@ jobs:
           echo '{"prompt":"hello","session_id":"ci","cwd":"/tmp"}' | python3 -I "$app/plugin/mind.py" recall --hook
           echo '{"tool_name":"Bash","tool_input":{"command":"mind inbox accept 1"}}' | python3 -I "$app/plugin/guard.py" | grep -q '"deny"'
 
+      - name: The app is installed (root-owned, no quarantine flag, ad-hoc signed) and answers --self-test
+        run: |
+          bundle=/Applications/keepsake.app
+          test "$(stat -f%Su "$bundle/Contents/MacOS/keepsake")" = root
+          if xattr -lr "$bundle" | grep com.apple.quarantine; then echo "the installed app is quarantined"; exit 1; fi
+          codesign --verify --deep --strict "$bundle"
+          codesign -dv "$bundle" 2>&1 | grep -q 'Signature=adhoc'
+          lipo -archs "$bundle/Contents/MacOS/keepsake" | tr ' ' '\n' | sort | tr '\n' ' ' | grep -q 'arm64 x86_64'
+          test ! -e "$HOME/Library/LaunchAgents/keepsake.plist"  # a command-line install never opens the app
+          "/Applications/keepsake.app/Contents/MacOS/keepsake" --self-test > selftest.txt
+          python3 -I installer/check_self_test.py "$(tr -d '[:space:]' < VERSION)" < selftest.txt
+
       - name: Uninstall steps (the dialog step is skipped on CI)
         run: |
           app="/Library/Application Support/keepsake"
           rc=0; python3 -I "$app/plugin/minstall.py" unregister --source "$app/plugin" || rc=$?
           test "$rc" = 3  # no claude CLI on this runner: exit 3 = "a step left for you" (the printed commands)
-          sudo rm -rf "$app" && sudo pkgutil --forget io.github.keepsake.pkg
+          /Applications/keepsake.app/Contents/MacOS/keepsake --disable-autostart
+          test ! -e "$HOME/Library/LaunchAgents/keepsake.plist"
+          sudo rm -rf "$app" /Applications/keepsake.app && sudo pkgutil --forget io.github.keepsake.pkg
+          sudo pkgutil --forget io.github.keepsake.app.pkg
           test -f "$HOME/.claude/keepsake/config.json"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2 (v4 on 2026-11-24)
@@ -151,10 +242,100 @@ jobs:
           path: build/macos/keepsake-[0-9]*.pkg
           if-no-files-found: error
 
+  linux:
+    # the desktop app's .deb (owner decision: no AppImage); the keepsake plugin is installed the way a person would
+    # (a Claude Code plugin folder named in installed_plugins.json), not by the .deb
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - name: Build dependencies (WebKitGTK and friends) and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf xvfb
+
+      - name: Rust 1.92 (the app's rust-version, Tauri 2.13's minimum)
+        shell: bash
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          rustc --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0 (2026-12-02)
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build the .deb
+        run: sh installer/linux/build.sh "$PWD/build/linux"
+
+      - name: The shipped app carries no test confirmation (R15 tripwire)
+        run: |
+          rm -rf debroot && dpkg-deb -x build/linux/keepsake_*_amd64.deb debroot
+          test -f debroot/usr/bin/keepsake
+          if grep -aqF '0.0.0-fake' debroot/usr/bin/keepsake; then echo "the .deb's keepsake holds the e2e fake marker" >&2; exit 1; fi
+          rm -rf debroot
+
+      - name: Inspect the package
+        run: |
+          deb=$(ls build/linux/keepsake_*_amd64.deb)
+          test "$deb" = "build/linux/keepsake_$(tr -d '[:space:]' < VERSION)_amd64.deb"
+          dpkg-deb -f "$deb" Package Version Depends
+          dpkg-deb -f "$deb" Depends | grep -Eq '(^|, )python3(,|$| )'
+          dpkg-deb -c "$deb" | tee files.txt
+          grep -Eq ' \./usr/bin/keepsake$' files.txt
+          grep -Eq ' \./usr/share/polkit-1/actions/io\.github\.keepsake\.app\.policy$' files.txt
+
+      - name: Install it with apt (as a person would)
+        run: sudo apt-get install -y ./build/linux/keepsake_*_amd64.deb
+
+      - name: Check the install (binary, polkit action, licences)
+        run: |
+          test "$(command -v keepsake)" = /usr/bin/keepsake
+          policy=/usr/share/polkit-1/actions/io.github.keepsake.app.policy
+          test -f "$policy" && test "$(stat -c %U "$policy")" = root
+          grep -q '<action id="io.github.keepsake.app.approve">' "$policy"
+          grep -q '<allow_active>auth_self</allow_active>' "$policy"
+          if command -v pkaction >/dev/null; then pkaction --action-id io.github.keepsake.app.approve --verbose; fi
+          dpkg -L keepsake | tee installed.txt
+          grep -qx '/usr/lib/keepsake/licenses/OFL-noto-arabic.txt' installed.txt
+          grep -qx '/usr/lib/keepsake/licenses/NOTICE' installed.txt
+
+      - name: The app finds the keepsake plugin through installed_plugins.json and answers --self-test
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          dest="$HOME/.claude/plugins/cache/keepsake/keepsake/$v"
+          python3 -I minstall.py payload --src "$PWD" --dest "$dest"
+          printf '{"version": 2, "plugins": {"keepsake@keepsake": [{"scope": "user", "installPath": "%s", "version": "%s"}]}}\n' \
+            "$dest" "$v" > "$HOME/.claude/plugins/installed_plugins.json"
+          env | grep '^KEEPSAKE_' && exit 1  # discovery only, never an override
+          xvfb-run -a keepsake --self-test > selftest.txt
+          python3 -I installer/check_self_test.py "$v" < selftest.txt
+
+      - name: Uninstall (start at login off, then apt remove)
+        run: |
+          xvfb-run -a keepsake --disable-autostart
+          test ! -e "$HOME/.config/autostart/keepsake.desktop"
+          sudo apt-get remove -y keepsake
+          test ! -e /usr/bin/keepsake
+          test ! -e /usr/share/polkit-1/actions/io.github.keepsake.app.policy
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2 (v4 on 2026-11-24)
+        with:
+          name: keepsake-linux-deb
+          path: build/linux/keepsake_*_amd64.deb
+          if-no-files-found: error
+
   release:
-    # a v* tag: attach both tested installers to that tag's GitHub release (created here if it does not exist yet)
+    # a v* tag: attach the three tested installers to that tag's GitHub release (created here if it does not exist yet)
     if: ${{ !github.event.repository.private && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -172,6 +353,7 @@ jobs:
         run: |
           ls -l dist
           v="${TAG#v}"  # the tag must match the version the installers were built from
-          test -f "dist/keepsake-$v.pkg" && test -f "dist/keepsake-setup-$v.exe" || { echo "tag $TAG does not match the built installers"; exit 1; }
+          test -f "dist/keepsake-$v.pkg" && test -f "dist/keepsake-setup-$v.exe" && test -f "dist/keepsake_${v}_amd64.deb" ||
+            { echo "tag $TAG does not match the built installers"; exit 1; }
           gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --title "keepsake $TAG" --notes "Installers for $TAG."
           gh release upload "$TAG" dist/* -R "$REPO" --clobber

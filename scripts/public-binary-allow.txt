@@ -1,0 +1,17 @@
+# Reviewed binary files that the public export ships (scripts/make_public.py), one per line:
+#   <sha256 of the exact bytes> <path>  # what it is
+# A file that is not UTF-8 text passes the scans only when its bytes hash to the value pinned for its own path; a
+# changed byte, another path or an unlisted binary stops the export. Re-pin only after looking at the new file.
+f6e2677241ad9ba0bda986c249b18bfefa61a811cd3896d8ce15d883740e2c60 app/src-tauri/icons/128x128.png  # the app icon (PNG, ICNS or ICO), drawn for keepsake
+e69ca70dabe77a40a3d001022ed29476307772b025d3827ac323929678cb7bc8 app/src-tauri/icons/128x128@2x.png  # the app icon (PNG, ICNS or ICO), drawn for keepsake
+e809540849230890ecf9eff500f2f2e3abd05d70b12f9f634f12af8b11025196 app/src-tauri/icons/32x32.png  # the app icon (PNG, ICNS or ICO), drawn for keepsake
+14853edbacffcbabda6990a0b735908ef269ada5dd9535ab8d41654195ab4d39 app/src-tauri/icons/icon.icns  # the app icon (PNG, ICNS or ICO), drawn for keepsake
+bff8234cc010d7c5a8338202b3c5d7649ee1875f4bf75ec87803c2749cf1c9f4 app/src-tauri/icons/icon.ico  # the app icon (PNG, ICNS or ICO), drawn for keepsake
+7d001fa8d431fcb1474590ffc5a259bdf5002c2c13be4649bc9f09e08d2070d5 app/src-tauri/icons/icon.png  # the app icon (PNG, ICNS or ICO), drawn for keepsake
+02fdd6f7c61e65efdd6b17cf233d975e1f650536d80827e95e8b8b34f132811d app/src-tauri/icons/tray/tray-dot.png  # the tray icon, drawn for keepsake
+4fcdf43cee98b50172dbe2d8f4e3eb37693263f01b9df57ae84c7d7a722866ee app/src-tauri/icons/tray/tray-dot@2x.png  # the tray icon, drawn for keepsake
+934b8dfa97194bb686ba2158cd2fe92a8706549e526e11f2e410bebddecfd042 app/src-tauri/icons/tray/tray-template.png  # the tray icon, drawn for keepsake
+1e3a594e3bf7fde9b783fcd1ccbbc8854252d860b756a964ced037ac0eb1e20e app/src-tauri/icons/tray/tray.png  # the tray icon, drawn for keepsake
+6c890fd957bb7357c1b4174b1508109672920b283e5c71f8833a61623359b5f8 app/src-tauri/icons/tray/tray@2x.png  # the tray icon, drawn for keepsake
+9cc2d2e90f7b51904468558b4ed529de8a8206497c8edb5e33122bd077e0158c app/src/fonts/NotoNaskhArabic-Regular.woff2  # Noto Arabic font (SIL OFL 1.1, Fontsource subset; NOTICE)
+4e2ca0745c908761dc5c5db951662873887c59366fa1a5693ad22c0864abf1bd app/src/fonts/NotoSansArabic-Regular.woff2  # Noto Arabic font (SIL OFL 1.1, Fontsource subset; NOTICE)

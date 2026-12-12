@@ -13,7 +13,7 @@ language (`--lang` / config `ui_language`) is one of two fixed words written int
 hashed blocks; the API's optional `lang` (en|ar, else 400) only picks the wording of the explanations.
 """
 import base64, hashlib, hmac, json, re, secrets, sys, time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -134,8 +134,12 @@ def _note(srv, nid):
 
 
 def _id_if_note(srv, path):
+    return _id_if_memory(srv.cfg, path)
+
+
+def _id_if_memory(cfg, path):
     p = Path(str(path or ""))
-    return note_id(p) if path and mcapture.is_memory_note(srv.cfg, p) and p.exists() else None
+    return note_id(p) if path and mcapture.is_memory_note(cfg, p) and p.exists() else None
 
 
 def _project(cfg, f):
@@ -256,31 +260,39 @@ def api_memories(srv, q):
             "types": sorted({n["type"] for n in notes if n["type"]})}
 
 
-def api_search(srv, q):
-    term = " ".join((q.get("q") or [""])[0].split())[:300]
+def search_ids(cfg, term, embedder, db=None):
+    """(mode, ids) for a search box: "meaning" via mindex.recall when the embedder answers (not degraded, a cosine
+    score), else "text" (every word of the term in the note); "all" with no ids for an empty term. The term's
+    whitespace runs are one space, cut at 300 characters. `db` is opened (and closed) here when None. Shared by the
+    review page and `mind app search`."""
+    import mindex
+    term = " ".join(str(term or "").split())[:300]
     if not term:
-        return {"mode": "all", "ids": []}
-    if srv.embedder is not None:
-        import mindex
+        return "all", []
+    if embedder is not None:
         diag = {}
         try:
-            with _db(srv) as db:
-                hits = mindex.recall(srv.cfg, term, k=15, db=db, embedder=srv.embedder, diag=diag)
+            with (closing(mindex.default_db(cfg)) if db is None else nullcontext(db)) as d:
+                hits = mindex.recall(cfg, term, k=15, db=d, embedder=embedder, diag=diag)
             if not diag.get("degraded") and any(h.get("cos") is not None for h in hits):
-                return {"mode": "meaning", "ids": [i for i in (_id_if_note(srv, h["path"]) for h in hits) if i]}
+                return "meaning", [i for i in (_id_if_memory(cfg, h["path"]) for h in hits) if i]
         except Exception:
             pass  # fall back to the text filter below
-    import mindex
     words = mindex.norm_text(term).casefold().split()
     ids = []
-    for f in mind.memory_files(srv.cfg):
+    for f in mind.memory_files(cfg):
         try:
             hay = mindex.norm_text(f.read_text(errors="replace", encoding="utf-8")).casefold()
         except OSError:
             continue
         if all(w in hay for w in words):
             ids.append(note_id(f))
-    return {"mode": "text", "ids": ids}
+    return "text", ids
+
+
+def api_search(srv, q):
+    mode, ids = search_ids(srv.cfg, (q.get("q") or [""])[0], srv.embedder)
+    return {"mode": mode, "ids": ids}
 
 
 def api_body(srv, q):

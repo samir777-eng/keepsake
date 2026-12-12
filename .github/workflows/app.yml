@@ -1,0 +1,144 @@
+# The desktop app (app/: Tauri v2 + TypeScript): Vitest, the TypeScript check and the Rust tests on GitHub-hosted
+# macOS, Windows and Linux. For the PUBLIC keepsake repo only: a public repo runs strangers' PR code, so it never uses
+# self-hosted runners. Every job is skipped in a private repository.
+name: app
+
+on:
+  pull_request:
+    paths: ["app/**", ".github/workflows/app.yml", "mapp.py"]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - name: Linux build dependencies (WebKitGTK and friends)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Rust 1.92 (the app's rust-version, Tauri 2.13's minimum)
+        shell: bash
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          rustc --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0 (2026-12-02)
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+
+      - name: Vitest
+        working-directory: app
+        run: npx vitest run
+
+      - name: TypeScript check
+        working-directory: app
+        run: npm run typecheck
+
+      - name: Rust tests
+        run: cargo test --locked --manifest-path app/src-tauri/Cargo.toml
+
+      - name: Rust tests of the e2e build (keepsake only through KEEPSAKE_MIND, the fake gate; R15)
+        run: cargo test --locked --manifest-path app/src-tauri/Cargo.toml --features e2e
+
+      - name: Rust tests of the release build (it ignores KEEPSAKE_MIND; R15)
+        run: cargo test --locked --manifest-path app/src-tauri/Cargo.toml --release
+
+  # The real app (a debug build with feature e2e, never a release build) against app/tests/fixtures/fake_mind.py.
+  # Windows and Linux: the WebDriver smoke through tauri-driver (Edge WebDriver / WebKitWebDriver). macOS has no
+  # WebDriver for its web view: there the `--self-test` run against the fake (every system runs it) and the Vitest
+  # suite of the test job stand in for it.
+  e2e:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0 (v4 on 2026-11-24)
+        with:
+          persist-credentials: false
+
+      - name: Linux build and test dependencies (WebKitGTK, WebKitWebDriver, a virtual display)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+
+      - name: Rust 1.92 (the app's rust-version, Tauri 2.13's minimum)
+        shell: bash
+        run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          rustc --version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0 (2026-12-02)
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (2026-10-22)
+        with:
+          python-version: "3.12"
+
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+
+      - name: Build the e2e app (debug, feature e2e, page inside)
+        working-directory: app
+        run: npx tauri build --debug --no-bundle --features e2e
+
+      - name: Self-test against the fake keepsake
+        working-directory: app
+        run: npm run self-test
+
+      - name: tauri-driver 2.2.0
+        if: runner.os != 'macOS'
+        run: cargo install tauri-driver --locked --version 2.2.0
+
+      - name: Edge WebDriver on PATH (preinstalled on the runner; its major must match WebView2's)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "$env:EDGEWEBDRIVER" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$env:EDGEWEBDRIVER\msedgedriver.exe" --version
+          (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
+
+      - name: WebDriver smoke (Linux, under a virtual display)
+        if: runner.os == 'Linux'
+        working-directory: app
+        run: xvfb-run -a npm run e2e
+
+      - name: WebDriver smoke (Windows)
+        if: runner.os == 'Windows'
+        working-directory: app
+        run: npm run e2e

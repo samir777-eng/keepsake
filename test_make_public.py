@@ -584,6 +584,55 @@ class TestFailClosedScans(Base):
         self.assertGreaterEqual(rep["scan"]["allowed"], 1)
         self.planted({"mind.py": line + "\n"}, "secret")  # the same line in another file is not reviewed
 
+    def test_lockfile_checksum_lines_pass_only_in_their_lockfile_and_shape(self):  # desktop app T9 (I2 of T1)
+        import hashlib, string
+        hexsum = hashlib.sha256(b"a crate").hexdigest()  # computed: this file holds no checksum-shaped string
+        b64 = "".join((string.ascii_letters + string.digits)[(i * 7) % 62] for i in range(86)) + "=="
+        cargo = f'[[package]]\nname = "x"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "{hexsum}"\n'
+        npm = '{\n  "packages": {\n    "node_modules/x": {\n      "version": "1.0.0",\n' \
+              f'      "integrity": "sha512-{b64}",\n      "dev": true\n    }}\n  }}\n}}\n'
+        self.write({"app/src-tauri/Cargo.lock": cargo, "app/package-lock.json": npm}, commit=True)
+        rc, rep = self.run_it()
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertGreaterEqual(rep["scan"]["allowed"], 2)
+        shutil.rmtree(self.out)
+        for files, kind in (
+                ({"mind.py": f'checksum = "{hexsum}"\n'}, "secret"),  # the same line outside a lockfile
+                ({"app/src-tauri/Cargo.lock": cargo + f'token = "{hexsum}"\n'}, "secret"),  # another key
+                ({"app/src-tauri/Cargo.lock": cargo + f'checksum = "{hexsum}" # {hexsum}\n'}, "secret"),  # extra text
+                ({"app/package-lock.json": npm.replace('"dev": true', f'"x": "{b64[:40]}"')}, "entropy"),
+                ({"app/package-lock.json": npm.replace("sha512-", "sha512-x ")}, "entropy")):  # not the shape
+            with self.subTest(kind=kind, files=list(files)):
+                self.write({"app/src-tauri/Cargo.lock": cargo, "app/package-lock.json": npm})
+                self.planted(files, kind)
+
+    def test_binaries_pass_only_when_pinned_by_path_and_sha256(self):  # desktop app T9: icons and fonts
+        import hashlib
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(256))
+        pin = f"{hashlib.sha256(png).hexdigest()} app/icons/a.png  # an app icon\n"
+        self.write({"app/icons/a.png": png, "scripts/public-binary-allow.txt": pin}, commit=True)
+        rc, rep = self.run_it()
+        self.assertEqual(rc, 0, rep["steps"])
+        self.assertGreaterEqual(rep["scan"]["allowed"], 1)
+        shutil.rmtree(self.out)
+        for files in ({"app/icons/a.png": png + b"\x00"},  # changed bytes
+                      {"app/icons/b.png": png},  # the same bytes under another path
+                      {"scripts/public-binary-allow.txt": pin.replace("app/icons/a.png", "app/icons/c.png")},
+                      {"scripts/public-binary-allow.txt": "# nothing pinned\n"}):
+            with self.subTest(files=list(files)):
+                self.write({"app/icons/a.png": png, "scripts/public-binary-allow.txt": pin})
+                self.planted(files, "unreadable")
+        # a pin never excuses a text file's findings, nor a private term in a pinned binary's path
+        key = "gh" + "p_" + "a1B2" * 9
+        text = f"token = {key!r}\n".encode()
+        self.write({"app/icons/a.png": png, "scripts/public-binary-allow.txt": pin})
+        self.planted({"mind.py": text, "scripts/public-binary-allow.txt":
+                      pin + f"{hashlib.sha256(text).hexdigest()} mind.py  # tries to excuse a text file\n"}, "secret")
+        named = f"app/icons/{PLANTED}.png"
+        self.write({"mind.py": "print('code')\n"})
+        self.planted({named: png, "scripts/public-binary-allow.txt":
+                      pin + f"{hashlib.sha256(png).hexdigest()} {named}  # a private name\n"}, "private")
+
     def test_check_sh_failure_means_no_commit(self):
         self.write({"check.sh": "#!/bin/sh\necho broken\nexit 1\n"}, commit=True)
         rc, rep = self.run_it()
@@ -1201,6 +1250,28 @@ class TestThisRepo(unittest.TestCase):
         self.assertEqual([p for p in tracked if make_public.classify(p, m)[0] == "unknown"], [])
         self.assertEqual(sorted(set(m) - set(tracked)), [])  # no stale entry
         self.assertEqual(len(m), len(set(m)))
+
+    def test_manifest_ships_mapp(self):  # B27: the desktop app's interface ships, and its tests with it
+        import minstall
+        m = self.manifest()
+        self.assertIn("mapp.py", m); self.assertIn("test_app.py", m)
+        self.assertIn("mapp.py", minstall.PAYLOAD_FILES); self.assertNotIn("test_app.py", minstall.PAYLOAD_FILES)
+
+    def test_app_files_in_manifest(self):  # desktop app T10: every app file ships, and none names the owner or a home
+        tracked, m = self.tracked(), self.manifest()
+        app = [p for p in tracked if p.startswith("app/")]
+        self.assertTrue(app)
+        self.assertEqual([p for p in app if p not in m], [])
+        raw = [subprocess.run(["git", "-C", str(HERE), "config", k], capture_output=True, text=True,
+                              encoding="utf-8").stdout.strip() for k in ("user.name", "user.email")]
+        deny = HERE / "bench" / ".denylist"
+        if deny.is_file():
+            raw += [l.strip() for l in deny.read_text(encoding="utf-8").splitlines()
+                    if l.strip() and not l.lstrip().startswith("#")]
+        terms = sorted({make_public.fold(t) for t in raw + list(make_public.logins()) if len(t) >= 3})
+        res = make_public.scan(HERE, app, terms, lambda line: None, {"grams": {}, "names": {}})
+        for kind in ("private", "home", "unreadable"):
+            self.assertEqual(res[kind], [], kind)
 
     def test_private_files_are_left_out(self):
         m = self.manifest()

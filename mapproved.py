@@ -599,12 +599,13 @@ def _keep(led, k, data, state_dir=None):
 # ------------------------------------------------------------------ writes (all under one lock, atomic)
 
 @contextmanager
-def _locked(state_dir=None):
+def _locked(state_dir=None, timeout=None):
+    """The ledger lock. Yields True when held; False only when `timeout` seconds passed with another holder."""
     import mplatform
     p = path(state_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with mplatform.lock(p.with_name(".approved.lock")):
-        yield
+    with mplatform.lock(p.with_name(".approved.lock"), timeout=timeout) as held:
+        yield held
 
 
 def _write(led, state_dir=None):
@@ -813,17 +814,22 @@ def set_policy(wait_for, by="owner", state_dir=None):
     return _update(fn, state_dir)
 
 
-def record_policy(cfg, state_dir=None):
+def record_policy(cfg, state_dir=None, lock_timeout=None):
     """B26: record every note that is live by the policy but not recorded yet, in ONE ledger write under the lock:
     a copy of its new bytes, a `changes` entry (prev: the ledger's sha, None for a new note), then notes[k] and
     types[k]. A note that already has an open (not undone) change is merged into it (review R1 I1/I2): its kind, prev
     and prev_type stay those of the version before the run, so the list shows, and Undo restores, the whole run; a run
     that comes back to that version drops the entry. Each note is re-hashed and re-checked under the lock. Prunes the
     copy store. Returns the new and merged entries.
-    Runs at SessionStart, `mind index`, `mind changes` and the review page's list; nothing else writes for it."""
+    Runs at SessionStart, `mind index`, `mind changes`, the review page's list and the app's `mind app counts` /
+    `changed` reads (B27); nothing else writes for it. `lock_timeout` (the app's polled reads): when another holder
+    keeps the ledger lock that long, nothing is recorded now ([]); the next call records it. None waits as long as it
+    takes (every other caller)."""
     import mind
     new, dirty = [], False
-    with _locked(state_dir):
+    with _locked(state_dir, lock_timeout) as held:
+        if not held:
+            return []
         led = _load(state_dir)
         if led.status != "ok" or led.version != CURRENT:
             return []

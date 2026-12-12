@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The keepsake desktop app asks polkit for the person's own password before it approves memory rules (Linux).
+     Installed to /usr/share/polkit-1/actions/ by the .deb. Only an active local session may ask, and only with
+     the person's own password (auth_self); nothing is ever granted without it. -->
+<policyconfig>
+  <vendor>keepsake</vendor>
+  <action id="io.github.keepsake.app.approve">
+    <description>Approve memory rules for Claude</description>
+    <message>Approve memory rules for Claude</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

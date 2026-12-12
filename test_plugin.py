@@ -328,6 +328,13 @@ class TestPluginFiles(unittest.TestCase):
     def load(self, rel):
         return json.loads((HERE / rel).read_text(encoding="utf-8"))
 
+    def test_payload_has_mapp(self):  # B27: `mind app` runs from the installed plugin
+        import minstall
+        root = tmpdir(self) / "plugin"
+        minstall.build_payload(HERE, root)
+        self.assertEqual((root / "mapp.py").read_bytes(), (HERE / "mapp.py").read_bytes())
+        self.assertFalse((root / "test_app.py").exists())
+
     def test_manifest(self):
         m = self.load(".claude-plugin/plugin.json")
         self.assertEqual((m["name"], m["license"], m["author"]),

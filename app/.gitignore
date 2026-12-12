@@ -1,0 +1,6 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+# the repository's root .gitignore drops *.lock; the app's Cargo.lock is committed
+!src-tauri/Cargo.lock

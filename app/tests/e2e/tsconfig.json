@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "@wdio/globals/types", "@wdio/mocha-framework"],
+    "allowJs": true,
+    "rootDir": "."
+  },
+  "include": ["*.ts", "*.mjs"]
+}

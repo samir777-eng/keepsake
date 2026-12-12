@@ -27,7 +27,12 @@ What it does, in order, and it stops at the first step that fails (fail closed):
        pass, never the login of whoever runs this; a finding names a hash of the user name, never the name;
      - secrets (mind.secret_kind plus bare hex and lower-case keys, Slack webhooks, npm tokens) and high-entropy tokens,
        in the text and in its decoded form;
-     - unreadable files (not UTF-8, or holding a NUL byte).
+     - unreadable files (not UTF-8, or holding a NUL byte), except a binary pinned by its exact path and sha256 in
+       scripts/public-binary-allow.txt (`<sha256> <path>  # what`: the app's icons and fonts); its path is still
+       scanned, and a changed byte, another path or an unpinned binary is a finding.
+     A lockfile's public checksum (`checksum = "<hex>"` in Cargo.lock, `"integrity": "sha512-..."` in
+     package-lock.json) and a pin line of the binary list are scanned with that one value taken out, only in those
+     files and only when the whole line has exactly that shape (CHECKSUM_LINES).
      Secret, entropy and note word-run hits pass only when the exact line was reviewed and listed in
      scripts/public-scan-allow.txt (`<key> <path> secret|entropy|notes:<run hash>`; a word run needs every line it
      touches listed for that very run). Private-term, note file name or slug, identifier, home-path and unreadable
@@ -95,6 +100,7 @@ CODE = HERE.parent  # the checkout this script belongs to: mind.secret_kind come
 
 IDENTITY = ("keepsake contributors", "noreply@keepsake.invalid")  # neutral placeholder; .invalid is a reserved TLD
 ALLOW_FILE = "scripts/public-scan-allow.txt"
+BINARY_ALLOW_FILE = "scripts/public-binary-allow.txt"
 MANIFEST = "scripts/public-manifest.txt"
 
 # Tracked files that are left out, with the reason shown in the report.
@@ -393,6 +399,42 @@ def load_allow(root):
     return out
 
 
+def load_binary_pins(root):
+    """{path: sha256} from scripts/public-binary-allow.txt of the export: `<sha256> <path>  # what it is` per line.
+    A file that is not UTF-8 text (an icon, a font) passes only when its exact bytes are pinned under its exact path;
+    anything else stays an unreadable finding (fail closed)."""
+    f = Path(root) / BINARY_ALLOW_FILE
+    out = {}
+    if f.is_file():
+        for l in f.read_text(encoding="utf-8").split("\n"):
+            parts = l.split("#", 1)[0].split()
+            if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+                out[parts[1]] = parts[0]
+    return out
+
+
+# Reviewed line shapes whose one value is a public checksum, not a secret: (which files, the whole stripped line with
+# the checksum as group "h"). Only that value is taken out; the rest of the line is still scanned, and the same line
+# in any other file, or with anything around it, is scanned as it is.
+CHECKSUM_LINES = [
+    (lambda rel: rel.rsplit("/", 1)[-1] == "Cargo.lock", re.compile(r'checksum = "(?P<h>[0-9a-f]{64})"')),
+    (lambda rel: rel.rsplit("/", 1)[-1] == "package-lock.json",
+     re.compile(r'"integrity": "(?P<h>sha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2})",?')),
+    (lambda rel: rel == BINARY_ALLOW_FILE, re.compile(r"(?P<h>[0-9a-f]{64}) \S+(?:\s+#.*)?")),
+]
+
+
+def without_checksum(rel, line):
+    """`line` with its checksum value removed when it has one of the reviewed CHECKSUM_LINES shapes for `rel`
+    (and True), else (`line`, False)."""
+    s = line.strip()
+    for applies, rx in CHECKSUM_LINES:
+        m = applies(rel) and rx.fullmatch(s)
+        if m:
+            return s[:m.start("h")] + s[m.end("h"):], True
+    return line, False
+
+
 def run_hash(gram):
     return hashlib.sha256(" ".join(gram).encode("utf-8")).hexdigest()[:8]
 
@@ -416,6 +458,7 @@ def scan(root, files, terms, secret_kind, notes):
     rxs = [(i + 1, term_regex(t)) for i, t in enumerate(terms)]
     rxs = [(i, rx) for i, rx in rxs if rx]
     allow = load_allow(root)
+    pins = load_binary_pins(root)
     owner = logins()
     grams = notes["grams"]
     seen = set()
@@ -441,6 +484,9 @@ def scan(root, files, terms, secret_kind, notes):
         except UnicodeDecodeError:
             text = None
         if text is None or "\0" in text:
+            if pins.get(rel) == hashlib.sha256(raw).hexdigest():
+                res["allowed"] += 1  # a reviewed binary, pinned by path and content
+                continue
             hit("unreadable", f"{rel}: not UTF-8 text or holds a NUL byte, cannot be scanned")
             continue
         idmap = notes.get("ids", {})
@@ -493,6 +539,9 @@ def scan(root, files, terms, secret_kind, notes):
             lines_to_check += list(enumerate(dec.split("\n"), 1))
         for n, line in lines_to_check:
             key = line_key(rel, line)
+            line, shaped = without_checksum(rel, line)
+            if shaped:
+                res["allowed"] += 1
             for kind in secret_kinds(line, secret_kind):
                 if allow.get((key, "secret")) == rel:
                     res["allowed"] += 1

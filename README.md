@@ -235,6 +235,15 @@ Claude Code and open a new terminal.
   Python 3.9 or newer (Apple's command-line tools, Homebrew or python.org). What setup did is in
   `~/Library/Logs/keepsake-install.log`.
 
+Both wizards also install the **keepsake desktop app** (a window and a tray / menu-bar icon to review and approve
+what waits): macOS `/Applications/keepsake.app`, opened once hidden in the menu bar after setup (the .pkg's files
+get no quarantine flag, so it opens without a second Gatekeeper question; it is ad-hoc signed, not notarised);
+Windows `%LOCALAPPDATA%\Programs\keepsake\app\keepsake.exe` with a Start menu entry, started at the end of the
+wizard (it needs Microsoft Edge WebView2, part of Windows 11 and nearly every Windows 10: when it is missing the
+report says where to get it). The app starts at login (switch it off in its Settings); uninstalling turns that off.
+**Linux:** the app is a separate `keepsake_<version>_amd64.deb` (Debian/Ubuntu): install the plugin first, then
+`sudo apt install ./keepsake_<version>_amd64.deb`; see `installer/linux/README.md`.
+
 If the `claude` command was not found during setup, the installer prints the two commands to run later:
 
 ```
@@ -255,6 +264,62 @@ Store), so make sure a real `python3` is on your PATH; the Windows installer bri
 If you used keepsake before through hooks in `~/.claude/settings.json` (not as a plugin), run
 `mind init --adopt-plugin` in your own terminal once the plugin is enabled: a hook listed in both places runs twice,
 and this removes only keepsake's old hooks from the settings, after a backup (`--dry-run` shows the change first).
+
+## The desktop app
+
+A window and a tray / menu-bar icon for what waits for you: rules to approve, inbox suggestions, recent changes, all
+your notes, settings and health. The icon shows how many rules and suggestions wait; it never shows a note's text.
+The app is a front end: every read and change goes through keepsake itself (`mind app`), so the plugin must be
+installed first.
+
+**First run on each system**
+
+- **macOS:** the `.pkg` puts `keepsake.app` in `/Applications` and opens it once, hidden, in the menu bar. The .pkg
+  itself is unsigned, so open it the first time with right-click (Control-click) → **Open → Open**; the app inside it
+  then opens without a second Gatekeeper question. The app is only ad-hoc signed (no developer identity, not
+  notarised). If macOS still says it "cannot be opened", right-click `keepsake.app` in Applications → **Open → Open**
+  once.
+- **Windows:** the setup wizard (`keepsake-setup-<version>.exe`) installs it and starts it in the tray at the end.
+  The wizard is unsigned: at "Windows protected your PC" click **More info → Run anyway**. Later, start it from the
+  Start menu (**keepsake**). It needs Microsoft Edge WebView2 (the wizard's report says where to get it if missing).
+- **Linux (Debian/Ubuntu):** install the plugin first, then `sudo apt install ./keepsake_<version>_amd64.deb`. Start
+  it from your applications menu, or run `keepsake`. Approving rules asks for your own password through polkit.
+
+On its first run the app turns on **Start keepsake when you log in** (it then starts hidden, with the count); switch
+it off in Settings. Closing the window hides it; **Quit** is in the tray / menu-bar menu.
+
+**Using it**
+
+- Sections: **Rules**, **Changed** (shown once your keepsake has the "what changed" list), **Inbox**, **All notes**,
+  **Settings**. `Cmd/Ctrl+1` … `5` switch sections, `Cmd/Ctrl+F` searches, `Space` ticks the focused row's box,
+  `Cmd/Ctrl+Enter` runs the main action of what you picked, `Esc` closes the open card.
+- Approving rules, keeping inbox suggestions and editing a rule ask **Touch ID** on a Mac (your Mac password after
+  failed touches), **Windows Hello** on Windows, and your **password** (polkit) on Linux. The prompt says how many
+  and names the first ones (Linux shows a fixed message instead: read the rules in the app first). Without any of
+  these, keepsake shows its own approval dialog.
+- Putting a rule in the trash, dropping a suggestion, undoing a change, editing a fact, deleting a note and health
+  fixes ask "Are you sure?" in a card inside the window. Trashed notes stay in keepsake's trash for 30 days.
+- Making fewer note types wait (Settings, "What waits") asks Touch ID / Windows Hello / your password too, naming
+  the types that stop waiting; making more types wait needs no prompt. If the setting changed elsewhere while the
+  window showed it, nothing changes and the window says so: look again.
+- A suggestion that changed after you pressed Keep is not saved: the inbox is read again and the window says "This
+  suggestion changed while it was open. Look again."
+- The editor starts from the note's (or suggestion's) own text, also when the window shows some characters as codes
+  (`<U+…>`). Only a note keepsake cannot read as UTF-8 (or an older keepsake) cannot be edited in the app: edit it in a
+  text editor.
+- Started from a Claude Code terminal, the app shows counts only and makes no change: open it on its own.
+- Language (English or عربي; Arabic mirrors the whole window), notifications for new rules and start at login are in
+  **Settings**.
+
+**Where Settings shows keepsake.** **Settings → Where keepsake is** shows the keepsake version and the exact
+`mind.py` and Python the app runs. When it finds none, it lists the places it looked (Claude Code's
+`installed_plugins.json`, the installers' folders, the last pair that worked): install the plugin, then press
+**Look again**. Settings also shows the local search model (Ollama) and **Health**, with a **Fix** button where
+keepsake has one.
+
+If the app says "keepsake does not show notes inside Claude Code", you started it from a Claude Code terminal: open
+it on its own (Applications, Start menu or your applications menu). If it says "This keepsake is older than the app",
+update the plugin.
 
 ## How recall works, with or without Ollama
 
@@ -302,16 +367,25 @@ the cited paths that are gone, by the same rule.
 
 ## Uninstall
 
-- Windows: **Settings → Apps → Installed apps → keepsake → Uninstall** (Add or remove programs). A dialog asks whether to delete keepsake's
-  data files; Cancel (the default) keeps them.
-- macOS: in Terminal, as yourself: `sh "/Library/Application Support/keepsake/uninstall.sh"`, then the `sudo` command it
-  prints (it removes the app folder and runs `pkgutil --forget io.github.keepsake.pkg`).
+- Windows: **Settings → Apps → Installed apps → keepsake → Uninstall** (Add or remove programs). It turns the app's
+  start at login off and closes it, then a dialog asks whether to delete keepsake's data files; Cancel (the default)
+  keeps them.
+- macOS: in Terminal, as yourself: `sh "/Library/Application Support/keepsake/uninstall.sh"` (it also turns the app's
+  start at login off and quits it), then the `sudo` command it prints (it removes the program folder and
+  `/Applications/keepsake.app` and runs `pkgutil --forget` for `io.github.keepsake.pkg` and `io.github.keepsake.app.pkg`).
+- Linux app: `keepsake --disable-autostart`, then `sudo apt remove keepsake`.
 - By hand: `claude plugin uninstall keepsake@keepsake`; then, in your own terminal, `mind uninstall --purge` if you also
   want keepsake's data files gone (they include the code graphs).
 
 Uninstalling never deletes your memory notes, your vault or a backup repository.
 
 ## Commands
+
+The keepsake desktop app, once installed, is the easy way to look after your memory: approve the rules that wait
+(Touch ID, Windows Hello or your password), undo facts that changed by themselves, decide on the inbox, and browse,
+search, edit or delete notes, in one window with a count in the menu bar or tray. It does all of that through
+`mind app`, a JSON interface Claude is not allowed to use for changes (see `THREAT-MODEL.md`, "The desktop app"). The
+commands below stay: Claude's hooks use them, and you can keep using the terminal and the review page.
 
 Run these in a terminal, or ask Claude to run the read-only ones.
 
@@ -332,7 +406,7 @@ Run these in a terminal, or ask Claude to run the read-only ones.
 | `mind waiting` | notes that wait for your approval, numbered: rules Claude wrote by itself, and any note keepsake could not accept by itself (each says why) |
 | `mind changes [--days N]` | facts and links about your projects that changed without your OK in the last 7 days (they went live at once), numbered |
 | `mind changes undo N [N ...]` | put a change back, in your own terminal (asks in a short dialog that names the change's id, date and project); N is the number from the `mind changes` list you last ran in your own terminal, within the hour (a list Claude runs never counts), and the undo is refused if that change moved on since; the text it had goes to the trash for 30 days, and later changes to that note wait for you |
-| `mind approval` | which notes wait for your OK; `mind approval everything` (the old way: every note waits) or `mind approval rules` (the default), in your own terminal |
+| `mind approval` | which notes wait for your OK; `mind approval everything` (the old way: every note waits) or `mind approval rules` (the default), in your own terminal; while an approval dialog is open it waits for it |
 | `mind approve N [N ...]` | approve waiting note N, in your own terminal (asks in a dialog); several numbers (up to 10) share one scrolling dialog |
 | `mind rebaseline` | only if keepsake says its approval ledger is lost or damaged: rebuild it from its copy (notes waiting for you stay waiting), or with no copy approve every current note (asks in a dialog that names the recently changed ones) |
 | `mind tools list` | your in-house tools that keepsake tells every session about, and which wait for your approval (see below) |

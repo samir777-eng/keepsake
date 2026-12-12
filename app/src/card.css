@@ -1,0 +1,252 @@
+/* The one bold element: the index card. Ruled face, red top edge, a rotated "waiting" stamp on rules that wait.
+   Card-face muted ink (--muted) is used here only: it reaches AA on the face and nowhere else. */
+
+.card {
+  position: relative;
+  max-inline-size: 680px;
+  padding-block: 18px 18px;
+  padding-inline: 24px;
+  border-block-start: 4px solid var(--stamp);
+  border-radius: 4px;
+  background-color: var(--face);
+  color: var(--ink);
+  box-shadow: 0 10px 24px -14px var(--shadow), 0 1px 0 var(--rule);
+}
+
+.card-head {
+  margin-block-end: 4px;
+}
+
+.card.waiting .card-head {
+  padding-inline-end: 112px;
+}
+
+.card-title {
+  margin: 0 0 4px;
+  font: 600 21px/1.3 var(--serif);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin: 0;
+  color: var(--muted);
+  font: 13px/1.5 var(--sans-wide);
+}
+
+/* Ruled lines at the text's own line height, so wrapped lines sit on the rules too. */
+.card-body {
+  padding-block-start: 6px;
+  font-size: 16px;
+  line-height: var(--line);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(var(--line) - 1px),
+    var(--ruled) calc(var(--line) - 1px),
+    var(--ruled) var(--line)
+  );
+  background-origin: content-box;
+  background-clip: content-box;
+}
+
+.line {
+  min-block-size: var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stamp {
+  position: absolute;
+  inset-block-start: 18px;
+  inset-inline-end: 20px;
+  padding-block: 2px;
+  padding-inline: 10px;
+  border: 2px solid var(--stamp);
+  border-radius: 4px;
+  color: var(--stamp);
+  font: 600 15px/1.3 var(--sans);
+  transform: rotate(-8deg);
+  animation: stamp-in 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+[dir="rtl"] .stamp {
+  transform: rotate(8deg);
+}
+
+@keyframes stamp-in {
+  from {
+    opacity: 0;
+    scale: 1.35;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stamp {
+    animation: none;
+  }
+}
+
+/* ---- what changed ---- */
+.diff {
+  margin-block-start: 16px;
+  padding-block-start: 10px;
+  border-block-start: 1px dashed var(--rule);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.diff-row {
+  display: flex;
+  gap: 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid transparent;
+}
+
+.diff-row.at {
+  margin-block-start: 6px;
+  color: var(--muted);
+  font: 12px/1.6 var(--sans-wide);
+}
+
+.diff-row.del {
+  border-inline-start-color: var(--muted);
+  color: var(--muted);
+}
+
+.diff-row.del .diff-text {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.diff-row.add {
+  border-inline-start-color: var(--ink);
+}
+
+.diff-op {
+  flex: none;
+  inline-size: 1ch;
+  font-family: var(--sans-wide);
+}
+
+.diff-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- buttons on the card ---- */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 18px;
+}
+
+.btn {
+  padding-block: 7px;
+  padding-inline: 15px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font: 500 13px/1.3 var(--sans-wide);
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--ink);
+  color: var(--face);
+}
+
+.btn.quiet {
+  background: transparent;
+  border-color: var(--muted);
+  color: var(--ink);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ---- the card "Are you sure?" ---- */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--stock) 70%, transparent);
+}
+
+.card.confirm {
+  inline-size: min(440px, 90vw);
+  box-shadow: 0 24px 48px -20px var(--shadow), 0 1px 0 var(--rule);
+}
+
+.card.confirm .line {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: var(--line);
+}
+
+/* ---- what the views add to the card (Task 7) ---- */
+.card-notes {
+  margin-block: 6px 4px;
+}
+
+.note-line {
+  margin-block: 4px;
+  color: var(--muted);
+  font: 13px/1.5 var(--sans-wide);
+}
+
+.card-section {
+  margin-block-start: 14px;
+}
+
+.card-section h3 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font: 600 12px/1.4 var(--sans-wide);
+}
+
+.history ul {
+  margin: 0;
+  padding-inline-start: 18px;
+  font: 13px/1.6 var(--sans-wide);
+}
+
+.detail > .card-section {
+  max-inline-size: 680px;
+  padding-inline: 24px;
+  color: var(--ink);
+}
+
+.detail > .card-section h3,
+.detail > .card-section li {
+  color: var(--ink);
+}
+
+.note-edit,
+.claim-edit {
+  display: block;
+  inline-size: 100%;
+  margin-block: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--face);
+  color: var(--ink);
+  font: 16px/var(--line) var(--serif);
+  resize: vertical;
+}
+
+.edit-preview {
+  margin-block-start: 16px;
+}
+
+.edit-preview:empty {
+  display: none;
+}

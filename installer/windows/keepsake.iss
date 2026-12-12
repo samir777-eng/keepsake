@@ -2,7 +2,8 @@
 ; Welcome -> License (Apache-2.0) -> Options (Ollama) -> About you (name, pronoun) -> Project folders -> Vault
 ; -> Ready (Install) -> Installing -> What setup did (report) -> Done.
 ; Built by installer/windows/build.ps1 (CI only): it fills build\windows\plugin (the code-only payload from
-; `minstall.py payload`) and build\windows\python (the pinned, checksum-verified embeddable Python with python3.exe).
+; `minstall.py payload`), build\windows\python (the pinned, checksum-verified embeddable Python with python3.exe) and
+; build\windows\app (the desktop app's keepsake.exe and its licences).
 ; Every step after copying files is `python3.exe -I minstall.py ...` (tested in test_install.py); this file only
 ; collects answers, copies files, puts the private Python on the user PATH where `minstall.py python-plan` says
 ; (first, last or not at all) and shows the report.
@@ -39,7 +40,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 UninstallDisplayName=keepsake
-UninstallDisplayIcon={app}\python\python3.exe
+UninstallDisplayIcon={app}\app\keepsake.exe
 SetupLogging=yes
 ; an upgrade replaces python3.exe and the plugin files, which a running hook, `mind serve` or Claude Code itself may
 ; hold open: Restart Manager names those programs and offers to close them (a silent install closes them), and a
@@ -56,11 +57,25 @@ FinishedLabel=keepsake is installed. Restart Claude Code and open a new terminal
 ; the payload and the private Python are replaced as a whole on an upgrade (code only: no data lives there)
 Type: filesandordirs; Name: "{app}\plugin"
 Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\app"
 Type: files; Name: "{app}\install-report.txt"
 
 [Files]
 Source: "{#BuildDir}\plugin\*"; DestDir: "{app}\plugin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\python\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\keepsake"; Filename: "{app}\app\keepsake.exe"; Comment: "Review and approve Claude's memory rules"
+
+[Run]
+Filename: "{app}\app\keepsake.exe"; Parameters: "--hidden"; Description: "Start the keepsake app (it waits in the notification area)"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; the app first stops starting at login (its Run entry), then any copy still running from {app}\app is closed so its
+; files can be deleted (only that path: another program called keepsake.exe is never touched)
+Filename: "{app}\app\keepsake.exe"; Parameters: "--disable-autostart"; Flags: runhidden waituntilterminated; RunOnceId: "DisableAutostart"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""$exe = Join-Path $env:LOCALAPPDATA 'Programs\keepsake\app\keepsake.exe'; Get-Process -Name keepsake -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq $exe } | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "CloseApp"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\plugin\__pycache__"
@@ -322,6 +337,21 @@ begin
   SaveStringsToUTF8File(FileName, Lines, False);
 end;
 
+{ The desktop app draws its window with Microsoft Edge WebView2. Microsoft's documented check ("Detect if a WebView2
+  Runtime is already installed"): the pv value of the runtime's EdgeUpdate client key, per machine (32-bit view, which
+  is WOW6432Node on 64-bit Windows) or per user, present and not empty or 0.0.0.0. Windows 11 and nearly every
+  Windows 10 have it; when it is missing the report says so in one line. It never stops the install. }
+function WebView2Installed(): Boolean;
+var
+  V: string;
+begin
+  Result := False;
+  if RegQueryStringValue(HKLM32, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', V) then
+    Result := (V <> '') and (V <> '0.0.0.0');
+  if (not Result) and RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', V) then
+    Result := (V <> '') and (V <> '0.0.0.0');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Answers, Report, Params: string;
@@ -346,6 +376,9 @@ begin
   if not Exec(Python3(), Params, ExpandConstant('{app}'), Show, ewWaitUntilTerminated, ResultCode) then
     SaveStringToFile(Report, 'The setup step could not start (' + SysErrorMessage(ResultCode) + ').' + #13#10 +
       'Run it later: "' + Python3() + '" ' + Params + #13#10, True);
+  if not WebView2Installed() then
+    SaveStringToFile(Report, 'The keepsake app needs Microsoft Edge WebView2, which is not installed: get the ' +
+      'Evergreen Runtime from https://developer.microsoft.com/microsoft-edge/webview2/ (keepsake itself works without it).' + #13#10, True);
   Text := '';
   if LoadStringsFromFile(Report, Lines) then
     for I := 0 to GetArrayLength(Lines) - 1 do

@@ -1,0 +1,1 @@
+{"items": [{"level": "warn", "text": "the search index is stale; run `mind index`", "fix": "reindex"}, {"level": "info", "text": "12 notes", "fix": null}], "ollama": "not_running", "summary": "1 thing(s) need a look"}

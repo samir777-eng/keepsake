@@ -1,0 +1,1 @@
+{"contract": 1, "keepsake": "0.0.0-fake", "commands": ["version", "counts", "rules", "changed", "inbox", "notes", "search", "note", "preview", "settings", "health", "approve", "reject", "inbox-keep", "inbox-drop", "undo", "edit", "delete", "settings-set", "fix"], "b26": false}

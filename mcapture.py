@@ -7,7 +7,7 @@ checks them against existing notes (dedupe/contradiction via the retrieval index
 in an inbox. Nothing reaches memory until it is accepted; accepted changes append `## History`
 instead of overwriting. Design and evidence: PLAN.md "Round 5".
 """
-import difflib, hashlib, hmac, json, os, re, subprocess, sys, tempfile, time
+import difflib, hashlib, hmac, json, os, re, subprocess, sys, tempfile, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -1518,6 +1518,33 @@ def approve_batch_text(rows):
     return text
 
 
+def group_notes(cfg, pairs, view):
+    """[(path, bytes)] of a group -> [(path, bytes, kind, key, waiting number)] as the group dialog numbers them."""
+    import mapproved
+    numbers = {mapproved.key(x["path"]): x["n"] for x in mapproved.waiting_list(cfg, view=view)}
+    out = []
+    for p, data in pairs:
+        k = mapproved.key(p)
+        out.append((p, data, "changed" if k in view.ledger.notes else "new", k, numbers.get(k, 0)))
+    return out
+
+
+def group_text(cfg, notes, view, state_dir=None):
+    """The one group dialog's text for group_notes' rows, or the refusal approve_batch gives before its dialog:
+    NotGroupable (a note must be approved on its own) or DialogTooLong. Also run by `mind app preview`, so Touch ID
+    is never asked for a group keepsake then refuses."""
+    import mapproved, mstate
+    rows = []
+    for k, (p, data, kind, key0, n) in enumerate(notes, 1):
+        old = mapproved.previous_text(cfg, p, view.ledger.notes.get(key0), state_dir=state_dir) if kind == "changed" else None
+        try:
+            rows.append(approve_row(cfg, p, data, kind, n, k, len(notes), old))
+        except NotGroupable as err:
+            raise NotGroupable(f"#{n} {mstate.held_name(p)} must be approved on its own ({ALONE_WHY[err.reason]}); "
+                               f"nothing approved: unselect it and approve it with its own Approve", err.reason) from None
+    return approve_batch_text(rows)
+
+
 def approve_batch(cfg, paths, bases=None, confirm=None, state_dir=None, lock_timeout=None):
     """Approve up to BATCH_MAX waiting notes after ONE scrolling dialog that shows every change in full (shown here;
     `confirm(info)` exists only so tests can stub it). Every check of the single approve runs for every note before
@@ -1535,8 +1562,7 @@ def approve_batch(cfg, paths, bases=None, confirm=None, state_dir=None, lock_tim
     view = mapproved.View(cfg, state_dir)
     if view.ledger.status != "ok":
         raise ValueError(f"the approval ledger is {view.ledger.error or 'not created yet'}; nothing approved (`mind doctor`)")
-    numbers = {mapproved.key(x["path"]): x["n"] for x in mapproved.waiting_list(cfg, view=view)}
-    notes = []
+    pairs = []
     for i, p in enumerate(paths):
         if not is_memory_note(cfg, p) or p.is_symlink() or not p.is_file():
             raise ValueError(f"{p.name if mstate.held_name(p) == p.stem else 'a note'} is not a memory note")
@@ -1545,17 +1571,9 @@ def approve_batch(cfg, paths, bases=None, confirm=None, state_dir=None, lock_tim
             raise ValueError(f"{mstate.held_name(p)} does not wait for approval")
         if bases is not None and not hmac.compare_digest(mapproved.digest(data), str(bases[i])):
             raise NoteChanged(f"{mstate.held_name(p)} changed since the page showed it; reload and look again")
-        kind = "changed" if keys[i] in view.ledger.notes else "new"
-        notes.append((p, data, kind, keys[i], numbers.get(keys[i], 0)))
-    rows = []
-    for k, (p, data, kind, key0, n) in enumerate(notes, 1):
-        old = mapproved.previous_text(cfg, p, view.ledger.notes.get(key0), state_dir=state_dir) if kind == "changed" else None
-        try:
-            rows.append(approve_row(cfg, p, data, kind, n, k, len(notes), old))
-        except NotGroupable as err:
-            raise NotGroupable(f"#{n} {mstate.held_name(p)} must be approved on its own ({ALONE_WHY[err.reason]}); "
-                               f"nothing approved: unselect it and approve it with its own Approve", err.reason) from None
-    text = approve_batch_text(rows)
+        pairs.append((p, data))
+    notes = group_notes(cfg, pairs, view)
+    text = group_text(cfg, notes, view, state_dir=state_dir)
     total = len(notes)
     info = {"text": text, "count": total, "paths": [str(x[0]) for x in notes]}
     with _locked(mstate.root(state_dir) / ".approve.lock", timeout=lock_timeout) as got:
@@ -1870,10 +1888,22 @@ class InClaudeCode(PermissionError):
     """A command that is the owner's own choice was run as a Claude Code tool."""
 
 
-def set_approval(cfg, wait_for, confirm=None, state_dir=None):
+class LedgerBroken(ValueError):
+    """The approval ledger cannot be read as a current, good one, or could not be written; nothing changed."""
+
+
+class PolicyChanged(ValueError):
+    """set_approval's `expect` (the policy the caller showed) is not the policy under the lock; nothing changed."""
+
+
+def set_approval(cfg, wait_for, confirm=None, state_dir=None, lock_timeout=None, expect=None):
     """`mind approval rules|everything|--wait T,...` (B26): which note types wait for the owner. The owner's own terminal
     only (refused inside Claude Code; the guard denies it from tools too); a change that makes FEWER types wait shows a
-    short dialog first (`confirm(info)` only for tests). Rules (feedback, user) always wait. Returns (before, after)."""
+    short dialog first (`confirm(info)` only for tests; the keepsake app passes its own gate). Rules (feedback, user)
+    always wait. Returns (before, after). LedgerBroken (a ValueError) when the ledger is not usable; Busy when another
+    approval dialog holds the lock past `lock_timeout` (None: wait). `expect` (the keepsake app): the types the caller
+    showed as waiting now; when the policy under the lock is another one, PolicyChanged and nothing is written, so a
+    confirmation is never spent on a change the person did not see. Every answer comes from the read under the lock."""
     import mapproved, mstate
     if mind._in_claude_code():
         raise InClaudeCode("refused: `mind approval` is your own choice, so it runs only in your own terminal, not from "
@@ -1885,14 +1915,20 @@ def set_approval(cfg, wait_for, confirm=None, state_dir=None):
     want |= set(mapproved.RULE_TYPES)  # rules always wait
     led = mapproved.load(state_dir)
     if led.status != "ok" or led.version != mapproved.CURRENT:
-        raise ValueError(f"the approval ledger is {led.error or led.status}; nothing changed (`mind doctor`)")
-    before = led.wait_for()
+        raise LedgerBroken(f"the approval ledger is {led.error or led.status}; nothing changed (`mind doctor`)")
     after = [t for t in mapproved.ORDER if t in want]
-    if set(after) == before:
-        return sorted(before), after
-    with _locked(mstate.root(state_dir) / ".approve.lock") as got:
+    with _locked(mstate.root(state_dir) / ".approve.lock", timeout=lock_timeout) as got:
         if not got:
             raise Busy("another approval dialog is open")
+        led = mapproved.load(state_dir)  # again, under the lock: another change may have finished while we waited
+        if led.status != "ok" or led.version != mapproved.CURRENT:
+            raise LedgerBroken(f"the approval ledger is {led.error or led.status}; nothing changed (`mind doctor`)")
+        before = led.wait_for()
+        if expect is not None and before != set(expect) | set(mapproved.RULE_TYPES):
+            raise PolicyChanged("the approval setting changed since it was shown (now: "
+                                f"{mapproved.policy_name(before)}); nothing changed, look again")
+        if set(after) == before:
+            return sorted(before), after
         if not set(after) >= before:  # fewer types wait: the owner confirms in a dialog
             freed = ", ".join(t for t in mapproved.ORDER if t in before and t not in after)
             text = (f"Let fewer notes wait for your OK?\n\nNow: {mapproved.policy_name(before)}.\nAfter: "
@@ -1902,7 +1938,7 @@ def set_approval(cfg, wait_for, confirm=None, state_dir=None):
             if not (confirm(info) if confirm else mac_confirm(info, text, "Change", title="Approval setting")):
                 raise NeedsUser(f"not changed: {_who()} did not click Change in the {_dialog()}{_why()}")
         if not mapproved.set_policy(after, by="owner", state_dir=state_dir):
-            raise ValueError("the approval ledger could not be written; nothing changed (`mind doctor`)")
+            raise LedgerBroken("the approval ledger could not be written; nothing changed (`mind doctor`)")
     _record("approval", [{"before": sorted(before), "after": after}], state_dir)
     return sorted(before), after
 
@@ -1945,11 +1981,15 @@ def forget(cfg, name, confirm=None, db=None, state_dir=None):
     fm = mind.frontmatter_all(text)
     info = {"path": str(f), "file": f.name, "project": _project_of(cfg, f), "name": fm.get("name", f.stem).strip("'\""),
             "description": fm.get("description", "").strip("'\"")}
-    msg = (f"Delete this memory note? (undo for {TRASH_DAYS} days)\n\n{_drawn(_one_line(info['name'], 120))}\n"
-           f"project: {info['project']}\nfile: {f.name}\n{_drawn(_one_line(info['description'], MAX_CLAIM))}")
-    if not (confirm(info) if confirm else mac_confirm(info, msg, "Delete")):
+    if not (confirm(info) if confirm else mac_confirm(info, forget_message(info), "Delete")):
         raise NeedsUser(f"{f.name} not deleted: {_who()} did not click Delete in the {_dialog()}{_why()}")
     return _trash_note(cfg, f, text, info, db, state_dir, expect=(st.st_mtime_ns, st.st_size))
+
+
+def forget_message(info):
+    """The text of forget's Delete dialog for its `info` (also shown by `mind app delete` with keepsake's own dialog)."""
+    return (f"Delete this memory note? (undo for {TRASH_DAYS} days)\n\n{_drawn(_one_line(info['name'], 120))}\n"
+            f"project: {info['project']}\nfile: {info['file']}\n{_drawn(_one_line(info['description'], MAX_CLAIM))}")
 
 
 def _note_path(cfg, name):
@@ -2369,14 +2409,32 @@ def _kept_message(x):
     return {k: x[k] for k in ("message", "message_full") if k in x}
 
 
+_VIA = threading.local()
+
+
+@contextmanager
+def recorded_via(method):
+    """B27: inside it, every decision record _record writes (in this thread) carries "via": method, the gate the
+    keepsake app used (biometric, password, keepsake_dialog, in_app). Outside it, records have no "via"."""
+    prev = getattr(_VIA, "method", None)
+    _VIA.method = str(method)
+    try:
+        yield
+    finally:
+        _VIA.method = prev
+
+
 def _record(what, items, state_dir=None, of=None):
     """Append one decision made on the review page to state/decisions.jsonl: claims, paths and, for undo, the
-    candidate's source message (see _kept_message). No other prompt text."""
+    candidate's source message (see _kept_message). No other prompt text. Inside recorded_via: also "via"."""
     import mstate
     did = "d-" + os.urandom(6).hex()
     rec = {"id": did, "what": what, "ts": time.strftime("%Y-%m-%d %H:%M:%S"), "ts_epoch": time.time(), "items": items}
     if of:
         rec["of"] = of
+    via = getattr(_VIA, "method", None)
+    if via is not None:
+        rec["via"] = via
     f = _decisions_file(state_dir)
     with _locked(f.with_name(".decisions.lock")):
         mstate._append(f, json.dumps(rec, ensure_ascii=False))

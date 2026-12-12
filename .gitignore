@@ -5,7 +5,7 @@ __pycache__/
 index.db*
 state/
 config.json
-inbox.json
+/inbox.json
 .index.lock
 *.lock
 state/

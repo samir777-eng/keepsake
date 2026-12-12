@@ -6,6 +6,7 @@
 # job, because Installer kills a script after 600 s: this one waits at most `setup --budget` seconds (review B4c I2).
 APP="/Library/Application Support/keepsake"
 SRC="$APP/plugin"
+APPBUNDLE="/Applications/keepsake.app"  # the desktop app, the other component of this .pkg (installed before this runs)
 log() { echo "keepsake postinstall: $*"; }  # goes to /var/log/install.log
 later_cmd="python3 -I \"$SRC/minstall.py\" setup --source \"$SRC\" --gui"
 
@@ -71,4 +72,9 @@ rc=$?
 log "setup exit code $rc; report: $report"
 # Ollama (brew install + a 600 MB download) and the last dialog: a detached job as the user, so this script ends now
 as_user /usr/bin/nohup "$py" -I "$SRC/minstall.py" finish --later "$later" --report "$report" $gui >/dev/null 2>&1 </dev/null &
+# the desktop app, once, as the user: hidden in the menu bar (its first start also turns on start at login); never
+# from a command-line install (COMMAND_LINE_INSTALL=1: no dialogs, nothing opened)
+if [ -n "$gui" ] && [ -x "$APPBUNDLE/Contents/MacOS/keepsake" ]; then
+  as_user /usr/bin/open -g -a "$APPBUNDLE" --args --hidden >/dev/null 2>&1 </dev/null || log "could not open $APPBUNDLE"
+fi
 exit 0  # the files are in place either way; what is left is explained in the report

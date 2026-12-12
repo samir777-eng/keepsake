@@ -43,6 +43,28 @@ if ($LASTEXITCODE -ne 0) { throw 'payload failed' }
 & $py3 -I (Join-Path $Build 'plugin\minstall.py') check
 if ($LASTEXITCODE -ne 0) { throw 'the embeddable Python cannot run keepsake (sqlite3 FTS5?)' }
 
+# ---- the desktop app (app/, Tauri): a release keepsake.exe, no Tauri installer (Inno ships it). Needs Rust (rustup)
+# and Node (npm); `npm ci` and the crates come from their registries, pinned by app/package-lock.json and Cargo.lock.
+# The release overlay names the binary keepsake.exe and stamps keepsake's VERSION.
+$version = (Get-Content -Raw (Join-Path $Repo 'VERSION')).Trim()
+$overlay = Join-Path $Build 'tauri-release.json'
+[IO.File]::WriteAllText($overlay, (@{ version = $version; mainBinaryName = 'keepsake' } | ConvertTo-Json -Compress))
+Push-Location (Join-Path $Repo 'app')
+try {
+    npm ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+    npx tauri build --no-bundle --ci --config $overlay
+    if ($LASTEXITCODE -ne 0) { throw 'tauri build failed' }
+} finally { Pop-Location }
+$exe = Join-Path $Repo 'app\src-tauri\target\release\keepsake.exe'
+if (-not (Test-Path $exe)) { throw "no $exe (the overlay's mainBinaryName names it)" }
+$appDir = Join-Path $Build 'app'
+New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'licenses') | Out-Null
+Copy-Item $exe (Join-Path $appDir 'keepsake.exe')
+# what the macOS and Linux bundles carry as resources: the fonts' licence, NOTICE, LICENSE
+Copy-Item (Join-Path $Repo 'app\src\fonts\OFL.txt') (Join-Path $appDir 'licenses\OFL-noto-arabic.txt')
+Copy-Item (Join-Path $Repo 'NOTICE'), (Join-Path $Repo 'LICENSE') (Join-Path $appDir 'licenses')
+
 # ---- Inno Setup, pinned, installed into the build folder only
 $inno = Join-Path $Build 'innosetup'
 $setup = Get-Pinned $InnoUrl $InnoSha256
@@ -51,7 +73,6 @@ $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
 if ($p.ExitCode -ne 0) { throw "Inno Setup install failed ($($p.ExitCode))" }
 $iscc = Join-Path $inno 'ISCC.exe'
 
-$version = (Get-Content -Raw (Join-Path $Repo 'VERSION')).Trim()
 & $iscc "/DAppVersion=$version" "/DBuildDir=$Build" (Join-Path $PSScriptRoot 'keepsake.iss')
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
 Get-ChildItem (Join-Path $Build 'out')

@@ -13,7 +13,7 @@ ENV_KEYS = ("MIND_CONFIG", "MIND_DATA_DIR", "MIND_STATE_DIR", "HOME", "USERPROFI
             "KEEPSAKE_CLAUDE", "PATH", "APPDATA", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR")
 EXPECTED_PAYLOAD = {
     ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json", "bin/mind", "bin/mind.cmd",
-    "guard.py", "mapproved.py", "mcapture.py", "mconfig.py", "mconflicts.py", "mcp_server.py", "mexport.py", "mind.py",
+    "guard.py", "mapp.py", "mapproved.py", "mcapture.py", "mconfig.py", "mconflicts.py", "mcp_server.py", "mexport.py", "mind.py",
     "mindex.py", "minit.py", "minstall.py", "mmiss.py", "moffload.py", "mplatform.py", "mserve.py", "mstate.py", "mtimeline.py", "mtools.py", "mversion.py",
     "serve.html", "VERSION", "README.md", "LICENSE", "mgraph.py", "mgraph_extract.py", "NOTICE",
     "licenses/LICENSE-graphify-MIT.txt", "licenses/LICENSE-networkx-BSD3.txt",
@@ -57,6 +57,12 @@ class TestPayload(unittest.TestCase):
         on_disk = {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()}
         self.assertEqual(on_disk, EXPECTED_PAYLOAD)
         self.assertTrue(os.access(dest / "bin/mind", os.X_OK))
+
+    def test_payload_excludes_app(self):  # the desktop app ships as its own component, never inside the plugin
+        dest = tmpdir(self) / "plugin"
+        payload = minstall.build_payload(HERE, dest)
+        self.assertFalse(any(r.startswith("app/") for r in payload), payload)
+        self.assertFalse((dest / "app").exists())
 
     def test_private_and_dev_files_never_ship(self):
         src = tmpdir(self) / "repo"
@@ -102,6 +108,30 @@ class TestPayload(unittest.TestCase):
         import mcapture
         self.assertTrue(issubclass(mcapture.NeedsUser, PermissionError))
         self.assertEqual([n for n in dir(mcapture) if n.startswith("Needs") and n != "NeedsUser"], [])  # no old name
+
+    def test_no_owner_name_or_private_paths_in_the_installers_or_the_app_bundle(self):  # desktop app T9
+        import re
+        sys.path.insert(0, str(HERE / "bench"))
+        import benchlib
+        terms = [("" if t[:1].isalnum() else r"(?<!\w)") + re.escape(t) for t in benchlib.private_terms()]
+        bad = re.compile("|".join([benchlib.GENERIC_PRIVATE.pattern] + terms), re.I)
+        conf = json.loads((HERE / "app/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        shipped = [f for f in sorted((HERE / "installer").rglob("*")) if f.is_file() and "__pycache__" not in f.parts]
+        shipped += [HERE / "app/src-tauri/tauri.conf.json"]
+        shipped += [(HERE / "app/src-tauri" / src).resolve() for src in conf["bundle"]["resources"]]
+        shipped += [HERE / "app/src-tauri" / src for src in conf["bundle"]["linux"]["deb"]["files"].values()]
+        # the placeholder users of example paths (make_public's list: C:\\Users\\you\\code in the wizard) are not anyone's
+        sys.path.insert(0, str(HERE / "scripts"))
+        import make_public
+        placeholder = re.compile(r"(?:/users/|/home/|\b[a-z]:\\users\\)(?:%s)(?=[/\\])"
+                                 % "|".join(map(re.escape, make_public.PLACEHOLDER_USERS)), re.I)
+        hits = []
+        for f in shipped:
+            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if bad.search(placeholder.sub("", line)):
+                    hits.append(f"{f.relative_to(HERE).as_posix()}:{n}: {line.strip()[:100]}")
+        self.assertGreater(len(shipped), 10)
+        self.assertEqual(hits, [])
 
     def test_refuses_a_non_empty_destination(self):
         dest = tmpdir(self)
@@ -1033,7 +1063,9 @@ class TestInstallerFiles(unittest.TestCase):
     def test_workflow_uses_hosted_runners_only_in_a_public_repo(self):
         t = self.read(".github/workflows/installers.yml")
         self.assertIn("runs-on: windows-latest", t); self.assertIn("runs-on: macos-latest", t)
-        self.assertEqual(t.count("if: ${{ !github.event.repository.private }}"), 2)
+        self.assertIn("runs-on: ubuntu-24.04", t)
+        self.assertEqual(t.count("if: ${{ !github.event.repository.private }}"), 3)  # windows, macos, linux
+        self.assertEqual(t.count("persist-credentials: false"), t.count("uses: actions/checkout@"))
         self.assertIn("permissions:\n  contents: read", t)
         self.assertNotIn("secrets.", t)
         import re  # review B4c minor: every action pinned by commit SHA, with the tag it was taken from
@@ -1042,6 +1074,92 @@ class TestInstallerFiles(unittest.TestCase):
         for ref, rest in uses:
             self.assertRegex(ref, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$", ref)
             self.assertRegex(rest, r"# v\d+\.\d+\.\d+", ref)
+
+    def test_mac_pkg_ships_the_app(self):  # desktop app T9: a second component at /Applications
+        t = self.read("installer/macos/build.sh")
+        for s in ("rustup target add aarch64-apple-darwin x86_64-apple-darwin", "npm ci",
+                  "npx tauri build --target universal-apple-darwin --bundles app", "keepsake-app-component.pkg",
+                  "--identifier io.github.keepsake.app.pkg", '--install-location "/Applications"',
+                  "BundleIsRelocatable", '"mainBinaryName": "keepsake"'):
+            self.assertIn(s, t)
+        d = self.read("installer/macos/distribution.xml")
+        self.assertIn(">keepsake-app-component.pkg</pkg-ref>", d); self.assertIn(">keepsake-component.pkg</pkg-ref>", d)
+        # the app is installed first: the plugin's postinstall opens it once
+        self.assertLess(d.index('<line choice="io.github.keepsake.app.pkg"/>'), d.index('<line choice="io.github.keepsake.pkg"/>'))
+        p = self.read("installer/macos/postinstall")
+        self.assertRegex(p, r'if \[ -n "\$gui" \] .*\n\s+as_user /usr/bin/open -g -a "\$APPBUNDLE" --args --hidden')
+        u = self.read("installer/macos/uninstall.sh")
+        self.assertIn('"$APPBUNDLE/Contents/MacOS/keepsake" --disable-autostart', u)
+        self.assertIn("Library/LaunchAgents/keepsake.plist", u)
+        self.assertIn('\\"$APPBUNDLE\\" && sudo pkgutil', u)
+        self.assertIn("pkgutil --forget io.github.keepsake.app.pkg", u)
+
+    def test_windows_installer_ships_the_app(self):  # desktop app T9
+        b = self.read("installer/windows/build.ps1")
+        self.assertIn("npx tauri build --no-bundle", b); self.assertIn("'keepsake.exe'", b)
+        self.assertIn("mainBinaryName", b)
+        t = self.read("installer/windows/keepsake.iss")
+        self.assertIn('Source: "{#BuildDir}\\app\\*"; DestDir: "{app}\\app"', t)
+        self.assertRegex(t, r'\[Icons\]\nName: "\{autoprograms\}\\keepsake"; Filename: "\{app\}\\app\\keepsake.exe"')
+        self.assertRegex(t, r'\[Run\]\nFilename: "\{app\}\\app\\keepsake.exe"; Parameters: "--hidden"; .*Flags: nowait postinstall skipifsilent')
+        run = t[t.index("[UninstallRun]"):]
+        self.assertLess(run.index("--disable-autostart"), run.index("Stop-Process"))
+        # Microsoft's documented WebView2 Runtime keys (pv); a missing runtime adds a report line, never blocks
+        self.assertIn("{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", t)
+        self.assertIn("HKLM32", t); self.assertIn("HKCU", t); self.assertIn("'0.0.0.0'", t)
+        self.assertNotRegex(t, r"(?i)webview2[^\n]*Abort")
+
+    def test_linux_deb_config(self):  # desktop app T9 (owner Q3: .deb only)
+        c = json.loads(self.read("app/src-tauri/tauri.conf.json"))
+        deb = c["bundle"]["linux"]["deb"]
+        self.assertEqual(deb["depends"], ["python3"])
+        self.assertEqual(deb["files"], {"/usr/share/polkit-1/actions/io.github.keepsake.app.policy":
+                                        "polkit/io.github.keepsake.app.policy"})
+        self.assertNotIn("appimage", c["bundle"]["linux"])
+        pol = self.read("app/src-tauri/polkit/io.github.keepsake.app.policy")
+        self.assertIn('<action id="io.github.keepsake.app.approve">', pol)
+        self.assertIn('POLKIT_ACTION: &str = "io.github.keepsake.app.approve"', self.read("app/src-tauri/src/gate/mod.rs"))
+        res = c["bundle"]["resources"]  # the fonts' licence and the NOTICE travel inside the app
+        self.assertEqual(set(res), {"../src/fonts/OFL.txt", "../../NOTICE", "../../LICENSE"})
+        for src in res:
+            self.assertTrue((HERE / "app/src-tauri" / src).resolve().is_file(), src)
+        b = self.read("installer/linux/build.sh")
+        self.assertIn("--bundles deb", b); self.assertIn('"mainBinaryName": "keepsake"', b)
+        r = self.read("installer/linux/README.md")
+        for s in ("claude plugin install keepsake@keepsake", "sudo apt install ./keepsake_", "polkit", "--disable-autostart"):
+            self.assertIn(s, r)
+
+    def test_installer_workflow_smoke_tests_the_app_everywhere(self):  # desktop app T9
+        t = self.read(".github/workflows/installers.yml")
+        self.assertIn("keepsake.app/Contents/MacOS/keepsake", t)
+        self.assertIn('/Applications/keepsake.app/Contents/MacOS/keepsake" --self-test', t)
+        self.assertIn('Test-Path "$app\\app\\keepsake.exe"', t)
+        self.assertIn("sudo apt-get install -y ./build/linux/keepsake_", t)
+        self.assertIn("xvfb-run -a keepsake --self-test", t)
+        self.assertIn("installed_plugins.json", t)
+        self.assertIn("/usr/share/polkit-1/actions/io.github.keepsake.app.policy", t)
+        self.assertEqual(t.count("installer/check_self_test.py") + t.count("installer\\check_self_test.py"), 3)
+        self.assertIn('dist/keepsake_${v}_amd64.deb', t)
+        self.assertIn("needs: [windows, macos, linux]", t)
+
+    def test_self_test_checker(self):  # installer/check_self_test.py, what every installer job runs on the output
+        sys.path.insert(0, str(HERE / "installer"))
+        import check_self_test as c
+        ok = '{"keepsake":"0.2.1","contract":1,"counts":{"rules":0,"changed":0,"inbox":0,"notes":0}}\n'
+        self.assertEqual(c.problems("noise\n" + ok, "0.2.1"), [])
+        for text, want in ((ok, "want '9.9.9'"), (ok.replace('"contract":1', '"contract":2'), "contract 2"),
+                           (ok.replace('"contract":1', '"contract":true'), "contract True"),
+                           ('{"error":{"code":"not_found_keepsake"}}', "could not ask"), ("", "printed nothing"),
+                           ("hello", "not JSON"), ('{"keepsake":"9.9.9","contract":1}', "counts")):
+            with self.subTest(want=want):
+                got = "; ".join(c.problems(text, "9.9.9" if want != "contract 2" and want != "contract True" else "0.2.1"))
+                self.assertIn(want, got)
+        r = subprocess.run([sys.executable, "-I", str(HERE / "installer/check_self_test.py"), "0.2.1"], input=ok.encode(),
+                           capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        r = subprocess.run([sys.executable, "-I", str(HERE / "installer/check_self_test.py"), "0.2.2"], input=ok.encode(),
+                           capture_output=True)
+        self.assertEqual(r.returncode, 1, r.stdout)
 
     def test_readme_explains_the_wizards(self):
         t = self.read("README.md")
@@ -1081,6 +1199,8 @@ class TestMacPostinstall(unittest.TestCase):
         for old, new in (('APP="/Library/Application Support/keepsake"', f'APP="{self.app}"'),
                          ("/usr/bin/stat -f%Su /dev/console", f'/bin/cat "{self.console}"'),
                          ('/usr/bin/id -u "$user"', "echo 501"),
+                         ('APPBUNDLE="/Applications/keepsake.app"', f'APPBUNDLE="{self.tmp}/keepsake.app"'),
+                         ("as_user /usr/bin/open ", "as_user /bin/echo open "),
                          ('as_user() { /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$user" -H "$@"; }',
                           f'as_user() {{ echo "as_user $uid $user: $*" >> "{self.log}"; "$@"; }}')):
             self.assertEqual(t.count(old), 1, old)
@@ -1161,6 +1281,16 @@ class TestMacPostinstall(unittest.TestCase):
         self.assertTrue(all(c.startswith(("as_user 501 layla: ", "minstall ")) for c in calls), calls)
         self.assertTrue((self.home / "Library/Logs").is_dir())
         self.assertIn("running setup as layla", out)
+
+    def test_the_app_is_opened_once_hidden_only_with_dialogs(self):  # desktop app T9
+        exe = self.tmp / "keepsake.app/Contents/MacOS/keepsake"
+        exe.parent.mkdir(parents=True); exe.write_bytes(b"#!/bin/sh\n"); exe.chmod(0o755)
+        self.run_pkg()
+        opened = [c for c in self.calls(wait_for="minstall finish") if " open " in c]
+        self.assertEqual(opened, [f"as_user 501 layla: /bin/echo open -g -a {self.tmp}/keepsake.app --args --hidden"])
+        self.log.unlink()
+        self.run_pkg(COMMAND_LINE_INSTALL="1")  # a command-line install opens nothing
+        self.assertEqual([c for c in self.calls(wait_for="minstall finish") if " open " in c], [])
 
     def test_sudo_by_the_console_user_runs_setup_without_dialogs(self):
         self.run_pkg(COMMAND_LINE_INSTALL="1", SUDO_USER="layla")

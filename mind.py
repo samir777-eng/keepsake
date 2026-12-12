@@ -10,6 +10,7 @@
   mind timeline [PROJECT] [--since D]  read-only: accepted decisions by date, newest first
   mind export agents-md   the user's standing rules as a marked AGENTS.md block (--out FILE, --project NAME)
   mind offload add|list|where|check|remove  files moved to another drive: recorded as offloaded, never "missing"
+  mind app COMMAND        the desktop app's JSON interface (one request on stdin, one answer on stdout; mapp.py)
   mind init               first-run setup (config, migrate, Ollama check, old settings hooks); see `mind init -h`
   mind uninstall [--purge]  the plugin uninstall step, old settings hooks off; --purge deletes keepsake's data files
 """
@@ -2258,7 +2259,65 @@ def _spawn_graph(cfg, payload):
         pass
 
 
+def index_cmd(cfg, recalibrate=False):
+    """`mind index` (and `mind app fix reindex`): refresh the retrieval index and fill missing embeddings. Prints its
+    report; True when it ran, False when another index run holds the lock; SystemExit(1) when nothing was refreshed
+    because of a problem."""
+    import mindex, sqlite3
+    ddir = Path(cfg.data_dir or Path(__file__).resolve().parent)
+    ddir.mkdir(parents=True, exist_ok=True)
+    import mplatform
+    try:  # held until this call returns; B19: a FIFO (or folder) in its place is refused, never waited on
+        lock = open(mplatform.regular_source(ddir / ".index.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "w",
+                    encoding="utf-8", newline="")
+    except OSError as err:
+        print(f"index not run: {ddir / '.index.lock'} is not usable as a lock file ({type(err).__name__})")
+        raise SystemExit(1)  # B20 (c): nothing was refreshed because of a problem -> exit 1 (same text, stdout)
+    if not mplatform.acquire(lock, blocking=False):
+        print("another index run is in progress"); return False
+    import mstate
+    mindex.prune_state(mstate.root())
+    import mcapture
+    mcapture.purge_trash()
+    import mversion
+    try:
+        mversion.migrate(cfg)  # failures are logged; a still-older index is not written (see below)
+    except OSError as err:  # B19: a lock file that is a FIFO (or folder) is refused, never waited on
+        _log(cfg, f"index: migration skipped ({type(err).__name__})")
+    _record_policy(cfg)
+    e = mindex.embedder_from_config()
+    try:
+        db = mindex.default_db(cfg, busy_ms=5000)
+        if not mversion.index_writable(db):
+            db.close()
+            print(f"index not written: {index_path(cfg)} has a newer or unreadable data version (`mind doctor`)")
+            raise SystemExit(1)
+        if not mversion.index_current(db):  # migration failed or was busy: update() needs the current columns
+            db.close()
+            print("index not migrated yet; see `mind doctor`")
+            raise SystemExit(1)
+        if e:
+            e.timeout = 60
+            st = mindex.maintain(cfg, db, e, force=recalibrate)
+            skipped = st.pop("embeddings_skipped", None)  # Ollama not running: index + keyword gate still done
+            print(*([st, f"(embeddings skipped: {skipped})"] if skipped else [st]))
+        else:  # keyword-only recall: index + keyword gate calibration, no vectors touched
+            print(mindex.maintain(cfg, db, None, force=recalibrate))
+    except sqlite3.Error as err:
+        _log(cfg, f"index: {err}"); print(f"index failed: {err}")
+        try:
+            db.close()
+        except (NameError, sqlite3.Error):  # default_db itself failed, or the handle is already unusable
+            pass
+        raise SystemExit(1)
+    return True
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["app"]:  # before argparse and every other command: stdout stays exactly one JSON object (B27)
+        import mapp
+        raise SystemExit(mapp.main(argv[1:]))
     ap = argparse.ArgumentParser(prog="mind", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync"); s.add_argument("--quiet", action="store_true")
@@ -2394,6 +2453,9 @@ def main(argv=None):
     ow = osub.add_parser("where", help="where PATH (or a name) went, and how to restore it"); ow.add_argument("path")
     osub.add_parser("check", help="is each copy there? (exit 1 when a copy is gone from an attached drive)")
     orm = osub.add_parser("remove", help="forget ORIG after it was restored"); orm.add_argument("orig")
+    ap_app = sub.add_parser("app", help="JSON interface for the keepsake desktop app (contract v1); one JSON request on "
+                                        "stdin, one JSON answer on stdout")
+    ap_app.add_argument("rest", nargs=argparse.REMAINDER)  # listed for --help only: main() hands `app` to mapp first
     _graph_parser(sub)  # B25: mgraph itself is imported only by `mind graph` (every hook stays as fast)
     a = ap.parse_args(argv)
     if a.cmd == "mcp":
@@ -2569,53 +2631,7 @@ def main(argv=None):
                 continue
             print(f"{h['score']:.4f}  cos={cos}  [{h['type'] or 'note'}] {h['stem']} — {safe_cut(note_summary(h['path'], h['description']), 110)}{tag}{warn}\n        {h['path']}")
     elif a.cmd == "index":
-        import mindex, sqlite3
-        ddir = Path(cfg.data_dir or Path(__file__).resolve().parent)
-        ddir.mkdir(parents=True, exist_ok=True)
-        import mplatform
-        try:  # held until this process exits; B19: a FIFO (or folder) in its place is refused, never waited on
-            lock = open(mplatform.regular_source(ddir / ".index.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC), "w",
-                        encoding="utf-8", newline="")
-        except OSError as err:
-            print(f"index not run: {ddir / '.index.lock'} is not usable as a lock file ({type(err).__name__})")
-            raise SystemExit(1)  # B20 (c): nothing was refreshed because of a problem -> exit 1 (same text, stdout)
-        if not mplatform.acquire(lock, blocking=False):
-            print("another index run is in progress"); return
-        import mstate
-        mindex.prune_state(mstate.root())
-        import mcapture
-        mcapture.purge_trash()
-        import mversion
-        try:
-            mversion.migrate(cfg)  # failures are logged; a still-older index is not written (see below)
-        except OSError as err:  # B19: a lock file that is a FIFO (or folder) is refused, never waited on
-            _log(cfg, f"index: migration skipped ({type(err).__name__})")
-        _record_policy(cfg)
-        e = mindex.embedder_from_config()
-        try:
-            db = mindex.default_db(cfg, busy_ms=5000)
-            if not mversion.index_writable(db):
-                db.close()
-                print(f"index not written: {index_path(cfg)} has a newer or unreadable data version (`mind doctor`)")
-                raise SystemExit(1)
-            if not mversion.index_current(db):  # migration failed or was busy: update() needs the current columns
-                db.close()
-                print("index not migrated yet; see `mind doctor`")
-                raise SystemExit(1)
-            if e:
-                e.timeout = 60
-                st = mindex.maintain(cfg, db, e, force=a.recalibrate)
-                skipped = st.pop("embeddings_skipped", None)  # Ollama not running: index + keyword gate still done
-                print(*([st, f"(embeddings skipped: {skipped})"] if skipped else [st]))
-            else:  # keyword-only recall: index + keyword gate calibration, no vectors touched
-                print(mindex.maintain(cfg, db, None, force=a.recalibrate))
-        except sqlite3.Error as err:
-            _log(cfg, f"index: {err}"); print(f"index failed: {err}")
-            try:
-                db.close()
-            except (NameError, sqlite3.Error):  # default_db itself failed, or the handle is already unusable
-                pass
-            raise SystemExit(1)
+        index_cmd(cfg, a.recalibrate)
     elif a.cmd == "capture":
         import mcapture
         if a.hook:

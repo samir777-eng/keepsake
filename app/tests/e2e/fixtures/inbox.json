@@ -1,0 +1,1 @@
+{"items": [{"id": "101", "op": "ADD", "type": "feedback", "scope": "global", "claim": "Keep chat replies short", "quote": ["please keep it short"], "paragraph": [], "problem": null, "target": null, "created": "2026-12-09", "age_days": 2, "claim_text": "Keep chat replies short"}], "projects": ["global", "keepsake"], "max": 10}

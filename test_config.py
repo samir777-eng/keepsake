@@ -919,5 +919,59 @@ class TestHostileConfigFiles(unittest.TestCase):
         self.assertEqual(mconfig.read_file(p), {})
 
 
+class TestUpdate(Env):  # B27 Task 8: the app's settings writes
+    def test_update_keeps_other_keys_and_is_atomic(self):
+        orig = {"user_name": "Rowan", "recall": {"k": 5}, "ui_language": "en", "graph": {"auto_build": False}}
+        p = self.write(orig)
+        p.write_text(json.dumps(orig, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")  # as keepsake writes it
+        os.chmod(p, 0o640)
+        os.environ["MIND_CONFIG"] = str(p)
+        with mock.patch.object(mconfig.os, "replace", wraps=os.replace) as rep:
+            out = mconfig.update({"ui_language": "ar", "app_notifications": False})
+        rep.assert_called_once()
+        self.assertEqual(Path(rep.call_args.args[1]), p)  # a temp file beside it, then one replace
+        self.assertEqual(Path(rep.call_args.args[0]).parent, p.parent)
+        want = {**orig, "ui_language": "ar", "app_notifications": False}
+        self.assertEqual(p.read_text(encoding="utf-8"), json.dumps(want, indent=2, ensure_ascii=False) + "\n")
+        self.assertEqual(list(json.loads(p.read_text(encoding="utf-8"))), list(want))  # key order kept
+        if os.name != "nt":
+            self.assertEqual(p.stat().st_mode & 0o777, 0o640)  # mode kept
+        self.assertEqual((out["ui_language"], out["app_notifications"], out["user_name"]), ("ar", False, "Rowan"))
+        self.assertEqual([x.name for x in p.parent.iterdir()], [p.name])  # no temp file left
+
+    def test_update_refuses_hold_unapproved(self):  # the app cannot loosen holding
+        p = self.write({"hold_unapproved": True}); os.environ["MIND_CONFIG"] = str(p)
+        before = p.read_bytes()
+        for values in ({"hold_unapproved": False}, {"ui_language": "ar", "hold_unapproved": False},
+                       {"data_dir": "/elsewhere"}, {"ui_language": "fr"}, {"app_notifications": 1}, {}, ["ui_language"]):
+            with self.assertRaises(ValueError, msg=values):
+                mconfig.update(values)
+        self.assertEqual(p.read_bytes(), before)
+
+    def test_update_creates_a_missing_file_and_refuses_a_broken_one(self):
+        p = self.tmp / "sub" / "config.json"; os.environ["MIND_CONFIG"] = str(p)
+        self.assertEqual(mconfig.update({"app_notifications": True})["app_notifications"], True)
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"app_notifications": True})
+        for bad in (b"{not json", b"[1, 2]", b"\xff\xfe"):
+            p.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                mconfig.update({"ui_language": "ar"})
+            self.assertEqual(p.read_bytes(), bad)  # never overwritten
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_update_refuses_a_symlinked_config(self):
+        real = self.write({"user_name": "Rowan"}, "real.json")
+        link = self.tmp / "config.json"; link.symlink_to(real); os.environ["MIND_CONFIG"] = str(link)
+        with self.assertRaises(ValueError):
+            mconfig.update({"ui_language": "ar"})
+        self.assertTrue(link.is_symlink()); self.assertNotIn("ui_language", real.read_text(encoding="utf-8"))
+
+    def test_app_notifications_validated(self):
+        bad = []
+        self.assertEqual(mconfig.clean({"app_notifications": "yes"}, bad), {}); self.assertEqual(bad, ["app_notifications"])
+        self.assertEqual(mconfig.clean({"app_notifications": False}), {"app_notifications": False})
+        self.assertEqual(mconfig.APP_KEYS, ("ui_language", "app_notifications"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -228,7 +228,10 @@ _CHECKS = {
     # = keepsake keeps working. Absent or invalid = "follow"
     "auto_memory_off": lambda v: isinstance(v, str) and v in ("follow", "ignore"),
     "graph": lambda v: isinstance(v, dict),  # B25: code graph settings (GRAPH_DEFAULTS)
+    "app_notifications": lambda v: isinstance(v, bool),  # B27: the desktop app's notifications; absent = on
 }
+# B27: the only keys the desktop app may write (`mind app settings-set`, update). None of them makes fewer notes wait.
+APP_KEYS = ("ui_language", "app_notifications")
 # B25 (review round 1 minor 8): auto_build false = session start no longer builds the session project's code graph
 # in the background (`mind graph build` still works by hand)
 GRAPH_DEFAULTS = {"auto_build": True}
@@ -270,6 +273,48 @@ def read_clean():
     """The config file, invalid values left out (see clean)."""
     return clean(read_file())
 
+
+def update(values):
+    """B27: write `values` (keys of APP_KEYS only, each valid for its _CHECKS rule) into config.json and return the new
+    clean settings. Every other key keeps its value and place; the file is replaced atomically (a temp file beside it,
+    then os.replace) and keeps its mode. ValueError, nothing written: an unknown or invalid key, no values, a symlinked
+    config.json, or one that is not a readable JSON object (never overwritten). A missing file is created."""
+    if not isinstance(values, dict) or not values:
+        raise ValueError("no settings to change")
+    for k, v in values.items():
+        if k not in APP_KEYS:
+            raise ValueError(f"{str(k)[:40]!r} cannot be changed here")
+        if not _CHECKS[k](v):
+            raise ValueError(f"{k} cannot be {str(v)[:40]!r}")
+    path = config_path()
+    if path.is_symlink():
+        raise ValueError(f"{path.name} is a symlink; edit the file it points to")
+    data, mode = {}, None
+    if path.exists():
+        try:
+            data = json.loads(_read_regular(path))
+            mode = os.stat(path).st_mode & 0o7777
+        except (OSError, ValueError, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            raise ValueError(f"{path.name} is not a readable JSON object; nothing changed")
+    data.update(values)
+    import tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return clean(data)
 
 def settings(raw=None, defaults=None, problems=None):
     """Resolved values: {user_name: str, memory_root: Path, project_roots: [Path], vault/journal/backup: Path|None,

@@ -1,0 +1,117 @@
+/* Card catalogue: the only place the palette lives (ruling R18). theme.test.ts reads both themes from this file.
+   Light = the spec's colours verbatim; dark = the same roles on a deep navy drawer. --muted (card-face ink) is used on
+   the card face only; small text on the drawer or the stock uses --muted-drawer. --rule is decoration only (1.7:1):
+   control borders use --muted / --muted-drawer, focus rings use --focus (= ink, R19). */
+
+@font-face {
+  font-family: "Noto Naskh Arabic";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/NotoNaskhArabic-Regular.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E,
+    U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@font-face {
+  font-family: "Noto Sans Arabic";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/NotoSansArabic-Regular.woff2") format("woff2");
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E,
+    U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+:root {
+  color-scheme: light;
+  --stock: #dfe6ec;
+  --drawer: #cdd7e0;
+  --face: #fbfcfd;
+  --ruled: #d6e2ee;
+  --ink: #1e2a44;
+  --muted: #5c6b80;
+  --muted-drawer: #4a586c;
+  --stamp: #8a2c2c;
+  --rule: #b9c6d2;
+  --focus: #1e2a44;
+  --shadow: color-mix(in srgb, var(--ink) 45%, transparent);
+
+  /* The Arabic faces carry only Arabic letters (unicode-range), so Latin text falls through to the faces after them. */
+  --serif: "Noto Naskh Arabic", Charter, "Iowan Old Style", Georgia, serif;
+  --sans: "Noto Sans Arabic", "Avenir Next Condensed", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --sans-wide: "Noto Sans Arabic", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --line: 26px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --stock: #121a28;
+    --drawer: #18233a;
+    --face: #1e2a40;
+    --ruled: #2a3852;
+    --ink: #e8edf4;
+    --muted: #a7b4c6;
+    --muted-drawer: #a7b4c6;
+    --stamp: #f08c8c;
+    --rule: #3a4a66;
+    --focus: #e8edf4;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --stock: #121a28;
+  --drawer: #18233a;
+  --face: #1e2a40;
+  --ruled: #2a3852;
+  --ink: #e8edf4;
+  --muted: #a7b4c6;
+  --muted-drawer: #a7b4c6;
+  --stamp: #f08c8c;
+  --rule: #3a4a66;
+  --focus: #e8edf4;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  block-size: 100%;
+}
+
+body {
+  background: var(--stock);
+  color: var(--ink);
+  font: 15px/1.5 var(--serif);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

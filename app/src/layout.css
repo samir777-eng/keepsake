@@ -1,0 +1,329 @@
+/* The window: drawer | list | detail. Logical properties only, so dir="rtl" mirrors it (the drawer moves to the
+   right). Colours only through theme.css's roles; no card-face muted ink here (it fails AA on drawer and stock). */
+
+.shell {
+  display: grid;
+  grid-template-columns: 200px minmax(260px, 340px) 1fr;
+  block-size: 100vh;
+  overflow: hidden;
+}
+
+/* ---- drawer ---- */
+.sidebar {
+  background: var(--drawer);
+  padding-block: 18px;
+  font-family: var(--sans);
+  font-size: 15px;
+  overflow-y: auto;
+}
+
+.sidebar .brand {
+  margin: 0 0 14px;
+  padding-inline: 18px;
+  font-family: var(--serif);
+  font-size: 17px;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.sidebar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  inline-size: calc(100% - 10px);
+  margin-inline-end: 10px;
+  padding-block: 7px;
+  padding-inline: 18px 14px;
+  border: 0;
+  border-start-end-radius: 18px;
+  border-end-end-radius: 18px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: color-mix(in srgb, var(--stock) 55%, var(--drawer));
+}
+
+.nav-item[aria-current="page"] {
+  background: var(--stock);
+  font-weight: 600;
+}
+
+.count {
+  color: var(--muted-drawer);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.count.attention {
+  color: var(--stamp);
+  font-weight: 600;
+}
+
+/* ---- list ---- */
+.list-pane {
+  border-inline-end: 1px solid var(--rule);
+  overflow-y: auto;
+  padding: 14px 10px;
+}
+
+.list-pane > h1 {
+  margin: 4px 10px 10px;
+  font: 600 19px/1.25 var(--serif);
+  color: var(--ink);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: color-mix(in srgb, var(--face) 50%, var(--stock));
+}
+
+.row.open,
+.row[aria-selected="true"] {
+  background: var(--face);
+  box-shadow: 0 1px 0 var(--rule);
+}
+
+.row-body {
+  min-inline-size: 0;
+}
+
+.row-title {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.row small {
+  display: block;
+  color: var(--muted-drawer);
+  font-family: var(--sans-wide);
+  font-size: 12px;
+}
+
+.check {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: 4px;
+  border: 1.5px solid var(--muted-drawer);
+  border-radius: 3px;
+}
+
+.row[aria-selected="true"] .check {
+  background: var(--ink);
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 3px var(--face);
+}
+
+.list-note {
+  margin: 10px;
+  min-block-size: 1.5em;
+  font: 13px/1.4 var(--sans-wide);
+  color: var(--muted-drawer);
+}
+
+/* ---- detail ---- */
+.detail {
+  overflow-y: auto;
+  padding: 22px 28px;
+}
+
+.empty {
+  margin: 18px 10px;
+  color: var(--muted-drawer);
+  font-family: var(--sans-wide);
+  font-size: 14px;
+}
+
+.detail > .empty {
+  margin-block-start: 30vh;
+  text-align: center;
+}
+
+/* ---- views (Task 7) ---- */
+/* A view's two panes join the window grid directly. */
+.view {
+  display: contents;
+}
+
+.list-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-inline: 10px;
+}
+
+.list-head:empty {
+  display: none;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+}
+
+.filters select {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.search,
+.filters select,
+.settings select {
+  padding-block: 6px;
+  padding-inline: 10px;
+  border: 1px solid var(--muted-drawer);
+  border-radius: 5px;
+  background: var(--face);
+  color: var(--ink);
+  font: 14px/1.3 var(--sans-wide);
+}
+
+.status {
+  margin: 8px 10px;
+  font: 13px/1.45 var(--sans-wide);
+  color: var(--ink);
+}
+
+.status:empty {
+  display: none;
+}
+
+.error {
+  margin: 12px 10px;
+  color: var(--ink);
+  font: 14px/1.5 var(--sans-wide);
+}
+
+.from-keepsake {
+  font-family: var(--serif);
+}
+
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 10px 14px;
+}
+
+.list-tools:empty {
+  display: none;
+}
+
+.list-tools .btn.quiet {
+  border-color: var(--muted-drawer);
+}
+
+.tag {
+  font-style: italic;
+}
+
+.tag.attention {
+  color: var(--stamp);
+  font-style: normal;
+}
+
+/* ---- settings ---- */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-inline-size: 680px;
+}
+
+.setting-group {
+  padding-block: 14px;
+  padding-inline: 20px;
+  border-radius: 4px;
+  background: var(--face);
+  color: var(--ink);
+  font: 14px/1.5 var(--sans-wide);
+  box-shadow: 0 1px 0 var(--rule);
+}
+
+.group-title {
+  margin: 0 0 8px;
+  font: 600 17px/1.3 var(--serif);
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 8px;
+  padding: 0;
+  border: 0;
+}
+
+fieldset.setting {
+  flex-wrap: wrap;
+}
+
+fieldset.setting legend {
+  margin-block-end: 4px;
+  padding: 0;
+}
+
+.choice {
+  margin-inline-end: 14px;
+}
+
+.path {
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.looked {
+  margin-block: 4px;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+
+.health-items {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.health-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 6px;
+  border-block-start: 1px solid var(--ruled);
+}
+
+.setting-group .empty {
+  margin: 8px 0 0;
+  color: var(--muted-drawer);
+}
+
+.setting-group .error {
+  margin-inline: 0;
+}

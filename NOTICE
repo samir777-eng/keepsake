@@ -31,3 +31,11 @@ Files with adapted parts:
 
 Changes: standard library only, adjacency dicts instead of networkx, integer node
 indices, communities ordered by size then member ids.
+
+The desktop app (app/) bundles two Arabic fonts, unchanged except for subsetting to the Arabic
+letters by the Fontsource project (woff2 files from @fontsource/noto-naskh-arabic and
+@fontsource/noto-sans-arabic 5.3.1):
+- app/src/fonts/NotoNaskhArabic-Regular.woff2 (Noto Naskh Arabic)
+- app/src/fonts/NotoSansArabic-Regular.woff2 (Noto Sans Arabic)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic), licensed under
+the SIL Open Font License, Version 1.1: app/src/fonts/OFL.txt and licenses/LICENSE-noto-arabic-OFL.txt.

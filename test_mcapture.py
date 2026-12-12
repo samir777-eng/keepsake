@@ -37,6 +37,23 @@ class Base(unittest.TestCase):
         self.inbox = mcapture.Inbox(self.tmp/"inbox.json")
 
 
+class TestRecordedVia(Base):
+    def test_recorded_via_adds_field_only_inside(self):  # B27: decision records name the gate the app used
+        st = self.tmp / "state"; st.mkdir()
+        mcapture._record("approve", [{"path": "a"}], st)
+        with mcapture.recorded_via("biometric"):
+            mcapture._record("approve", [{"path": "b"}], st)
+        mcapture._record("approve", [{"path": "c"}], st)
+        recs = {r["items"][0]["path"]: r for r in mcapture.decisions(st)}
+        self.assertNotIn("via", recs["a"]); self.assertNotIn("via", recs["c"])
+        self.assertEqual(recs["b"]["via"], "biometric")
+        with self.assertRaises(RuntimeError):  # an error inside still clears the method
+            with mcapture.recorded_via("password"):
+                raise RuntimeError("x")
+        mcapture._record("approve", [{"path": "d"}], st)
+        self.assertNotIn("via", mcapture.decisions(st)[0])
+
+
 class TestDialogue(Base):
     def test_only_user_text_and_assistant_text(self):
         d = mcapture.dialogue(self.t)
